@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
+  AlertTriangle,
   CalendarDays,
   CheckCircle2,
   Copy,
@@ -126,6 +127,20 @@ import type {
 } from "./types";
 
 type MealsView = "dashboard" | "recipes" | "plan" | "grocery" | "pantry" | "shopping" | "imports" | "prep";
+type ImportOperation = "single-url" | "site-discovery" | "site-previews" | "bulk-import";
+type ImportProgressState = "running" | "success" | "error";
+type ImportStep = {
+  label: string;
+  status: "pending" | "running" | "done" | "failed";
+};
+type ImportProgress = {
+  operation: ImportOperation;
+  state: ImportProgressState;
+  title: string;
+  detail: string;
+  runId?: number;
+  steps?: ImportStep[];
+};
 
 const inputClass =
   "rounded-md border border-stone-300 px-3 py-2 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100";
@@ -177,6 +192,28 @@ function toNumber(value: string, fallback = 0) {
 function maybePlural(value: number | null, unit: string | null) {
   if (value === null) return unit ?? "";
   return `${value}${unit ? ` ${unit}` : ""}`;
+}
+
+function readableError(caught: unknown, fallback: string) {
+  const rawMessage = caught instanceof Error ? caught.message : fallback;
+  if (rawMessage.includes("could not reach the backend")) {
+    return "Life Assistant could not reach the backend. The app shell is still open, but this action cannot run until the backend is reachable.";
+  }
+  try {
+    const parsed = JSON.parse(rawMessage) as { detail?: unknown };
+    if (typeof parsed.detail === "string") return parsed.detail;
+  } catch {
+    // The backend usually returns plain text. Keep it as-is.
+  }
+  return rawMessage || fallback;
+}
+
+function siteStepProgress(active: "create" | "discover" | "load" | "done" | "failed"): ImportStep[] {
+  return [
+    { label: "Create import run", status: active === "create" ? "running" : active === "failed" ? "failed" : "done" },
+    { label: "Check robots.txt and discover recipe URLs", status: active === "create" ? "pending" : active === "discover" ? "running" : active === "failed" ? "failed" : "done" },
+    { label: "Load candidates and previews", status: active === "load" ? "running" : active === "done" ? "done" : active === "failed" ? "failed" : "pending" },
+  ];
 }
 
 const initialRecipe: NewRecipe = {
@@ -411,6 +448,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
 
   async function loadMeals(preferredPlanId = selectedPlanId, preferredListId = selectedGroceryListId, preferredRecipeId = selectedRecipeId) {
     setIsLoading(true);
@@ -472,7 +510,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setSiteImports(siteImportList);
       setRecommendations(recommendationList);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to load meals data");
+      setError(readableError(caught, "Unable to load meals data"));
     } finally {
       setIsLoading(false);
     }
@@ -697,6 +735,12 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     if (!importUrl.trim()) return;
     setIsSaving(true);
     setError(null);
+    setImportProgress({
+      operation: "single-url",
+      state: "running",
+      title: "Importing recipe URL",
+      detail: "Fetching the page and looking for structured Recipe data.",
+    });
     try {
       const run = await importRecipeUrl(importUrl.trim());
       setImportUrl("");
@@ -704,9 +748,22 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         setSelectedRecipeId(run.recipe_id);
       }
       await loadMeals(selectedPlanId, selectedGroceryListId, run.recipe_id ?? selectedRecipeId);
+      setImportProgress({
+        operation: "single-url",
+        state: run.status === "failed" ? "error" : "success",
+        title: run.status === "failed" ? "Recipe import needs attention" : "Recipe URL import complete",
+        detail: run.error_message || `${run.extracted_title ?? "Recipe"} was ${run.recipe_id ? "saved to your recipe library" : "sent to review"}.`,
+      });
       setView("imports");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to import recipe");
+      const message = readableError(caught, "Unable to import recipe");
+      setError(message);
+      setImportProgress({
+        operation: "single-url",
+        state: "error",
+        title: "Recipe URL import failed",
+        detail: message,
+      });
     } finally {
       setIsSaving(false);
     }
@@ -748,6 +805,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     setSiteCandidates(candidates);
     setBulkItems(items);
     setSelectedBulkItemIds(items.filter((item) => item.status === "previewed").map((item) => item.id));
+    return { candidates, items };
   }
 
   async function runSiteImport(event: FormEvent<HTMLFormElement>) {
@@ -755,6 +813,13 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     if (!siteImportForm.source_url.trim()) return;
     setIsSaving(true);
     setError(null);
+    setImportProgress({
+      operation: "site-discovery",
+      state: "running",
+      title: "Starting site import",
+      detail: "Creating an import run before any pages are checked.",
+      steps: siteStepProgress("create"),
+    });
     try {
       let run = await createRecipeSiteImport({
         source_url: siteImportForm.source_url.trim(),
@@ -763,12 +828,47 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         discovery_method: siteImportForm.sitemap_only ? "sitemap" : "mixed",
         sitemap_only: siteImportForm.sitemap_only,
       });
+      setImportProgress({
+        operation: "site-discovery",
+        state: "running",
+        title: "Discovering recipe URLs",
+        detail: "Checking robots.txt and sitemaps for allowed recipe pages.",
+        runId: run.id,
+        steps: siteStepProgress("discover"),
+      });
       run = await discoverRecipeSiteImport(run.id, siteImportForm.sitemap_only);
+      setImportProgress({
+        operation: "site-discovery",
+        state: "running",
+        title: "Loading discovered candidates",
+        detail: `Found ${run.candidate_urls_found} candidate URL${run.candidate_urls_found === 1 ? "" : "s"}. Loading details now.`,
+        runId: run.id,
+        steps: siteStepProgress("load"),
+      });
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
-      await refreshSiteImport(run.id);
+      const { candidates, items } = await refreshSiteImport(run.id);
+      const stopped = run.status === "failed" || run.status === "cancelled" || run.status === "needs_review";
+      setImportProgress({
+        operation: "site-discovery",
+        state: stopped ? "error" : "success",
+        title: stopped ? "Site import needs attention" : "Site discovery complete",
+        detail:
+          run.error_message ||
+          `Found ${candidates.length} candidate URL${candidates.length === 1 ? "" : "s"} and ${items.length} parsed preview${items.length === 1 ? "" : "s"}. Parse previews before importing if none are ready yet.`,
+        runId: run.id,
+        steps: siteStepProgress(stopped ? "failed" : "done"),
+      });
       setSiteImportForm({ ...siteImportForm, source_url: "" });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to discover recipes from site");
+      const message = readableError(caught, "Unable to discover recipes from site");
+      setError(message);
+      setImportProgress({
+        operation: "site-discovery",
+        state: "error",
+        title: "Site discovery failed",
+        detail: message,
+        steps: siteStepProgress("failed"),
+      });
     } finally {
       setIsSaving(false);
     }
@@ -776,12 +876,53 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
 
   async function parseSelectedSitePreviews(runId: number) {
     setIsSaving(true);
+    setError(null);
+    setImportProgress({
+      operation: "site-previews",
+      state: "running",
+      title: "Parsing recipe previews",
+      detail: "Fetching candidate pages and keeping only pages with structured Recipe data.",
+      runId,
+      steps: [
+        { label: "Fetch candidate pages", status: "running" },
+        { label: "Extract recipe metadata", status: "pending" },
+        { label: "Update preview list", status: "pending" },
+      ],
+    });
     try {
-      await parseRecipeSiteImportPreviews(runId);
-      await refreshSiteImport(runId);
+      const run = await parseRecipeSiteImportPreviews(runId);
+      const { items } = await refreshSiteImport(runId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+      const failedItems = items.filter((item) => item.status === "failed").length;
+      setImportProgress({
+        operation: "site-previews",
+        state: run.status === "failed" ? "error" : "success",
+        title: run.status === "failed" ? "Preview parsing needs attention" : "Recipe previews parsed",
+        detail:
+          run.error_message ||
+          `${items.length} preview${items.length === 1 ? "" : "s"} available. ${failedItems ? `${failedItems} failed and can be reviewed in the run detail.` : "Select the recipes you want to save."}`,
+        runId,
+        steps: [
+          { label: "Fetch candidate pages", status: "done" },
+          { label: "Extract recipe metadata", status: "done" },
+          { label: "Update preview list", status: "done" },
+        ],
+      });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to parse recipe previews");
+      const message = readableError(caught, "Unable to parse recipe previews");
+      setError(message);
+      setImportProgress({
+        operation: "site-previews",
+        state: "error",
+        title: "Preview parsing failed",
+        detail: message,
+        runId,
+        steps: [
+          { label: "Fetch candidate pages", status: "failed" },
+          { label: "Extract recipe metadata", status: "pending" },
+          { label: "Update preview list", status: "pending" },
+        ],
+      });
     } finally {
       setIsSaving(false);
     }
@@ -789,12 +930,49 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
 
   async function importSelectedBulkRecipes(runId: number) {
     setIsSaving(true);
+    setError(null);
+    setImportProgress({
+      operation: "bulk-import",
+      state: "running",
+      title: "Importing selected recipes",
+      detail: `Saving ${selectedBulkItemIds.length} selected recipe${selectedBulkItemIds.length === 1 ? "" : "s"} to your local recipe library.`,
+      runId,
+      steps: [
+        { label: "Save selected recipes", status: "running" },
+        { label: "Refresh recipe library", status: "pending" },
+      ],
+    });
     try {
-      await importSelectedSiteRecipes(runId, { item_ids: selectedBulkItemIds });
-      await refreshSiteImport(runId);
+      const importedItems = await importSelectedSiteRecipes(runId, { item_ids: selectedBulkItemIds });
+      const { items } = await refreshSiteImport(runId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+      const importedCount = importedItems.filter((item) => item.status === "imported").length;
+      const duplicateCount = items.filter((item) => item.status === "duplicate").length;
+      setImportProgress({
+        operation: "bulk-import",
+        state: "success",
+        title: "Selected recipes imported",
+        detail: `${importedCount} recipe${importedCount === 1 ? "" : "s"} saved. ${duplicateCount ? `${duplicateCount} duplicate${duplicateCount === 1 ? "" : "s"} skipped.` : "Duplicates were skipped if found."}`,
+        runId,
+        steps: [
+          { label: "Save selected recipes", status: "done" },
+          { label: "Refresh recipe library", status: "done" },
+        ],
+      });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to import selected recipes");
+      const message = readableError(caught, "Unable to import selected recipes");
+      setError(message);
+      setImportProgress({
+        operation: "bulk-import",
+        state: "error",
+        title: "Selected recipe import failed",
+        detail: message,
+        runId,
+        steps: [
+          { label: "Save selected recipes", status: "failed" },
+          { label: "Refresh recipe library", status: "pending" },
+        ],
+      });
     } finally {
       setIsSaving(false);
     }
@@ -1158,11 +1336,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
             <p className="mt-1 text-sm text-stone-500">Recipes, weekly meal plans, groceries, pantry, shopping, and prep.</p>
           </div>
           <form onSubmit={runRecipeImport} className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <label className="sr-only" htmlFor="recipe-import-url">
+            <label className="sr-only" htmlFor="recipe-import-shortcut-url">
               Recipe URL
             </label>
             <input
-              id="recipe-import-url"
+              id="recipe-import-shortcut-url"
               className={`${inputClass} min-w-0 sm:w-80`}
               value={importUrl}
               onChange={(event) => setImportUrl(event.target.value)}
@@ -1170,7 +1348,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
             />
             <button type="submit" className={buttonClass} disabled={isSaving}>
               {isSaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
-              Import
+              {importProgress?.operation === "single-url" && importProgress.state === "running" ? "Importing" : "Import"}
             </button>
           </form>
         </div>
@@ -1880,13 +2058,22 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
 
       {view === "imports" ? (
         <section className="grid gap-6 lg:grid-cols-[420px_1fr]">
+          <ImportProgressPanel progress={importProgress} />
+
           <Panel title="Import Recipe URL">
             <form onSubmit={runRecipeImport} className="grid gap-3">
               <FormField id="recipe-import-url" label="Recipe URL" required helperText="Paste an individual recipe URL. The importer looks for structured schema.org Recipe data.">
                 <input id="recipe-import-url" aria-describedby={fieldDescribedBy("recipe-import-url", "Paste an individual recipe URL. The importer looks for structured schema.org Recipe data.")} className={inputClass} placeholder="https://example.com/recipe" value={importUrl} onChange={(event) => setImportUrl(event.target.value)} />
               </FormField>
               <button type="submit" className={buttonClass} disabled={isSaving}>
-                Import URL
+                {importProgress?.operation === "single-url" && importProgress.state === "running" ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    Importing URL
+                  </>
+                ) : (
+                  "Import URL"
+                )}
               </button>
             </form>
             <div className="mt-5 rounded-md border border-stone-200 bg-stone-50 p-4 text-sm text-stone-600">
@@ -1905,7 +2092,14 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
               </div>
               <Checkbox label="Sitemap only" checked={siteImportForm.sitemap_only} onChange={(checked) => setSiteImportForm({ ...siteImportForm, sitemap_only: checked })} />
               <button type="submit" className={buttonClass} disabled={isSaving}>
-                Discover recipes
+                {importProgress?.operation === "site-discovery" && importProgress.state === "running" ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    Discovering recipes
+                  </>
+                ) : (
+                  "Discover recipes"
+                )}
               </button>
             </form>
             <div className="mt-5 rounded-md border border-stone-200 bg-stone-50 p-4 text-sm text-stone-600">
@@ -1945,10 +2139,24 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
             <Panel title="Bulk Recipe Preview">
               <div className="mb-4 flex flex-wrap gap-2">
                 <button type="button" className={secondaryButtonClass} onClick={() => parseSelectedSitePreviews(selectedSiteImportId)} disabled={isSaving}>
-                  Parse previews
+                  {importProgress?.operation === "site-previews" && importProgress.state === "running" ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      Parsing previews
+                    </>
+                  ) : (
+                    "Parse previews"
+                  )}
                 </button>
                 <button type="button" className={buttonClass} onClick={() => importSelectedBulkRecipes(selectedSiteImportId)} disabled={isSaving || selectedBulkItemIds.length === 0}>
-                  Import selected ({selectedBulkItemIds.length})
+                  {importProgress?.operation === "bulk-import" && importProgress.state === "running" ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      Importing selected
+                    </>
+                  ) : (
+                    `Import selected (${selectedBulkItemIds.length})`
+                  )}
                 </button>
               </div>
               {bulkItems.length === 0 ? (
@@ -2303,6 +2511,44 @@ function EditableRow({ value, meta, onSave, onDelete }: { value: string; meta: s
         </button>
       </div>
     </div>
+  );
+}
+
+function ImportProgressPanel({ progress }: { progress: ImportProgress | null }) {
+  if (!progress) return null;
+
+  const tone =
+    progress.state === "error"
+      ? "border-rose-200 bg-rose-50 text-rose-900"
+      : progress.state === "success"
+        ? "border-emerald-200 bg-emerald-50 text-emerald-950"
+        : "border-cyan-200 bg-cyan-50 text-cyan-950";
+  const Icon = progress.state === "error" ? AlertTriangle : progress.state === "success" ? CheckCircle2 : Loader2;
+
+  return (
+    <section className={`rounded-lg border p-4 shadow-sm lg:col-span-2 ${tone}`} role={progress.state === "error" ? "alert" : "status"} aria-live="polite">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex gap-3">
+          <Icon className={`mt-0.5 h-5 w-5 shrink-0 ${progress.state === "running" ? "animate-spin" : ""}`} aria-hidden="true" />
+          <div>
+            <p className="font-semibold">{progress.title}</p>
+            <p className="mt-1 text-sm leading-5 opacity-85">{progress.detail}</p>
+            {progress.runId ? <p className="mt-2 text-xs font-medium opacity-70">Import run #{progress.runId}</p> : null}
+          </div>
+        </div>
+        <span className="rounded-full border border-current/20 px-2.5 py-1 text-xs font-semibold uppercase tracking-wide">{progress.state}</span>
+      </div>
+      {progress.steps?.length ? (
+        <ol className="mt-4 grid gap-2 sm:grid-cols-3">
+          {progress.steps.map((step) => (
+            <li key={step.label} className="rounded-md border border-current/15 bg-white/55 px-3 py-2 text-sm">
+              <span className="block font-semibold">{step.label}</span>
+              <span className="mt-1 block text-xs capitalize opacity-75">{step.status}</span>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+    </section>
   );
 }
 

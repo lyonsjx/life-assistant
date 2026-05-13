@@ -13,10 +13,34 @@ export function OfflineBanner() {
   const [online, setOnline] = useState(navigator.onLine);
   const [backendReachable, setBackendReachable] = useState(true);
   const [summary, setSummary] = useState<MobileHealthSummary | null>(null);
+  const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
+  const [isChecking, setIsChecking] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
+
+    async function checkBackend() {
+      setIsChecking(true);
+      try {
+        const next = await getMobileHealthSummary();
+        if (cancelled) return;
+        setSummary(next);
+        setBackendReachable(true);
+      } catch (caught) {
+        if (cancelled) return;
+        const message = caught instanceof Error ? caught.message : "";
+        setBackendReachable(!message.includes("could not reach the backend"));
+      } finally {
+        if (!cancelled) {
+          setLastCheckedAt(new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+          setIsChecking(false);
+        }
+      }
+    }
+
     function handleOnline() {
       setOnline(true);
+      void checkBackend();
     }
     function handleOffline() {
       setOnline(false);
@@ -29,14 +53,10 @@ export function OfflineBanner() {
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
     window.addEventListener("life-assistant:api-status", handleApiStatus);
-    getMobileHealthSummary().then(setSummary).catch(() => setBackendReachable(false));
-    const interval = window.setInterval(() => {
-      getMobileHealthSummary().then((next) => {
-        setSummary(next);
-        setBackendReachable(true);
-      }).catch(() => setBackendReachable(false));
-    }, 60_000);
+    void checkBackend();
+    const interval = window.setInterval(() => void checkBackend(), 60_000);
     return () => {
+      cancelled = true;
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("life-assistant:api-status", handleApiStatus);
@@ -52,9 +72,34 @@ export function OfflineBanner() {
         <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span className="font-semibold">{online ? "Backend unavailable" : "Offline"}</span>
         <span className="hidden sm:inline">
-          The app shell can stay open, but local changes need the backend running.
-          {summary ? ` Review: ${summary.open_review_count}, reminders today: ${summary.today_reminder_count}.` : ""}
+          {online ? "The browser could not reach the API. Imports and saves will fail until it responds." : "The app shell can stay open, but changes need a connection to the backend."}
+          {summary ? ` Last known: review ${summary.open_review_count}, reminders today ${summary.today_reminder_count}.` : ""}
+          {lastCheckedAt ? ` Checked ${lastCheckedAt}.` : ""}
         </span>
+        {online ? (
+          <button
+            type="button"
+            onClick={() => {
+              setIsChecking(true);
+              getMobileHealthSummary()
+                .then((next) => {
+                  setSummary(next);
+                  setBackendReachable(true);
+                  setLastCheckedAt(new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+                })
+                .catch((caught) => {
+                  const message = caught instanceof Error ? caught.message : "";
+                  setBackendReachable(!message.includes("could not reach the backend"));
+                  setLastCheckedAt(new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+                })
+                .finally(() => setIsChecking(false));
+            }}
+            disabled={isChecking}
+            className="ml-auto rounded-md border border-amber-300 bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-950 disabled:opacity-60"
+          >
+            {isChecking ? "Checking..." : "Retry"}
+          </button>
+        ) : null}
       </div>
     </div>
   );
