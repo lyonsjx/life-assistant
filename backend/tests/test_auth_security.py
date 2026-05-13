@@ -88,6 +88,22 @@ def test_protected_endpoint_requires_auth_after_setup(client: TestClient) -> Non
     assert authorized.status_code == 200
 
 
+def test_authenticated_requests_do_not_write_session_last_seen(client: TestClient, session: Session) -> None:
+    payload = setup_login(client)
+    row = session.get(AuthSession, payload["session"]["id"])
+    assert row is not None
+    original_last_seen = now_utc() - timedelta(days=1)
+    row.last_seen_at = original_last_seen
+    session.add(row)
+    session.commit()
+
+    response = client.get("/tasks", headers=auth_headers(payload["access_token"]))
+
+    assert response.status_code == 200
+    session.refresh(row)
+    assert row.last_seen_at == original_last_seen.replace(tzinfo=None)
+
+
 def test_logout_revokes_session(client: TestClient, session: Session) -> None:
     payload = setup_login(client)
 

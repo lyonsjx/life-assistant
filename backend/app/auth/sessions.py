@@ -86,7 +86,7 @@ def create_session(
     return access_token, refresh_token, placeholder, expires_at
 
 
-def validate_access_token(session: Session, token: str) -> tuple[UserAuth, AuthSession]:
+def validate_access_token(session: Session, token: str, *, touch_last_seen: bool = False) -> tuple[UserAuth, AuthSession]:
     parsed = parse_access_token(token)
     if parsed is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid session token")
@@ -106,10 +106,11 @@ def validate_access_token(session: Session, token: str) -> tuple[UserAuth, AuthS
     user = session.get(UserAuth, row.user_id)
     if user is None or not user.auth_enabled:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication is not configured")
-    row.last_seen_at = now_utc()
-    session.add(row)
-    session.commit()
-    session.refresh(row)
+    if touch_last_seen:
+        row.last_seen_at = now_utc()
+        session.add(row)
+        session.commit()
+        session.refresh(row)
     return user, row
 
 
