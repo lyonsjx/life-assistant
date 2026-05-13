@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Download, RefreshCw, WifiOff, X } from "lucide-react";
 
-import { getMobileHealthSummary } from "./api";
+import { getApiConfigurationIssue, getMobileHealthSummary } from "./api";
 import type { MobileHealthSummary } from "./types";
 
 type BeforeInstallPromptEvent = Event & {
@@ -15,12 +15,22 @@ export function OfflineBanner() {
   const [summary, setSummary] = useState<MobileHealthSummary | null>(null);
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
   const [isChecking, setIsChecking] = useState(false);
+  const [configurationError, setConfigurationError] = useState<string | null>(() => getApiConfigurationIssue());
 
   useEffect(() => {
     let cancelled = false;
 
     async function checkBackend() {
       setIsChecking(true);
+      const issue = getApiConfigurationIssue();
+      if (issue) {
+        setConfigurationError(issue);
+        setBackendReachable(false);
+        setLastCheckedAt(new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+        setIsChecking(false);
+        return;
+      }
+      setConfigurationError(null);
       try {
         const next = await getMobileHealthSummary();
         if (cancelled) return;
@@ -29,7 +39,9 @@ export function OfflineBanner() {
       } catch (caught) {
         if (cancelled) return;
         const message = caught instanceof Error ? caught.message : "";
-        setBackendReachable(!message.includes("could not reach the backend"));
+        const nextIssue = getApiConfigurationIssue();
+        setConfigurationError(nextIssue || null);
+        setBackendReachable(!nextIssue && !message.includes("could not reach the backend"));
       } finally {
         if (!cancelled) {
           setLastCheckedAt(new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
@@ -46,8 +58,9 @@ export function OfflineBanner() {
       setOnline(false);
     }
     function handleApiStatus(event: Event) {
-      const detail = (event as CustomEvent<{ backendReachable?: boolean }>).detail;
+      const detail = (event as CustomEvent<{ backendReachable?: boolean; configurationError?: string | null }>).detail;
       if (typeof detail?.backendReachable === "boolean") setBackendReachable(detail.backendReachable);
+      if ("configurationError" in (detail ?? {})) setConfigurationError(detail.configurationError || null);
     }
 
     window.addEventListener("online", handleOnline);
@@ -64,15 +77,15 @@ export function OfflineBanner() {
     };
   }, []);
 
-  if (online && backendReachable) return null;
+  if (online && backendReachable && !configurationError) return null;
 
   return (
     <div className="sticky top-0 z-40 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-950">
       <div className="mx-auto flex max-w-6xl items-center gap-2">
         <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className="font-semibold">{online ? "Backend unavailable" : "Offline"}</span>
+        <span className="font-semibold">{configurationError ? "API configuration issue" : online ? "Backend unavailable" : "Offline"}</span>
         <span className="hidden sm:inline">
-          {online ? "The browser could not reach the API. Imports and saves will fail until it responds." : "The app shell can stay open, but changes need a connection to the backend."}
+          {configurationError || (online ? "The browser could not reach the API. Imports and saves will fail until it responds." : "The app shell can stay open, but changes need a connection to the backend.")}
           {summary ? ` Last known: review ${summary.open_review_count}, reminders today ${summary.today_reminder_count}.` : ""}
           {lastCheckedAt ? ` Checked ${lastCheckedAt}.` : ""}
         </span>
@@ -81,6 +94,15 @@ export function OfflineBanner() {
             type="button"
             onClick={() => {
               setIsChecking(true);
+              const issue = getApiConfigurationIssue();
+              if (issue) {
+                setConfigurationError(issue);
+                setBackendReachable(false);
+                setLastCheckedAt(new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+                setIsChecking(false);
+                return;
+              }
+              setConfigurationError(null);
               getMobileHealthSummary()
                 .then((next) => {
                   setSummary(next);
@@ -89,7 +111,9 @@ export function OfflineBanner() {
                 })
                 .catch((caught) => {
                   const message = caught instanceof Error ? caught.message : "";
-                  setBackendReachable(!message.includes("could not reach the backend"));
+                  const nextIssue = getApiConfigurationIssue();
+                  setConfigurationError(nextIssue || null);
+                  setBackendReachable(!nextIssue && !message.includes("could not reach the backend"));
                   setLastCheckedAt(new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
                 })
                 .finally(() => setIsChecking(false));

@@ -1295,6 +1295,8 @@ Set:
 VITE_API_BASE_URL=https://your-backend.up.railway.app
 ```
 
+Use the backend service's public Railway URL here. Do not use `*.railway.internal`; those addresses only work between Railway services and cannot be reached by a browser or phone.
+
 The frontend build bakes this API URL into the static app. The included nginx config serves `dist/` with SPA fallback so `/today`, `/settings`, and other deep links refresh correctly.
 
 After both services have Railway domains:
@@ -1374,7 +1376,7 @@ Use this checklist when stabilizing or repairing an existing Railway deployment:
 8. Set `CORS_ALLOWED_ORIGINS` to the frontend Railway domain only.
 9. Set `AUTH_REQUIRED=true` plus long random auth/encryption secrets.
 10. Set `LOCAL_FILE_WATCHER_ENABLED=false` and `FINANCE_FILE_WATCHER_ENABLED=false`.
-11. Set frontend `VITE_API_BASE_URL` to the backend Railway domain.
+11. Set frontend `VITE_API_BASE_URL` to the backend public Railway domain, not the backend `.railway.internal` address.
 12. Set `GOOGLE_REDIRECT_URI=BACKEND_PUBLIC_URL + /calendar/google/callback`.
 13. Add the same Google redirect URI to the Google Cloud OAuth client.
 14. Run or let the backend Dockerfile run `alembic upgrade head`.

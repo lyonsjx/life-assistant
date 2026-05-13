@@ -284,10 +284,26 @@ import type {
   UserProfileUpdate,
 } from "./types";
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? import.meta.env.VITE_API_URL ?? "http://localhost:8000";
+const RAW_API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? import.meta.env.VITE_API_URL ?? "http://localhost:8000";
+const API_BASE_URL = normalizeApiBaseUrl(RAW_API_BASE_URL);
 const ACCESS_TOKEN_KEY = "lifeAssistant.accessToken";
 const REFRESH_TOKEN_KEY = "lifeAssistant.refreshToken";
 type ApiRequestInit = RequestInit & { timeoutMs?: number; timeoutMessage?: string };
+
+function normalizeApiBaseUrl(value: string) {
+  return value.replace(/\/+$/, "");
+}
+
+function isLocalBrowserHost(hostname: string) {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname.endsWith(".local");
+}
+
+export function getApiConfigurationIssue(): string | null {
+  if (API_BASE_URL.includes(".railway.internal") && typeof window !== "undefined" && !isLocalBrowserHost(window.location.hostname)) {
+    return "Frontend API URL is set to a Railway internal address. Browsers and phones cannot reach .railway.internal hosts. Set frontend VITE_API_BASE_URL to the backend public Railway URL, for example https://life-assistant-production-ef07.up.railway.app, then redeploy the frontend.";
+  }
+  return null;
+}
 
 export function getStoredAccessToken() {
   return window.localStorage.getItem(ACCESS_TOKEN_KEY);
@@ -321,6 +337,10 @@ export async function getGoogleCalendarConnectUrl(): Promise<string> {
 }
 
 async function refreshAccessToken(): Promise<boolean> {
+  if (getApiConfigurationIssue()) {
+    clearStoredAuthTokens();
+    return false;
+  }
   const refreshToken = getStoredRefreshToken();
   if (!refreshToken) return false;
   const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
@@ -339,6 +359,11 @@ async function refreshAccessToken(): Promise<boolean> {
 
 async function request<T>(path: string, options?: ApiRequestInit, retry = true): Promise<T> {
   let response: Response;
+  const configurationIssue = getApiConfigurationIssue();
+  if (configurationIssue) {
+    window.dispatchEvent(new CustomEvent("life-assistant:api-status", { detail: { backendReachable: false, configurationError: configurationIssue } }));
+    throw new Error(configurationIssue);
+  }
   const { timeoutMs, timeoutMessage, ...fetchOptions } = options ?? {};
   const timeoutController = timeoutMs && !fetchOptions.signal ? new AbortController() : null;
   const timeoutId = timeoutController ? window.setTimeout(() => timeoutController.abort(), timeoutMs) : undefined;
