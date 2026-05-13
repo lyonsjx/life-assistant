@@ -305,6 +305,17 @@ export function getApiConfigurationIssue(): string | null {
   return null;
 }
 
+export function getApiBaseUrl() {
+  return API_BASE_URL;
+}
+
+function likelyCorsOrNetworkMessage() {
+  if (typeof window === "undefined") {
+    return "Life Assistant could not reach the backend for this request.";
+  }
+  return `Life Assistant could not reach the backend from ${window.location.origin}. API URL: ${API_BASE_URL}. If that backend URL opens directly, set backend CORS_ALLOWED_ORIGINS and FRONTEND_PUBLIC_URL to ${window.location.origin}, then redeploy the backend.`;
+}
+
 export function getStoredAccessToken() {
   return window.localStorage.getItem(ACCESS_TOKEN_KEY);
 }
@@ -383,7 +394,7 @@ async function request<T>(path: string, options?: ApiRequestInit, retry = true):
     throw new Error(
       timedOut
         ? timeoutMessage || "This request timed out. The backend may still be working, but the app stopped waiting so the screen does not spin forever."
-        : "Life Assistant could not reach the backend for this request. Refresh the app, and check the backend service if it keeps happening.",
+        : likelyCorsOrNetworkMessage(),
     );
   } finally {
     if (timeoutId) window.clearTimeout(timeoutId);

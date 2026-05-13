@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Download, RefreshCw, WifiOff, X } from "lucide-react";
 
-import { getApiConfigurationIssue, getMobileHealthSummary } from "./api";
+import { getApiBaseUrl, getApiConfigurationIssue, getMobileHealthSummary } from "./api";
 import type { MobileHealthSummary } from "./types";
 
 type BeforeInstallPromptEvent = Event & {
@@ -85,7 +85,10 @@ export function OfflineBanner() {
         <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span className="font-semibold">{configurationError ? "API configuration issue" : online ? "Backend unavailable" : "Offline"}</span>
         <span className="hidden sm:inline">
-          {configurationError || (online ? "The browser could not reach the API. Imports and saves will fail until it responds." : "The app shell can stay open, but changes need a connection to the backend.")}
+          {configurationError ||
+            (online
+              ? `The browser could not reach the API. Frontend: ${window.location.origin}. API: ${getApiBaseUrl()}. If the API opens directly, update backend CORS_ALLOWED_ORIGINS.`
+              : "The app shell can stay open, but changes need a connection to the backend.")}
           {summary ? ` Last known: review ${summary.open_review_count}, reminders today ${summary.today_reminder_count}.` : ""}
           {lastCheckedAt ? ` Checked ${lastCheckedAt}.` : ""}
         </span>
