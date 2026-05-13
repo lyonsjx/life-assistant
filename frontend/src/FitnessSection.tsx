@@ -203,6 +203,7 @@ export default function FitnessSection() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const weekStart = useMemo(() => weekStartKey(), []);
 
   async function loadFitness() {
@@ -257,13 +258,16 @@ export default function FitnessSection() {
     void loadFitness();
   }, []);
 
-  async function runAction(action: () => Promise<unknown>) {
+  async function runAction(action: () => Promise<unknown>, successMessage = "Fitness action completed.") {
     setIsSaving(true);
     setError(null);
+    setMessage(null);
     try {
       await action();
       await loadFitness();
+      setMessage(successMessage);
     } catch (caught) {
+      setMessage(null);
       setError(friendlyErrorMessage(caught, "Fitness action failed"));
     } finally {
       setIsSaving(false);
@@ -277,7 +281,7 @@ export default function FitnessSection() {
       confirmLabel: "Disconnect",
       destructive: true,
     });
-    if (confirmed) void runAction(disconnectGarmin);
+    if (confirmed) void runAction(disconnectGarmin, "Garmin disconnected. Existing imported fitness data stayed in Life Assistant.");
   }
 
   async function handleClearGarminSession() {
@@ -287,7 +291,7 @@ export default function FitnessSection() {
       confirmLabel: "Clear saved login",
       destructive: true,
     });
-    if (confirmed) void runAction(clearGarminSession);
+    if (confirmed) void runAction(clearGarminSession, "Saved Garmin login cleared.");
   }
 
   async function submitRun(event: FormEvent<HTMLFormElement>) {
@@ -295,7 +299,7 @@ export default function FitnessSection() {
     await runAction(async () => {
       await createRunningWorkout(runForm);
       setRunForm(initialRun);
-    });
+    }, "Run added to the plan.");
   }
 
   async function submitLift(event: FormEvent<HTMLFormElement>) {
@@ -303,7 +307,7 @@ export default function FitnessSection() {
     await runAction(async () => {
       await createLiftingWorkout(liftForm);
       setLiftForm(initialLift);
-    });
+    }, "Lift added to the plan.");
   }
 
   async function submitRunLog(event: FormEvent<HTMLFormElement>) {
@@ -311,7 +315,7 @@ export default function FitnessSection() {
     await runAction(async () => {
       await createRunLog(runLogForm);
       setRunLogForm(initialRunLog);
-    });
+    }, "Run logged.");
   }
 
   async function submitLiftLog(event: FormEvent<HTMLFormElement>) {
@@ -319,7 +323,7 @@ export default function FitnessSection() {
     await runAction(async () => {
       await createLiftingLog(liftLogForm);
       setLiftLogForm(initialLiftLog);
-    });
+    }, "Lift logged.");
   }
 
   const mileagePercent = dashboard?.weekly_mileage_target ? Math.min(100, Math.round((dashboard.weekly_mileage_completed / dashboard.weekly_mileage_target) * 100)) : 0;
@@ -352,6 +356,12 @@ export default function FitnessSection() {
     <section className="grid gap-6">
       {confirmationDialog}
       {error ? <ErrorState title="Fitness needs attention" message={error} actions={<RetryButton onRetry={() => void loadFitness()} isLoading={isLoading} />} /> : null}
+      {message && !error ? (
+        <div className="inline-flex w-fit items-center gap-2 rounded-md border border-emerald-100 bg-emerald-50 px-3 py-2 text-sm text-emerald-900" role="status" aria-live="polite">
+          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+          {message}
+        </div>
+      ) : null}
 
       <div className="flex flex-wrap gap-2">
         {tabs.map((tab) => (
@@ -398,11 +408,11 @@ export default function FitnessSection() {
                 <p className="mt-1 text-sm text-stone-600">{dashboard?.active_plan?.name ?? "No active plan yet"}</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <button type="button" className={buttonClass} disabled={isSaving} onClick={() => void runAction(() => generateDefaultHybridFitnessPlan(weekStart))}>
+                <button type="button" className={buttonClass} disabled={isSaving} onClick={() => void runAction(() => generateDefaultHybridFitnessPlan(weekStart), "Default hybrid plan generated.")}>
                   <Activity className="h-4 w-4" aria-hidden="true" />
                   Generate Default Hybrid Plan
                 </button>
-                <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void runAction(() => recalculateFitnessMetrics(weekStart))}>
+                <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void runAction(() => recalculateFitnessMetrics(weekStart), "Fitness metrics recalculated.")}>
                   <RefreshCw className="h-4 w-4" aria-hidden="true" />
                   Recalculate Metrics
                 </button>
@@ -458,9 +468,9 @@ export default function FitnessSection() {
             title="Planned Runs"
             workouts={runs}
             type="run"
-            onSchedule={(id) => runAction(() => requestRunningWorkoutSchedule(id))}
-            onComplete={(id) => runAction(() => completeRunningWorkout(id))}
-            onSkip={(id) => runAction(() => skipRunningWorkout(id))}
+            onSchedule={(id) => runAction(() => requestRunningWorkoutSchedule(id), "Run schedule request created. Process requests in Planner to place it.")}
+            onComplete={(id) => runAction(() => completeRunningWorkout(id), "Run marked complete.")}
+            onSkip={(id) => runAction(() => skipRunningWorkout(id), "Run skipped.")}
           />
         </section>
       ) : null}
@@ -491,9 +501,9 @@ export default function FitnessSection() {
             title="Planned Lifts"
             workouts={lifts}
             type="lift"
-            onSchedule={(id) => runAction(() => requestLiftingWorkoutSchedule(id))}
-            onComplete={(id) => runAction(() => completeLiftingWorkout(id))}
-            onSkip={(id) => runAction(() => skipLiftingWorkout(id))}
+            onSchedule={(id) => runAction(() => requestLiftingWorkoutSchedule(id), "Lift schedule request created. Process requests in Planner to place it.")}
+            onComplete={(id) => runAction(() => completeLiftingWorkout(id), "Lift marked complete.")}
+            onSkip={(id) => runAction(() => skipLiftingWorkout(id), "Lift skipped.")}
           />
         </section>
       ) : null}
@@ -502,7 +512,7 @@ export default function FitnessSection() {
         <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-lg font-semibold">Workout Templates</h2>
-            <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void runAction(seedLiftingTemplates)}>Seed Defaults</button>
+            <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void runAction(seedLiftingTemplates, "Default lifting templates are ready.")}>Seed Defaults</button>
           </div>
           <div className="grid gap-3 md:grid-cols-2">
             {templates.map((template) => (
@@ -612,8 +622,8 @@ export default function FitnessSection() {
                 <FormField id="garmin-password" label="Garmin password" optional helperText="Used only to connect or refresh the encrypted Garmin session. Never shown after saving.">
                   <input id="garmin-password" aria-describedby={fieldDescribedBy("garmin-password", "Used only to connect or refresh the encrypted Garmin session. Never shown after saving.")} className={inputClass} type="password" value={garminPassword} onChange={(event) => setGarminPassword(event.target.value)} placeholder="Password" />
                 </FormField>
-                <button type="button" className={buttonClass} disabled={isSaving || !garminStatus?.feature_enabled} onClick={() => void runAction(() => connectGarmin({ email: garminEmail || null, password: garminPassword || null, store_session: true }))}>Save & Connect</button>
-                <button type="button" className={buttonClass} disabled={isSaving || !garminStatus?.feature_enabled} onClick={() => void runAction(() => syncGarminAll({ email: garminEmail || null, password: garminPassword || null }))}>Sync Garmin</button>
+                <button type="button" className={buttonClass} disabled={isSaving || !garminStatus?.feature_enabled} onClick={() => void runAction(() => connectGarmin({ email: garminEmail || null, password: garminPassword || null, store_session: true }), "Garmin connected and login saved.")}>Save & Connect</button>
+                <button type="button" className={buttonClass} disabled={isSaving || !garminStatus?.feature_enabled} onClick={() => void runAction(() => syncGarminAll({ email: garminEmail || null, password: garminPassword || null }), "Garmin sync finished. Latest steps, VO2 max, sleep, and activities refreshed where available.")}>Sync Garmin</button>
                 <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void handleDisconnectGarmin()}>Disconnect</button>
                 <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void handleClearGarminSession()}>Clear Saved Login</button>
               </div>

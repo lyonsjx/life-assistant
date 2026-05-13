@@ -27,6 +27,8 @@ Scope: app-wide route, tab, drawer, modal, list, form, notice, and action review
 - Turned the top header metric tiles into clickable navigation targets with short helper labels.
 - Added transient success feedback for common Today, Weekly Review, Planner, Google Calendar, task, habit, review, and time-block actions.
 - Added Review Queue completion feedback after resolve, dismiss, snooze, pin, and create-action/request operations.
+- Added Finance completion feedback for accounts, categories, transactions, budgets, bills, debts, goals, uploads, account mapping, import rules, import-row review, statement review, cleanup, and scanner actions.
+- Added Fitness/Garmin completion feedback for plan generation, metric recalculation, workout scheduling, complete/skip actions, manual logs, Garmin connect/sync/disconnect, and saved-login clearing.
 - Tightened a brittle reminder regression test so it verifies the TimeBlock generated from the ScheduleRequest instead of whichever seeded block sorts first.
 
 ## Cross-App Findings
@@ -285,6 +287,7 @@ Reviewed surfaces:
 Findings:
 - Finance imports are functionally rich but visually the densest area of the app.
 - Account-aware upload is good, but the next step after upload is not always obvious.
+- Fixed partially in this pass: upload success now says which run was created and reminds the user to review the import before approving rows.
 - Raw parsed rows use aria labels but still look like a spreadsheet with controls.
 - `Open Finance Inbox` should stay hidden/disabled in production.
 
@@ -331,6 +334,7 @@ Reviewed surfaces:
 Findings:
 - Garmin summary is useful but can become metrics-heavy quickly.
 - Sync button is now simpler, but failures still need better next steps.
+- Fixed partially in this pass: Garmin connect/sync/disconnect and fitness scheduling/logging actions now show explicit completion feedback.
 - Fitness tabs mix planning, logging, templates, Garmin, and review in one flat row.
 
 Recommended next fixes:
