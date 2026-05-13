@@ -582,3 +582,12 @@ Changes applied:
 
 Remaining friction:
 - Meal scheduling still depends on the Planner queue, so future UI should link directly to the relevant pending request after creation.
+
+## Follow-Up Sweep Notes - Finance Mapping Clarity
+
+Changes applied:
+- Unmapped finance import rows now label the account mapping control as `Final account`.
+- Helper text clarifies that the chosen account is used before importing rows from that file.
+
+Remaining friction:
+- Finance import review rows are still dense inline editors; a drawer-based row editor would be clearer for larger statements.

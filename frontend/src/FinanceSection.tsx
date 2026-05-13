@@ -1769,13 +1769,15 @@ export default function FinanceSection() {
                         <span className="block font-medium text-slate-900">{run.original_filename}</span>
                         <span className="text-sm text-stone-500">{run.detected_institution ?? "unknown"} · {run.started_at}</span>
                       </button>
-                      <div className="flex flex-wrap gap-2">
-                        <select className={inputClass} value={mappingAccountByRun[run.id] ?? ""} onChange={(event) => setMappingAccountByRun({ ...mappingAccountByRun, [run.id]: event.target.value })}>
-                          <option value="">Map to account</option>
-                          {accounts.map((account) => (
-                            <option key={account.id} value={account.id}>{account.name}</option>
-                          ))}
-                        </select>
+                      <div className="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
+                        <FormField id={`finance-map-run-${run.id}`} label="Final account" helperText="Choose the account before importing rows from this file.">
+                          <select id={`finance-map-run-${run.id}`} className={inputClass} value={mappingAccountByRun[run.id] ?? ""} onChange={(event) => setMappingAccountByRun({ ...mappingAccountByRun, [run.id]: event.target.value })}>
+                            <option value="">Map to account</option>
+                            {accounts.map((account) => (
+                              <option key={account.id} value={account.id}>{account.name}</option>
+                            ))}
+                          </select>
+                        </FormField>
                         <button type="button" className={secondaryButtonClass} onClick={() => mapRunToAccount(run.id)} disabled={isSaving}>
                           Map import
                         </button>
