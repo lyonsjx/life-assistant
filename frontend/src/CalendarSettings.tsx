@@ -45,6 +45,27 @@ function formatDateTime(value: string | null) {
   }).format(new Date(value));
 }
 
+function formatCalendarError(value: string) {
+  const lower = value.toLowerCase();
+  if (lower.includes('"reason":"notfound"') || lower.includes("not found")) {
+    return "Google could not find the saved calendar or event. Use Repair app calendar if the Life Assistant calendar was deleted, then retry the action.";
+  }
+  if (lower.includes("invalid_grant") || lower.includes("reauth")) {
+    return "Google says the saved authorization needs to be refreshed. Use Reconnect / repair Google, then retry the action.";
+  }
+  if (lower.includes("permission") || lower.includes("forbidden")) {
+    return "Google denied access to that calendar or event. Check the calendar sharing settings, then retry the pull.";
+  }
+  try {
+    const parsed = JSON.parse(value) as { detail?: unknown; error?: { message?: string } };
+    if (typeof parsed.detail === "string") return parsed.detail;
+    if (parsed.error?.message) return parsed.error.message;
+  } catch {
+    // Fall back to the raw backend message below.
+  }
+  return value;
+}
+
 export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => void | Promise<void> }) {
   const { confirm, confirmationDialog } = useConfirmDialog();
   const [status, setStatus] = useState<GoogleCalendarStatus | null>(null);
@@ -273,7 +294,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
           <div className="flex flex-wrap gap-2">
             <button type="button" className={buttonClass} onClick={handleConnect} disabled={isSaving}>
               <ExternalLink className="h-4 w-4" aria-hidden="true" />
-              Connect Google Calendar
+              {connected ? "Reconnect / repair Google" : "Connect Google Calendar"}
             </button>
             <button type="button" className={secondaryButtonClass} onClick={handleDisconnect} disabled={!connected || isSaving}>
               <Unplug className="h-4 w-4" aria-hidden="true" />
@@ -288,10 +309,10 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
               Pull Google Events to Planner
             </button>
             <button type="button" className={secondaryButtonClass} onClick={handleImportBusy} disabled={!connected || isSaving}>
-              Refresh Busy Events
+              Refresh read-only busy cache
             </button>
             <button type="button" className={secondaryButtonClass} onClick={handleFixCalendar} disabled={!connected || isSaving}>
-              Fix Calendar
+              Repair app calendar
             </button>
           </div>
         </div>
@@ -308,6 +329,8 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
           </div>
         ) : null}
       </section>
+
+      <CalendarActionGuide connected={connected} filterCount={importFilters.length} />
 
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <Metric label="Connection" value={integration?.status ?? "disconnected"} />
@@ -399,7 +422,11 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       {integration?.last_error ? (
         <section className="rounded-lg border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">
           <h3 className="mb-2 font-semibold">Last error</h3>
-          <p>{integration.last_error}</p>
+          <p>{formatCalendarError(integration.last_error)}</p>
+          <details className="mt-3">
+            <summary className="cursor-pointer font-semibold">Technical details</summary>
+            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-white/70 p-3 text-xs">{integration.last_error}</pre>
+          </details>
         </section>
       ) : null}
 
@@ -547,6 +574,36 @@ function CalendarImportSummaries({ calendars }: { calendars: GooglePlannerImport
         </div>
       ))}
     </div>
+  );
+}
+
+function CalendarActionGuide({ connected, filterCount }: { connected: boolean; filterCount: number }) {
+  return (
+    <section className="rounded-lg border border-cyan-100 bg-cyan-50 p-5 text-sm text-cyan-950 shadow-sm">
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div>
+          <p className="font-semibold">Bring Google events into Planner</p>
+          <p className="mt-1 leading-5">
+            Use <strong>Pull Google Events to Planner</strong>. This reads connected calendars, applies filters, and creates fixed Planner blocks.
+          </p>
+        </div>
+        <div>
+          <p className="font-semibold">Send Planner blocks to Google</p>
+          <p className="mt-1 leading-5">
+            Use <strong>Sync Planner to Google</strong>. This only writes Life Assistant Planner blocks to the Life Assistant Google calendar.
+          </p>
+        </div>
+        <div>
+          <p className="font-semibold">Reduce noisy calendars</p>
+          <p className="mt-1 leading-5">
+            {filterCount
+              ? `${filterCount} import filter${filterCount === 1 ? " is" : "s are"} active. Filters affect future pulls, not blocks already imported.`
+              : "Add an import filter below when a shared calendar should only bring in specific event titles."}
+          </p>
+        </div>
+      </div>
+      {!connected ? <p className="mt-4 rounded-md border border-cyan-200 bg-white px-3 py-2 font-medium">Connect once first. Normal sync and import actions should not require reconnecting every time.</p> : null}
+    </section>
   );
 }
 

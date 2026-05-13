@@ -136,6 +136,7 @@ export default function RemindersSection() {
   const [reminderPage, setReminderPage] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
 
   const snoozed = useMemo(() => allReminders.filter((reminder) => reminder.status === "snoozed"), [allReminders]);
   const completedOrDismissed = useMemo(() => allReminders.filter((reminder) => ["completed", "dismissed"].includes(reminder.status)).slice(0, 10), [allReminders]);
@@ -199,21 +200,25 @@ export default function RemindersSection() {
 
   async function handleTriggerDue() {
     setError(null);
+    setMessage(null);
     try {
       await triggerDueReminders();
       await loadReminders();
+      setMessage("Due reminders checked. Anything ready to show is now in Today or Overdue.");
     } catch (caught) {
-      setError(friendlyErrorMessage(caught, "Unable to trigger reminders"));
+      setError(friendlyErrorMessage(caught, "Unable to check due reminders"));
     }
   }
 
   async function handleReminderAction(reminder: Reminder, action: "snooze" | "dismiss" | "complete", minutes?: number) {
     setError(null);
+    setMessage(null);
     try {
       if (action === "snooze") await snoozeReminder(reminder.id, { minutes: minutes ?? settings?.default_snooze_minutes ?? 30 });
       if (action === "dismiss") await dismissReminder(reminder.id);
       if (action === "complete") await completeReminder(reminder.id);
       await loadReminders();
+      setMessage(action === "snooze" ? `"${reminder.title}" was snoozed.` : action === "dismiss" ? `"${reminder.title}" was dismissed.` : `"${reminder.title}" was completed.`);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, `Unable to ${action} reminder`));
     }
@@ -222,10 +227,12 @@ export default function RemindersSection() {
   async function handleCreateReminder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setMessage(null);
     try {
       await createReminder(reminderPayload(reminderForm));
       setReminderForm(emptyReminder);
       await loadReminders();
+      setMessage("Reminder created.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to create reminder"));
     }
@@ -234,6 +241,7 @@ export default function RemindersSection() {
   async function handleCreateRule(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setMessage(null);
     try {
       await createReminderRule({
         ...ruleForm,
@@ -243,6 +251,7 @@ export default function RemindersSection() {
       });
       setRuleForm(emptyRule);
       await loadReminders();
+      setMessage("Reminder rule created.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to create rule"));
     }
@@ -250,9 +259,11 @@ export default function RemindersSection() {
 
   async function handleToggleRule(rule: ReminderRule) {
     setError(null);
+    setMessage(null);
     try {
       const updated = await updateReminderRule(rule.id, { enabled: !rule.enabled });
       setRules((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      setMessage(`Reminder rule ${updated.enabled ? "enabled" : "disabled"}.`);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to update rule"));
     }
@@ -260,8 +271,10 @@ export default function RemindersSection() {
 
   async function handleSeedRules() {
     setError(null);
+    setMessage(null);
     try {
       setRules(await seedReminderRules());
+      setMessage("Default reminder rules are ready.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to seed rules"));
     }
@@ -269,8 +282,10 @@ export default function RemindersSection() {
 
   async function handleSettingsChange(update: Partial<ReminderSettings>) {
     setError(null);
+    setMessage(null);
     try {
       setSettings(await updateReminderSettings(update));
+      setMessage("Reminder settings updated.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to update settings"));
     }
@@ -286,6 +301,11 @@ export default function RemindersSection() {
   return (
     <div className="grid gap-6">
       {error ? <ErrorState title="Reminders need attention" message={error} actions={<RetryButton onRetry={() => void loadReminders()} isLoading={isLoading} />} /> : null}
+      {message ? (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900" role="status">
+          {message}
+        </div>
+      ) : null}
 
       <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -300,9 +320,15 @@ export default function RemindersSection() {
             </button>
             <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => void handleTriggerDue()}>
               <Bell className="h-4 w-4" aria-hidden="true" />
-              Trigger Due
+              Check due reminders
             </button>
           </div>
+        </div>
+        <div className="mt-4 rounded-md border border-cyan-100 bg-cyan-50 px-4 py-3 text-sm text-cyan-950">
+          <p className="font-semibold">How this page works</p>
+          <p className="mt-1 leading-5">
+            Reminders are time-based nudges. Completing one means it is done; dismissing hides it without marking the underlying task complete; snoozing moves it out of the way until later.
+          </p>
         </div>
       </section>
 
@@ -455,20 +481,29 @@ export default function RemindersSection() {
             <h2 className="flex items-center gap-2 text-lg font-semibold"><Settings className="h-5 w-5" aria-hidden="true" />Settings</h2>
             {settings ? (
               <div className="mt-4 grid gap-3">
-                <label className="flex items-center justify-between gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm">
-                  In-app reminders
-                  <input type="checkbox" checked={settings.in_app_enabled} onChange={(event) => void handleSettingsChange({ in_app_enabled: event.target.checked })} />
+                <label className="flex items-start justify-between gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm">
+                  <span>
+                    <span className="block font-semibold text-slate-800">In-app reminders</span>
+                    <span className="mt-1 block text-xs text-stone-500">Show reminders inside Life Assistant. This does not send push, email, or SMS.</span>
+                  </span>
+                  <input className="mt-1" type="checkbox" checked={settings.in_app_enabled} onChange={(event) => void handleSettingsChange({ in_app_enabled: event.target.checked })} />
                 </label>
                 <FormField id="reminder-default-snooze" label="Default snooze minutes" helperText="Used when you snooze without choosing a custom time.">
                   <input id="reminder-default-snooze" className="rounded-md border border-stone-300 px-3 py-2" type="number" value={settings.default_snooze_minutes} onChange={(event) => void handleSettingsChange({ default_snooze_minutes: Number(event.target.value) })} />
                 </FormField>
-                <label className="flex items-center justify-between gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm">
-                  Daily digest
-                  <input type="checkbox" checked={settings.daily_digest_enabled} onChange={(event) => void handleSettingsChange({ daily_digest_enabled: event.target.checked })} />
+                <label className="flex items-start justify-between gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm">
+                  <span>
+                    <span className="block font-semibold text-slate-800">Daily digest</span>
+                    <span className="mt-1 block text-xs text-stone-500">Group due reminders into a daily summary when the scheduler runs.</span>
+                  </span>
+                  <input className="mt-1" type="checkbox" checked={settings.daily_digest_enabled} onChange={(event) => void handleSettingsChange({ daily_digest_enabled: event.target.checked })} />
                 </label>
-                <label className="flex items-center justify-between gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm">
-                  Weekly digest
-                  <input type="checkbox" checked={settings.weekly_digest_enabled} onChange={(event) => void handleSettingsChange({ weekly_digest_enabled: event.target.checked })} />
+                <label className="flex items-start justify-between gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm">
+                  <span>
+                    <span className="block font-semibold text-slate-800">Weekly digest</span>
+                    <span className="mt-1 block text-xs text-stone-500">Include reminder status in weekly planning and review summaries.</span>
+                  </span>
+                  <input className="mt-1" type="checkbox" checked={settings.weekly_digest_enabled} onChange={(event) => void handleSettingsChange({ weekly_digest_enabled: event.target.checked })} />
                 </label>
               </div>
             ) : null}

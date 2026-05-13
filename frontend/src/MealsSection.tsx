@@ -2922,6 +2922,32 @@ function MaxPagesGuidance({ run, items, currentMaxPages }: { run: RecipeSiteImpo
   );
 }
 
+function importProgressTips(progress: ImportProgress) {
+  if (progress.state === "running") {
+    if (progress.operation === "site-discovery") return ["Leave this page open while discovery runs.", "Large sitemaps can take a bit, but the request should not spin forever."];
+    if (progress.operation === "site-previews") return ["Previews are fetched in batches to avoid one long Railway request.", "You can import only the recipes that successfully preview."];
+    return ["The app is fetching the page and reading structured Recipe metadata."];
+  }
+
+  const lower = progress.detail.toLowerCase();
+  if (progress.state === "success") {
+    if (progress.operation === "site-discovery") return ["Next: parse previews, then select the recipes you actually want to save.", "Failed preview rows can be ignored if enough recipes are ready."];
+    if (progress.operation === "bulk-import") return ["Imported recipes now appear in the recipe library and can feed meal plans and grocery lists."];
+    return ["Open the recipe or import review below to check what was saved."];
+  }
+
+  if (isBackendReachabilityMessage(progress.detail) || lower.includes("timed out")) {
+    return ["Use the Retry button or refresh after checking the backend status.", "For large recipe sites, try a smaller manual Max pages batch first."];
+  }
+  if (lower.includes("restricted") || lower.includes("blocked") || lower.includes("login")) {
+    return ["This site is not accessible to the normal importer. The app will not bypass login, paywalls, CAPTCHAs, or bot protections.", "Try a site with public schema.org Recipe metadata, or import individual recipes from another source."];
+  }
+  if (lower.includes("schema.org") || lower.includes("metadata") || lower.includes("not contain")) {
+    return ["The page did not expose structured Recipe data the importer can trust.", "Try a different page from the same site, or add the recipe manually."];
+  }
+  return ["Open the import run below for details, then retry with a smaller page limit or a more specific recipe/category URL."];
+}
+
 function ImportProgressPanel({ progress }: { progress: ImportProgress | null }) {
   if (!progress) return null;
 
@@ -2932,6 +2958,7 @@ function ImportProgressPanel({ progress }: { progress: ImportProgress | null }) 
         ? "border-emerald-200 bg-emerald-50 text-emerald-950"
         : "border-cyan-200 bg-cyan-50 text-cyan-950";
   const Icon = progress.state === "error" ? AlertTriangle : progress.state === "success" ? CheckCircle2 : Loader2;
+  const tips = importProgressTips(progress);
 
   return (
     <section className={`rounded-lg border p-4 shadow-sm lg:col-span-2 ${tone}`} role={progress.state === "error" ? "alert" : "status"} aria-live="polite">
@@ -2955,6 +2982,16 @@ function ImportProgressPanel({ progress }: { progress: ImportProgress | null }) 
             </li>
           ))}
         </ol>
+      ) : null}
+      {tips.length ? (
+        <div className="mt-4 rounded-md border border-current/15 bg-white/60 px-3 py-2 text-sm">
+          <p className="font-semibold">What to do next</p>
+          <ul className="mt-2 grid gap-1">
+            {tips.map((tip) => (
+              <li key={tip} className="leading-5">- {tip}</li>
+            ))}
+          </ul>
+        </div>
       ) : null}
     </section>
   );

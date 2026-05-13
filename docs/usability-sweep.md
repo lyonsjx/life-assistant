@@ -476,3 +476,19 @@ Recommended next fixes:
 - No API contracts were changed.
 - Frontend route/state/planner/form/data checks passed.
 - Full backend test suite passed: 285 tests.
+
+## Follow-Up Sweep Notes - Calendar, Reminders, Recipe Imports
+
+Changes applied:
+- Calendar Settings now distinguishes the two main directions: pulling Google events into Planner versus pushing Planner blocks to Google.
+- Calendar Settings has an action guide explaining filters and clarifying that reconnecting should not be part of normal sync/import use.
+- Google Calendar raw error payloads are summarized first, with technical details moved behind an expandable section.
+- Reminder actions now show success feedback for checking due reminders, completing, dismissing, snoozing, rule changes, and setting changes.
+- The reminder maintenance action was renamed from `Trigger Due` to `Check due reminders`.
+- Reminder settings now explain that in-app reminders do not send push, email, or SMS.
+- Recipe import progress now includes contextual next-step guidance for running, successful, blocked/restricted, missing-metadata, timeout, and backend-reachability states.
+
+Remaining friction:
+- Calendar filtering is much clearer, but existing imported blocks still need a user-facing cleanup flow for stale external Google events.
+- Recipe imports still depend on public structured metadata; the UI now explains that limitation, but finding high-quality accessible catalogues remains a content/source problem.
+- Reminders would benefit from quick snooze chips beyond the default 60-minute action.
