@@ -973,24 +973,10 @@ function AppContent() {
               <h1 className="mt-2 text-3xl font-semibold text-slate-950">{pageTitle}</h1>
             </div>
             <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4 lg:min-w-[36rem]">
-              <div className="rounded-lg border border-stone-200 bg-white px-4 py-3">
-                <p className="text-stone-500">Tasks</p>
-                <p className="mt-1 text-2xl font-semibold">{tasks.length}</p>
-              </div>
-              <div className="rounded-lg border border-stone-200 bg-white px-4 py-3">
-                <p className="text-stone-500">Open</p>
-                <p className="mt-1 text-2xl font-semibold">{openTaskCount}</p>
-              </div>
-              <div className="rounded-lg border border-stone-200 bg-white px-4 py-3">
-                <p className="text-stone-500">Inbox</p>
-                <p className="mt-1 text-2xl font-semibold">{unprocessedInboxItems.length}</p>
-              </div>
-              <div className="rounded-lg border border-stone-200 bg-white px-4 py-3">
-                <p className="text-stone-500">Habits</p>
-                <p className="mt-1 text-2xl font-semibold">
-                  {todayHabitCount}/{habits.length}
-                </p>
-              </div>
+              <HeaderMetric label="Tasks" value={tasks.length} helper="Open task list" onClick={() => navigate("today")} />
+              <HeaderMetric label="Open" value={openTaskCount} helper="Open tasks" onClick={() => navigate("today")} />
+              <HeaderMetric label="Inbox" value={unprocessedInboxItems.length} helper="Review captures" onClick={() => navigate("inbox")} />
+              <HeaderMetric label="Habits" value={`${todayHabitCount}/${habits.length}`} helper="Check habits" onClick={() => navigate("habits")} />
             </div>
           </div>
 
@@ -2555,6 +2541,20 @@ function SearchPage({
         </section>
       )}
     </section>
+  );
+}
+
+function HeaderMetric({ label, value, helper, onClick }: { label: string; value: string | number; helper: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className="rounded-lg border border-stone-200 bg-white px-4 py-3 text-left transition hover:border-cyan-700 hover:bg-cyan-50 focus:outline-none focus:ring-2 focus:ring-cyan-700 focus:ring-offset-2"
+      onClick={onClick}
+    >
+      <span className="block text-stone-500">{label}</span>
+      <span className="mt-1 block text-2xl font-semibold text-slate-950">{value}</span>
+      <span className="mt-1 block text-xs font-medium text-stone-500">{helper}</span>
+    </button>
   );
 }
 

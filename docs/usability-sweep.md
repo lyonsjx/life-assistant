@@ -24,6 +24,7 @@ Scope: app-wide route, tab, drawer, modal, list, form, notice, and action review
 - Consolidated the Today page's separate setup/insight warning panels into one calmer `Today Brief` section.
 - Added an `Open Planner` recovery action when a scheduling operation fails because another block already occupies the time.
 - Replaced the placeholder `/search` route with a usable global search page backed by the existing local search API.
+- Turned the top header metric tiles into clickable navigation targets with short helper labels.
 - Tightened a brittle reminder regression test so it verifies the TimeBlock generated from the ScheduleRequest instead of whichever seeded block sorts first.
 
 ## Cross-App Findings
@@ -112,7 +113,7 @@ Findings:
 - Fixed partially by replacing separate setup and insights panels with a single `Today Brief`.
 - Schedule/action errors were too red and too generic.
 - Quick capture is useful, but `Capture type` could use visible helper text for `Schedule request` vs `Action`.
-- Header metric cards should be clickable and should explain what `Open` means.
+- Header metric cards are now clickable and include short helper labels.
 
 Recommended next fixes:
 - Expand `Today Brief` into the eventual compact status strip with optional details.
