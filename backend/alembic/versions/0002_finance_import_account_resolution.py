@@ -1,6 +1,6 @@
 """Add finance import account resolution fields.
 
-Revision ID: 0002_finance_import_account_resolution
+Revision ID: 0002_finance_account_resolution
 Revises: 0001_initial_baseline
 Create Date: 2026-05-13
 """
@@ -11,7 +11,7 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "0002_finance_import_account_resolution"
+revision = "0002_finance_account_resolution"
 down_revision = "0001_initial_baseline"
 branch_labels = None
 depends_on = None
