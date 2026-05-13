@@ -15,14 +15,18 @@ from .recipe_page_parser import parse_page_metadata, parse_recipe_page
 from .robots_checker import fetch_text
 
 
+DEFAULT_PREVIEW_BATCH_SIZE = 5
+
+
 def parse_site_import_previews(session: Session, run_id: int, *, limit: int | None = None) -> RecipeSiteImportRun:
     run = get_run(session, run_id)
+    batch_limit = limit or min(run.max_pages, DEFAULT_PREVIEW_BATCH_SIZE)
     candidates = list(
         session.exec(
             select(RecipeSiteCandidateUrl)
-            .where(RecipeSiteCandidateUrl.import_run_id == run.id, RecipeSiteCandidateUrl.status.in_(["discovered", "candidate", "failed"]))
+            .where(RecipeSiteCandidateUrl.import_run_id == run.id, RecipeSiteCandidateUrl.status.in_(["discovered", "candidate"]))
             .order_by(RecipeSiteCandidateUrl.id)
-            .limit(limit or run.max_pages)
+            .limit(batch_limit)
         ).all()
     )
     run.status = "importing"

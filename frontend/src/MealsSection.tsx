@@ -155,6 +155,7 @@ const mealTypes = ["breakfast", "lunch", "dinner", "snack", "meal_prep", "desser
 const difficultyOptions = ["easy", "medium", "hard", "unknown"];
 const defaultCategories = ["Produce", "Meat & Seafood", "Dairy & Eggs", "Bakery", "Pantry", "Frozen", "Other"];
 const siteImportMaxPagesLimit = 5000;
+const siteImportPreviewBatchSize = 5;
 
 function localDate(value = new Date()) {
   return new Date(value.getTime() - value.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
@@ -997,7 +998,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       operation: "site-previews",
       state: "running",
       title: "Parsing recipe previews",
-      detail: "Fetching candidate pages and keeping only pages with structured Recipe data.",
+      detail: `Fetching candidate pages in ${siteImportPreviewBatchSize}-page batches so Railway does not drop one giant request.`,
       runId,
       steps: [
         { label: "Fetch candidate pages", status: "running" },
@@ -1006,17 +1007,42 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       ],
     });
     try {
-      const run = await parseRecipeSiteImportPreviews(runId);
-      const { items } = await refreshSiteImport(runId);
+      let latestRun = await getRecipeSiteImport(runId);
+      let latestItems = bulkItems;
+      let pendingCandidates = siteCandidates.filter((candidate) => ["discovered", "candidate"].includes(candidate.status)).length || latestRun.candidate_urls_found;
+      let checkedCount = latestItems.filter((item) => ["previewed", "duplicate", "failed", "needs_review", "imported"].includes(item.status)).length;
+
+      while (pendingCandidates > 0) {
+        setImportProgress({
+          operation: "site-previews",
+          state: "running",
+          title: "Parsing recipe previews",
+          detail: `Checked ${checkedCount} of ${latestRun.candidate_urls_found} candidate page${latestRun.candidate_urls_found === 1 ? "" : "s"}. ${pendingCandidates} remaining. Running next ${Math.min(siteImportPreviewBatchSize, pendingCandidates)}.`,
+          runId,
+          steps: [
+            { label: "Fetch candidate pages", status: "running" },
+            { label: "Extract recipe metadata", status: checkedCount > 0 ? "running" : "pending" },
+            { label: "Update preview list", status: "pending" },
+          ],
+        });
+        latestRun = await parseRecipeSiteImportPreviews(runId, siteImportPreviewBatchSize);
+        const refreshed = await refreshSiteImport(runId);
+        latestRun = refreshed.run;
+        latestItems = refreshed.items;
+        pendingCandidates = refreshed.candidates.filter((candidate) => ["discovered", "candidate"].includes(candidate.status)).length;
+        checkedCount = latestItems.filter((item) => ["previewed", "duplicate", "failed", "needs_review", "imported"].includes(item.status)).length;
+      }
+
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId, { showError: false });
-      const failedItems = items.filter((item) => item.status === "failed").length;
+      const failedItems = latestItems.filter((item) => item.status === "failed").length;
+      const readyItems = latestItems.filter((item) => item.status === "previewed").length;
       setImportProgress({
         operation: "site-previews",
-        state: run.status === "failed" ? "error" : "success",
-        title: run.status === "failed" ? "Preview parsing needs attention" : "Recipe previews parsed",
+        state: latestRun.status === "failed" ? "error" : "success",
+        title: latestRun.status === "failed" ? "Preview parsing needs attention" : "Recipe previews parsed",
         detail:
-          run.error_message ||
-          `${items.length} preview${items.length === 1 ? "" : "s"} available. ${failedItems ? `${failedItems} failed and can be reviewed in the run detail.` : "Select the recipes you want to save."}`,
+          latestRun.error_message ||
+          `${readyItems} importable preview${readyItems === 1 ? "" : "s"} available from ${checkedCount} checked candidate page${checkedCount === 1 ? "" : "s"}. ${failedItems ? `${failedItems} failed and can be reviewed in the run detail.` : "Select the recipes you want to save."}`,
         runId,
         steps: [
           { label: "Fetch candidate pages", status: "done" },
