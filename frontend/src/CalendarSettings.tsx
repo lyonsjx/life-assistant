@@ -501,7 +501,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
         {isLoading ? (
           <LoadingState label="Loading calendar settings" className="py-5" />
         ) : syncLog.length === 0 ? (
-          <EmptyState title="No synced time blocks yet." description="Planner blocks that sync to Google Calendar will appear here after Sync Now runs." className="py-5" />
+          <EmptyState title="No synced time blocks yet." description="Planner blocks that sync to Google Calendar will appear here after Sync Planner to Google runs." className="py-5" />
         ) : (
           <div className="grid gap-3">
             {syncLog.map((row) => (
@@ -524,7 +524,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
           Busy events are read-only until you choose one to add to Planner. Imported events become fixed TimeBlocks and are not pushed back to Google automatically.
         </p>
         {busyEvents.length === 0 ? (
-          <EmptyState title="No external Google busy events imported yet." description="Use Import Busy Events after connecting Google Calendar." className="py-5" />
+          <EmptyState title="No external Google busy events imported yet." description="Use Refresh read-only busy cache after connecting Google Calendar." className="py-5" />
         ) : (
           <div className="grid gap-3">
             {busyEvents.slice(0, 8).map((event) => {

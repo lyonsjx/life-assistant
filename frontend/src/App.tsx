@@ -872,7 +872,7 @@ function AppContent() {
       showNotice("Google busy events import finished.");
     } catch (caught) {
       setNotice(null);
-      setError(friendlyErrorMessage(caught, "Unable to import Google busy events"));
+      setError(friendlyErrorMessage(caught, "Unable to refresh Google busy events"));
     } finally {
       setIsSavingWeeklyReview(false);
     }
@@ -2023,7 +2023,7 @@ function AppContent() {
                     disabled={isSavingWeeklyReview}
                     onClick={() => void handleWeeklyBusyImport()}
                   >
-                    Import Busy Events
+                    Refresh busy cache
                   </button>
                   <button
                     type="button"

@@ -408,7 +408,7 @@ export default function SystemSection() {
       await triggerDueReminders();
       await loadSystem();
     } catch (caught) {
-      setError(friendlyErrorMessage(caught, "Unable to trigger due reminders"));
+      setError(friendlyErrorMessage(caught, "Unable to check due reminders"));
     }
   }
 

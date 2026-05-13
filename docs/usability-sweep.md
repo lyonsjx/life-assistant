@@ -525,3 +525,11 @@ Changes applied:
 
 Remaining friction:
 - System still needs a larger information architecture pass to separate daily health checks from advanced/developer tooling.
+
+## Follow-Up Sweep Notes - Cross-Page Vocabulary
+
+Changes applied:
+- Replaced remaining `Sync Now`, `Import Busy Events`, and `Trigger Due` wording in user-facing Calendar/System/Weekly Review surfaces with the clearer action names used elsewhere.
+
+Remaining friction:
+- Some backend/API fallback errors still contain generic `Request failed` text, but most frontend surfaces now translate common failures into friendlier messages.
