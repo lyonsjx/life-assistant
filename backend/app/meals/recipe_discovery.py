@@ -14,6 +14,9 @@ from .robots_checker import block_private_target, fetch_robots, fetch_text, norm
 from .sitemap_parser import looks_like_recipe_url, parse_sitemap_xml
 
 
+AUTO_MAX_PAGES_LIMIT = 5000
+
+
 @dataclass
 class SitemapDiscoveryInventory:
     urls: list[tuple[str, str]] = field(default_factory=list)
@@ -22,7 +25,15 @@ class SitemapDiscoveryInventory:
     skipped_urls: int = 0
 
 
-def create_site_import_run(session: Session, source_url: str, *, max_pages: int | None = None, crawl_delay_seconds: float | None = None, discovery_method: str | None = None) -> RecipeSiteImportRun:
+def create_site_import_run(
+    session: Session,
+    source_url: str,
+    *,
+    max_pages: int | None = None,
+    auto_max_pages: bool = False,
+    crawl_delay_seconds: float | None = None,
+    discovery_method: str | None = None,
+) -> RecipeSiteImportRun:
     normalized = normalized_url(source_url)
     block_private_target(normalized)
     run = RecipeSiteImportRun(
@@ -30,6 +41,7 @@ def create_site_import_run(session: Session, source_url: str, *, max_pages: int 
         normalized_domain=normalized_domain(normalized),
         discovery_method=discovery_method or "sitemap",
         max_pages=max_pages or 50,
+        auto_max_pages=auto_max_pages,
         crawl_delay_seconds=1.5 if crawl_delay_seconds is None else crawl_delay_seconds,
     )
     session.add(run)
@@ -72,13 +84,19 @@ def discover_recipe_candidates(session: Session, run_id: int, *, sitemap_only: b
         source_path = urlparse(run.source_url).path.lower()
         submitted_sitemap = [run.source_url] if "sitemap" in source_path and source_path.endswith((".xml", ".xml.gz", ".txt")) else []
         sitemap_urls = list(dict.fromkeys([*submitted_sitemap, *robots.sitemaps, urljoin(run.source_url, "/sitemap.xml")]))
-        sitemap_inventory = discover_from_sitemaps_with_inventory(run, sitemap_urls, robots)
+        sitemap_inventory = discover_from_sitemaps_with_inventory(run, sitemap_urls, robots, queue_limit=AUTO_MAX_PAGES_LIMIT if run.auto_max_pages else run.max_pages)
         discovered = sitemap_inventory.urls
         run.sitemap_urls_found = sitemap_inventory.sitemap_files_checked
         run.sitemap_total_urls_found = sitemap_inventory.total_urls_found
         run.sitemap_urls_skipped = sitemap_inventory.skipped_urls
+        if run.auto_max_pages:
+            run.max_pages = max(1, len(discovered))
         if len(discovered) < 5 and not sitemap_only:
+            if run.auto_max_pages:
+                run.max_pages = AUTO_MAX_PAGES_LIMIT
             discovered.extend(discover_from_shallow_links(run, robots))
+            if run.auto_max_pages:
+                run.max_pages = max(1, len(discovered))
             run.discovery_method = "mixed"
         added = add_candidate_urls(session, run, discovered)
         run.candidate_urls_found = len(list(session.exec(select(RecipeSiteCandidateUrl).where(RecipeSiteCandidateUrl.import_run_id == run.id)).all()))
@@ -132,10 +150,11 @@ def discover_from_sitemaps(run: RecipeSiteImportRun, sitemap_urls: list[str], ro
     return discover_from_sitemaps_with_inventory(run, sitemap_urls, robots).urls
 
 
-def discover_from_sitemaps_with_inventory(run: RecipeSiteImportRun, sitemap_urls: list[str], robots) -> SitemapDiscoveryInventory:
+def discover_from_sitemaps_with_inventory(run: RecipeSiteImportRun, sitemap_urls: list[str], robots, *, queue_limit: int | None = None) -> SitemapDiscoveryInventory:
     inventory = SitemapDiscoveryInventory()
     visited: set[str] = set()
     queue = list(sitemap_urls)
+    candidate_limit = queue_limit if queue_limit is not None else run.max_pages
     while queue and len(visited) < 100:
         sitemap_url = queue.pop(0)
         if sitemap_url in visited:
@@ -159,7 +178,7 @@ def discover_from_sitemaps_with_inventory(run: RecipeSiteImportRun, sitemap_urls
                 inventory.total_urls_found += 1
             allowed = same_site and path_is_allowed(url, robots) and not is_obvious_non_recipe_url(url)
             likely_candidate = allowed and (trust_content_urls or looks_like_recipe_url(url))
-            if likely_candidate and len(inventory.urls) < run.max_pages:
+            if likely_candidate and len(inventory.urls) < candidate_limit:
                 inventory.urls.append((normalized_url(url), "sitemap"))
             elif same_site and not likely_candidate:
                 inventory.skipped_urls += 1

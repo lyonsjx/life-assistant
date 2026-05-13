@@ -430,6 +430,40 @@ def test_post_sitemap_discovers_plain_recipe_slugs(client: TestClient, monkeypat
     assert any(candidate["normalized_url"] == "https://example.com/egg-roll-in-a-bowl" for candidate in candidates)
 
 
+def test_auto_max_pages_uses_sitemap_candidate_count(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = client.post("/meals/site-imports", json={"source_url": "https://example.com/recipes", "auto_max_pages": True, "crawl_delay_seconds": 0}).json()
+
+    def fake_robots(url: str) -> RobotsResult:
+        return RobotsResult(robots_url="https://example.com/robots.txt", checked=True, allowed=True, sitemaps=["https://example.com/sitemap.xml"])
+
+    def fake_fetch(url: str, timeout: float = 15) -> tuple[str, str, str]:
+        if url == "https://example.com/sitemap.xml":
+            return (
+                """<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+                <sitemap><loc>https://example.com/post-sitemap.xml</loc></sitemap>
+                </sitemapindex>""",
+                url,
+                "application/xml",
+            )
+        return (
+            """<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+            <url><loc>https://example.com/egg-roll-in-a-bowl/</loc></url>
+            <url><loc>https://example.com/sun-dried-tomato-pesto/</loc></url>
+            <url><loc>https://example.com/about</loc></url>
+            </urlset>""",
+            url,
+            "application/xml",
+        )
+
+    monkeypatch.setattr("app.meals.recipe_discovery.fetch_robots", fake_robots)
+    monkeypatch.setattr("app.meals.recipe_discovery.fetch_text", fake_fetch)
+    payload = client.post(f"/meals/site-imports/{run['id']}/discover", params={"sitemap_only": True}).json()
+
+    assert payload["auto_max_pages"] is True
+    assert payload["max_pages"] == 2
+    assert payload["candidate_urls_found"] == 2
+
+
 def create_discovered_site_import(client: TestClient) -> dict:
     run = client.post("/meals/site-imports", json={"source_url": "https://example.com/recipes", "crawl_delay_seconds": 0}).json()
     # Create the candidate through the normal discovery endpoint in tests that monkeypatch fetches.

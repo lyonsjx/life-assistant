@@ -154,7 +154,7 @@ const mealSlots = ["breakfast", "lunch", "dinner", "snack", "meal_prep"];
 const mealTypes = ["breakfast", "lunch", "dinner", "snack", "meal_prep", "dessert", "other"];
 const difficultyOptions = ["easy", "medium", "hard", "unknown"];
 const defaultCategories = ["Produce", "Meat & Seafood", "Dairy & Eggs", "Bakery", "Pantry", "Frozen", "Other"];
-const siteImportMaxPagesLimit = 250;
+const siteImportMaxPagesLimit = 5000;
 
 function localDate(value = new Date()) {
   return new Date(value.getTime() - value.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
@@ -474,7 +474,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [siteCandidates, setSiteCandidates] = useState<RecipeSiteCandidateUrl[]>([]);
   const [bulkItems, setBulkItems] = useState<RecipeBulkImportItem[]>([]);
   const [selectedBulkItemIds, setSelectedBulkItemIds] = useState<number[]>([]);
-  const [siteImportForm, setSiteImportForm] = useState({ source_url: "", max_pages: 50, crawl_delay_seconds: 1.5, sitemap_only: true });
+  const [siteImportForm, setSiteImportForm] = useState({ source_url: "", max_pages: null as number | null, auto_max_pages: true, crawl_delay_seconds: 1.5, sitemap_only: true });
   const [recommendations, setRecommendations] = useState<RecipeRecommendation[]>([]);
   const [recipeFeedback, setRecipeFeedback] = useState<Record<number, RecipeFeedback[]>>({});
   const [feedbackDrafts, setFeedbackDrafts] = useState<Record<number, { overall_rating: string; would_make_again: string; notes: string }>>({});
@@ -938,7 +938,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     try {
       let run = await createRecipeSiteImport({
         source_url: siteImportForm.source_url.trim(),
-        max_pages: siteImportForm.max_pages,
+        max_pages: siteImportForm.auto_max_pages ? null : siteImportForm.max_pages,
+        auto_max_pages: siteImportForm.auto_max_pages,
         crawl_delay_seconds: siteImportForm.crawl_delay_seconds,
         discovery_method: siteImportForm.sitemap_only ? "sitemap" : "mixed",
         sitemap_only: siteImportForm.sitemap_only,
@@ -973,7 +974,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         runId: run.id,
         steps: siteStepProgress(stopped ? "failed" : "done"),
       });
-      setSiteImportForm({ ...siteImportForm, source_url: "" });
+      setSiteImportForm({ ...siteImportForm, source_url: "", max_pages: run.max_pages });
     } catch (caught) {
       const message = readableError(caught, "Unable to discover recipes from site");
       setError(message);
@@ -2208,25 +2209,39 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
               <FormField id="recipe-site-url" label="Recipe site URL" required helperText="Paste a recipe site, category page, sitemap, or individual recipe URL.">
                 <input id="recipe-site-url" aria-describedby={fieldDescribedBy("recipe-site-url", "Paste a recipe site, category page, sitemap, or individual recipe URL.")} className={inputClass} placeholder="https://example.com/recipes" value={siteImportForm.source_url} onChange={(event) => setSiteImportForm({ ...siteImportForm, source_url: event.target.value })} />
               </FormField>
+              <Checkbox label="Auto-count pages from sitemap" checked={siteImportForm.auto_max_pages} onChange={(checked) => setSiteImportForm({ ...siteImportForm, auto_max_pages: checked, max_pages: checked ? null : siteImportForm.max_pages ?? 100 })} />
               <div className="grid gap-3 sm:grid-cols-2">
-                <NumberInput label="Max pages" helperText="Batch size for page validation. Start with 50, use 100 for a normal run, or 250 for a large catalogue batch." value={siteImportForm.max_pages} onChange={(value) => setSiteImportForm({ ...siteImportForm, max_pages: Math.min(siteImportMaxPagesLimit, Math.max(1, value ?? 50)) })} />
+                <NumberInput
+                  label="Max pages"
+                  helperText={siteImportForm.auto_max_pages ? "Auto mode fills this from the sitemap during discovery." : "Manual page-validation limit. Use this only when a site is too large or noisy."}
+                  value={siteImportForm.max_pages}
+                  disabled={siteImportForm.auto_max_pages}
+                  placeholder={siteImportForm.auto_max_pages ? "Auto" : undefined}
+                  onChange={(value) => setSiteImportForm({ ...siteImportForm, max_pages: Math.min(siteImportMaxPagesLimit, Math.max(1, value ?? 50)) })}
+                />
                 <NumberInput label="Crawl delay seconds" helperText="Delay between requests so the app does not hammer the site." value={siteImportForm.crawl_delay_seconds} onChange={(value) => setSiteImportForm({ ...siteImportForm, crawl_delay_seconds: value ?? 1.5 })} />
               </div>
               <div className="rounded-md border border-stone-200 bg-stone-50 p-3 text-sm text-stone-600">
-                <p className="font-medium text-slate-800">Max pages presets</p>
-                <p className="mt-1">Max pages controls how many candidate pages this run will validate, not how many recipes exist on the site.</p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {maxPagesPresetValues.map((value) => (
-                    <button
-                      key={value}
-                      type="button"
-                      className={secondaryButtonClass}
-                      onClick={() => setSiteImportForm({ ...siteImportForm, max_pages: value })}
-                    >
-                      {value === 50 ? "Test 50" : value === 100 ? "Normal 100" : `Large ${value}`}
-                    </button>
-                  ))}
-                </div>
+                <p className="font-medium text-slate-800">{siteImportForm.auto_max_pages ? "Automatic page count" : "Manual max pages"}</p>
+                <p className="mt-1">
+                  {siteImportForm.auto_max_pages
+                    ? "Discovery will inspect the sitemap, count eligible candidate pages, and fill Max pages automatically so the run is not artificially capped."
+                    : "Max pages controls how many candidate pages this run will validate. Manual mode is useful for test runs or very noisy sites."}
+                </p>
+                {!siteImportForm.auto_max_pages ? (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {maxPagesPresetValues.map((value) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={secondaryButtonClass}
+                        onClick={() => setSiteImportForm({ ...siteImportForm, max_pages: value })}
+                      >
+                        {value === 50 ? "Test 50" : value === 100 ? "Normal 100" : `Large ${value}`}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
                 <MaxPagesGuidance run={selectedSiteImportRun} items={bulkItems} currentMaxPages={siteImportForm.max_pages} />
               </div>
               <Checkbox label="Sitemap only" checked={siteImportForm.sitemap_only} onChange={(checked) => setSiteImportForm({ ...siteImportForm, sitemap_only: checked })} />
@@ -2699,7 +2714,7 @@ function SiteImportRunSummary({ run, candidates, items }: { run: RecipeSiteImpor
   );
 }
 
-function MaxPagesGuidance({ run, items, currentMaxPages }: { run: RecipeSiteImportRun | null; items: RecipeBulkImportItem[]; currentMaxPages: number }) {
+function MaxPagesGuidance({ run, items, currentMaxPages }: { run: RecipeSiteImportRun | null; items: RecipeBulkImportItem[]; currentMaxPages: number | null }) {
   if (!run || run.sitemap_total_urls_found === 0) {
     return <p className="mt-3 text-xs leading-5">No sitemap inventory yet. Run discovery once with 50 or 100 pages, then this panel will show how large the catalogue is.</p>;
   }
@@ -2708,7 +2723,8 @@ function MaxPagesGuidance({ run, items, currentMaxPages }: { run: RecipeSiteImpo
   const queued = run.candidate_urls_found;
   const validated = run.recipe_urls_found;
   const checked = items.filter((item) => ["previewed", "duplicate", "failed", "needs_review", "imported"].includes(item.status)).length;
-  const currentEstimate = estimateRecipeYield(currentMaxPages, run, items);
+  const displayedMaxPages = currentMaxPages ?? run.max_pages;
+  const currentEstimate = estimateRecipeYield(displayedMaxPages, run, items);
   const largeEstimate = estimateRecipeYield(siteImportMaxPagesLimit, run, items);
   const capHit = queued >= run.max_pages && totalUrls > queued;
 
@@ -2722,7 +2738,7 @@ function MaxPagesGuidance({ run, items, currentMaxPages }: { run: RecipeSiteImpo
         <p className="mt-1">
           Preview validation found <strong className="text-slate-800">{validated}</strong> recipe page{validated === 1 ? "" : "s"} from{" "}
           <strong className="text-slate-800">{checked}</strong> checked page{checked === 1 ? "" : "s"}.
-          {currentEstimate ? ` At the current ${currentMaxPages}-page batch size, expect about ${currentEstimate} importable recipes.` : ""}
+          {currentEstimate ? ` At the current ${displayedMaxPages}-page batch size, expect about ${currentEstimate} importable recipes.` : ""}
           {largeEstimate ? ` A ${siteImportMaxPagesLimit}-page batch would estimate about ${largeEstimate}.` : ""}
         </p>
       ) : (
@@ -2852,12 +2868,35 @@ function Checkbox({ label, checked, onChange }: { label: string; checked: boolea
   );
 }
 
-function NumberInput({ label, helperText, value, onChange }: { label: string; helperText?: string; value: number | null; onChange: (value: number | null) => void }) {
+function NumberInput({
+  label,
+  helperText,
+  value,
+  onChange,
+  disabled = false,
+  placeholder,
+}: {
+  label: string;
+  helperText?: string;
+  value: number | null;
+  onChange: (value: number | null) => void;
+  disabled?: boolean;
+  placeholder?: string;
+}) {
   const id = `number-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   return (
     <label className="grid gap-1 text-sm font-medium text-slate-700">
       {label}
-      <input className={inputClass} type="number" step="0.01" value={value ?? ""} aria-describedby={helperText ? `${id}-help` : undefined} onChange={(event) => onChange(asNullableNumber(event.target.value))} />
+      <input
+        className={inputClass}
+        type="number"
+        step="0.01"
+        value={value ?? ""}
+        disabled={disabled}
+        placeholder={placeholder}
+        aria-describedby={helperText ? `${id}-help` : undefined}
+        onChange={(event) => onChange(asNullableNumber(event.target.value))}
+      />
       {helperText ? <span id={`${id}-help`} className="text-xs leading-5 text-stone-500">{helperText}</span> : null}
     </label>
   );

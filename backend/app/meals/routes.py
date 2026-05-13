@@ -535,6 +535,7 @@ def create_site_import(request: RecipeSiteImportCreateRequest, session: Session 
             session,
             request.source_url,
             max_pages=request.max_pages,
+            auto_max_pages=request.auto_max_pages,
             crawl_delay_seconds=request.crawl_delay_seconds,
             discovery_method=request.discovery_method,
         )
@@ -564,7 +565,7 @@ def discover_site_import(run_id: int, sitemap_only: bool = Query(default=False),
 
 
 @router.post("/site-imports/{run_id}/parse-previews", response_model=RecipeSiteImportRunRead)
-def parse_site_import_previews_endpoint(run_id: int, limit: int | None = Query(default=None, ge=1, le=250), session: Session = Depends(get_session)) -> RecipeSiteImportRun:
+def parse_site_import_previews_endpoint(run_id: int, limit: int | None = Query(default=None, ge=1, le=5000), session: Session = Depends(get_session)) -> RecipeSiteImportRun:
     try:
         return parse_site_import_previews(session, run_id, limit=limit)
     except ValueError as exc:

@@ -2235,7 +2235,8 @@ class RecipeSiteImportRunBase(SQLModel):
     recipes_imported: int = 0
     recipes_skipped_duplicate: int = 0
     recipes_failed: int = 0
-    max_pages: int = Field(default=50, ge=1, le=250)
+    max_pages: int = Field(default=50, ge=1, le=5000)
+    auto_max_pages: bool = False
     crawl_delay_seconds: float = Field(default=1.5, ge=0, le=30)
     error_message: str | None = Field(default=None, max_length=4000)
     review_item_id: int | None = Field(default=None, foreign_key="reviewitem.id")
@@ -2257,7 +2258,8 @@ class RecipeSiteImportRunRead(RecipeSiteImportRunBase):
 
 class RecipeSiteImportCreateRequest(SQLModel):
     source_url: str = Field(min_length=1, max_length=1000)
-    max_pages: int | None = Field(default=None, ge=1, le=250)
+    max_pages: int | None = Field(default=None, ge=1, le=5000)
+    auto_max_pages: bool = False
     crawl_delay_seconds: float | None = Field(default=None, ge=0, le=30)
     discovery_method: str | None = Field(default=None, max_length=60)
     sitemap_only: bool = False

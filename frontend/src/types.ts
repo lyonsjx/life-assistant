@@ -2021,6 +2021,7 @@ export type RecipeSiteImportRun = {
   recipes_skipped_duplicate: number;
   recipes_failed: number;
   max_pages: number;
+  auto_max_pages: boolean;
   crawl_delay_seconds: number;
   error_message: string | null;
   review_item_id: number | null;
@@ -2033,6 +2034,7 @@ export type RecipeSiteImportRun = {
 export type RecipeSiteImportCreateRequest = {
   source_url: string;
   max_pages?: number | null;
+  auto_max_pages?: boolean;
   crawl_delay_seconds?: number | null;
   discovery_method?: string | null;
   sitemap_only?: boolean;
