@@ -99,6 +99,7 @@ import type {
   GroceryListItemUpdate,
   GroceryListUpdate,
   GroceryStore,
+  GoogleCalendarConnectUrl,
   GoogleCalendarStatus,
   GoogleCalendarSyncResult,
   GoogleBusyEvent,
@@ -303,8 +304,9 @@ function authHeaders(contentType = true): HeadersInit {
   };
 }
 
-export function getGoogleCalendarConnectUrl(): string {
-  return `${API_BASE_URL}/calendar/google/connect`;
+export async function getGoogleCalendarConnectUrl(): Promise<string> {
+  const result = await request<GoogleCalendarConnectUrl>("/calendar/google/connect-url");
+  return result.authorization_url;
 }
 
 async function refreshAccessToken(): Promise<boolean> {

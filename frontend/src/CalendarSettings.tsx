@@ -114,6 +114,18 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
     }
   }
 
+  async function handleConnect() {
+    setIsSaving(true);
+    setError(null);
+    try {
+      const authorizationUrl = await getGoogleCalendarConnectUrl();
+      window.location.assign(authorizationUrl);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to start Google Calendar connection");
+      setIsSaving(false);
+    }
+  }
+
   const integration = status?.integration ?? null;
   const connected = integration?.status === "connected";
 
@@ -126,10 +138,10 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
             <p className="mt-1 text-sm text-stone-500">One-way sync from Life Assistant to a dedicated Google Calendar.</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <a className={buttonClass} href={getGoogleCalendarConnectUrl()}>
+            <button type="button" className={buttonClass} onClick={handleConnect} disabled={isSaving}>
               <ExternalLink className="h-4 w-4" aria-hidden="true" />
               Connect Google Calendar
-            </a>
+            </button>
             <button type="button" className={secondaryButtonClass} onClick={handleDisconnect} disabled={!connected || isSaving}>
               <Unplug className="h-4 w-4" aria-hidden="true" />
               Disconnect

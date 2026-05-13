@@ -431,6 +431,10 @@ export type GoogleCalendarStatus = {
   integration: CalendarIntegration | null;
 };
 
+export type GoogleCalendarConnectUrl = {
+  authorization_url: string;
+};
+
 export type CalendarSyncMapping = {
   id: number;
   provider: string;

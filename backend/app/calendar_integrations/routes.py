@@ -27,6 +27,7 @@ from .google_busy_import import import_google_busy_events
 from .google_client import GoogleCalendarClient
 from .google_oauth import (
     build_authorization_url,
+    decrypt_token,
     exchange_code_for_tokens,
     get_google_oauth_config,
     parse_email_from_id_token,
@@ -54,6 +55,17 @@ def connect_google_calendar() -> RedirectResponse:
             detail="Google Calendar OAuth is not configured. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI.",
         )
     return RedirectResponse(build_authorization_url(config))
+
+
+@router.get("/connect-url")
+def google_calendar_connect_url() -> dict[str, str]:
+    config = get_google_oauth_config()
+    if not config.configured:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Google Calendar OAuth is not configured. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI.",
+        )
+    return {"authorization_url": build_authorization_url(config)}
 
 
 @router.get("/callback", response_class=HTMLResponse)
