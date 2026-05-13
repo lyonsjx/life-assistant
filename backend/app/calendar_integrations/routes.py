@@ -40,6 +40,7 @@ from .google_oauth import (
     verify_oauth_state,
 )
 from .google_sync import delete_google_event_for_time_block, get_access_token_for_integration, get_google_integration, sync_selected_time_blocks, sync_time_block_to_google
+from .import_filters import apply_google_calendar_import_filters
 from .token_store import store_google_tokens
 
 
@@ -311,6 +312,8 @@ def create_google_calendar_import_filter(
     )
     session.add(import_filter)
     session.commit()
+    apply_google_calendar_import_filters(session)
+    session.commit()
     session.refresh(import_filter)
     record_audit_log(
         session,
@@ -348,6 +351,8 @@ def update_google_calendar_import_filter(
     _validate_import_filter(import_filter.calendar_id, import_filter.calendar_name, import_filter.title_contains)
     import_filter.updated_at = utc_now()
     session.add(import_filter)
+    session.commit()
+    apply_google_calendar_import_filters(session)
     session.commit()
     session.refresh(import_filter)
     record_audit_log(

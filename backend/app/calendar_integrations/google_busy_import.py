@@ -12,7 +12,7 @@ from ..core.system_log import record_system_log
 from ..models import CalendarIntegration, CalendarSyncMapping, GoogleBusyEvent, GoogleBusyEventRead, GoogleBusyImportResult, TimeBlock, utc_now
 from .calendar_errors import is_not_found_error, is_sync_token_gone_error, record_calendar_error
 from .google_sync import get_access_token_for_integration, get_connected_google_integration
-from .import_filters import google_event_allowed_by_import_filters
+from .import_filters import apply_google_calendar_import_filters, google_event_allowed_by_import_filters
 
 
 DEFAULT_TIMEZONE = "America/Toronto"
@@ -348,6 +348,7 @@ def import_google_busy_events(
         if not allow_sync_token_storage:
             integration.busy_sync_token = None
 
+        apply_google_calendar_import_filters(session)
         integration.last_busy_import_at = utc_now()
         integration.status = "connected"
         integration.last_error = "; ".join(result.errors)[:4000] if result.errors else None

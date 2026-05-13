@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
+
+from sqlalchemy import or_
 from sqlmodel import Session, select
 
-from ..models import GoogleBusyEvent, GoogleCalendarImportFilter
+from ..models import CalendarSyncMapping, GoogleBusyEvent, GoogleCalendarImportFilter, TimeBlock, utc_now
 
 
 def _normalize(value: str | None) -> str:
@@ -64,3 +67,94 @@ def google_busy_event_allowed_by_import_filters(session: Session, busy_event: Go
         calendar_name=busy_event.calendar_name,
         summary=busy_event.summary,
     )
+
+
+def _raw_google_status(busy_event: GoogleBusyEvent) -> str:
+    if not busy_event.raw_json:
+        return "confirmed"
+    try:
+        payload = json.loads(busy_event.raw_json)
+    except Exception:
+        return "confirmed"
+    if isinstance(payload, dict):
+        return str(payload.get("status") or "confirmed")
+    return "confirmed"
+
+
+def _imported_blocks_for_busy_event(session: Session, busy_event: GoogleBusyEvent) -> list[TimeBlock]:
+    clauses = [TimeBlock.google_calendar_event_id == busy_event.google_event_id]
+    if busy_event.id is not None:
+        clauses.append(TimeBlock.source_id == busy_event.id)
+    statement = select(TimeBlock).where(
+        TimeBlock.source_type == "google_calendar",
+        or_(*clauses),
+    )
+    blocks = session.exec(statement).all()
+    by_id: dict[int, TimeBlock] = {}
+    for block in blocks:
+        if block.id is not None:
+            by_id[block.id] = block
+    return list(by_id.values())
+
+
+def _mappings_for_busy_event(session: Session, busy_event: GoogleBusyEvent) -> list[CalendarSyncMapping]:
+    return list(
+        session.exec(
+            select(CalendarSyncMapping).where(
+                CalendarSyncMapping.provider == "google",
+                CalendarSyncMapping.google_calendar_id == busy_event.google_calendar_id,
+                CalendarSyncMapping.google_event_id == busy_event.google_event_id,
+                CalendarSyncMapping.sync_direction == "google_to_app",
+                CalendarSyncMapping.local_object_type == "time_block",
+            )
+        ).all()
+    )
+
+
+def retire_busy_event_for_filter(session: Session, busy_event: GoogleBusyEvent) -> int:
+    now = utc_now()
+    busy_event.status = "filtered"
+    busy_event.updated_at = now
+    session.add(busy_event)
+
+    block_count = 0
+    for block in _imported_blocks_for_busy_event(session, busy_event):
+        if block.status != "cancelled":
+            block_count += 1
+        block.status = "cancelled"
+        block.google_sync_status = "filtered"
+        block.google_sync_error = "Filtered by Google Calendar import filter"
+        block.updated_at = now
+        session.add(block)
+
+    for mapping in _mappings_for_busy_event(session, busy_event):
+        mapping.status = "filtered"
+        mapping.error_message = "Filtered by Google Calendar import filter"
+        mapping.updated_at = now
+        session.add(mapping)
+
+    return block_count
+
+
+def restore_busy_event_after_filter_change(session: Session, busy_event: GoogleBusyEvent) -> None:
+    if busy_event.status != "filtered":
+        return
+    busy_event.status = _raw_google_status(busy_event)
+    busy_event.updated_at = utc_now()
+    session.add(busy_event)
+
+
+def apply_google_calendar_import_filters(session: Session) -> dict[str, int]:
+    summary = {"events_filtered": 0, "blocks_cancelled": 0, "events_restored": 0}
+    busy_events = session.exec(select(GoogleBusyEvent)).all()
+    for busy_event in busy_events:
+        allowed, _ = google_busy_event_allowed_by_import_filters(session, busy_event)
+        if allowed:
+            if busy_event.status == "filtered":
+                restore_busy_event_after_filter_change(session, busy_event)
+                summary["events_restored"] += 1
+            continue
+        if busy_event.status != "filtered":
+            summary["events_filtered"] += 1
+        summary["blocks_cancelled"] += retire_busy_event_for_filter(session, busy_event)
+    return summary
