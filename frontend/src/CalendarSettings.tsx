@@ -59,6 +59,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
   }, []);
 
   async function handleDisconnect() {
+    if (!window.confirm("Disconnect Google Calendar? Life Assistant will stop syncing new calendar changes until you connect again. Existing local Planner data stays intact.")) return;
     setIsSaving(true);
     setError(null);
     try {

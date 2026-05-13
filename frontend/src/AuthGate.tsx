@@ -1,6 +1,7 @@
 import { FormEvent, ReactNode, useState } from "react";
 import { LockKeyhole, Loader2, ShieldCheck } from "lucide-react";
 import { useAuth } from "./AuthContext";
+import { FormField } from "./components/forms";
 
 function deviceName() {
   return navigator.userAgent.includes("Mobile") ? "Mobile browser" : "Desktop browser";
@@ -115,7 +116,9 @@ export default function AuthGate({ children }: { children: ReactNode }) {
             <h2 className="text-lg font-semibold text-slate-950">Confirm it’s you</h2>
             <p className="mt-1 text-sm text-stone-600">This action touches sensitive local data. Re-enter your password to continue.</p>
             {reauthError ? <p className="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{reauthError}</p> : null}
-            <input className="mt-4 w-full rounded-md border border-stone-300 px-3 py-3" type="password" value={reauthPassword} onChange={(event) => setReauthPassword(event.target.value)} placeholder="Password" />
+            <FormField id="reauth-password" label="Password" required className="mt-4" helperText="Sensitive actions need a fresh password check.">
+              <input id="reauth-password" className="w-full rounded-md border border-stone-300 px-3 py-3" type="password" value={reauthPassword} onChange={(event) => setReauthPassword(event.target.value)} />
+            </FormField>
             <div className="mt-4 flex justify-end gap-2">
               <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={auth.clearReauthRequired}>Cancel</button>
               <button className="rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white">Continue</button>

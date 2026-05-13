@@ -19,6 +19,7 @@ import {
   updateReminderRule,
   updateReminderSettings,
 } from "./api";
+import { FormField, fieldDescribedBy } from "./components/forms";
 import type { NewReminder, NewReminderRule, NotificationEvent, Reminder, ReminderRule, ReminderSettings } from "./types";
 
 const emptyReminder: NewReminder = {
@@ -304,24 +305,30 @@ export default function RemindersSection() {
           <form onSubmit={handleCreateReminder} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="text-lg font-semibold">Create Reminder</h2>
             <div className="mt-4 grid gap-3">
-              <input className="rounded-md border border-stone-300 px-3 py-2" placeholder="Title" value={reminderForm.title} onChange={(event) => setReminderForm((current) => ({ ...current, title: event.target.value }))} required />
-              <textarea className="min-h-20 rounded-md border border-stone-300 px-3 py-2" placeholder="Description" value={reminderForm.description ?? ""} onChange={(event) => setReminderForm((current) => ({ ...current, description: event.target.value }))} />
+              <FormField id="reminder-title" label="Reminder title" required helperText="Name the nudge you want to see in Today and Reminders.">
+                <input id="reminder-title" aria-describedby={fieldDescribedBy("reminder-title", "Name the nudge you want to see in Today and Reminders.")} className="rounded-md border border-stone-300 px-3 py-2" placeholder="Example: Take out recycling" value={reminderForm.title} onChange={(event) => setReminderForm((current) => ({ ...current, title: event.target.value }))} required />
+              </FormField>
+              <FormField id="reminder-description" label="Description" optional>
+                <textarea id="reminder-description" className="min-h-20 rounded-md border border-stone-300 px-3 py-2" placeholder="Example: Bring the bins back in after pickup" value={reminderForm.description ?? ""} onChange={(event) => setReminderForm((current) => ({ ...current, description: event.target.value }))} />
+              </FormField>
               <div className="grid gap-3 sm:grid-cols-2">
-                <input className="rounded-md border border-stone-300 px-3 py-2" placeholder="Module" value={reminderForm.source_module} onChange={(event) => setReminderForm((current) => ({ ...current, source_module: event.target.value }))} />
-                <select className="rounded-md border border-stone-300 px-3 py-2" value={reminderForm.priority} onChange={(event) => setReminderForm((current) => ({ ...current, priority: event.target.value }))}>
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                </select>
+                <FormField id="reminder-source-module" label="Source module" helperText="Use general for manual reminders.">
+                  <input id="reminder-source-module" aria-describedby={fieldDescribedBy("reminder-source-module", "Use general for manual reminders.")} className="rounded-md border border-stone-300 px-3 py-2" placeholder="general" value={reminderForm.source_module} onChange={(event) => setReminderForm((current) => ({ ...current, source_module: event.target.value }))} />
+                </FormField>
+                <FormField id="reminder-priority" label="Priority">
+                  <select id="reminder-priority" className="rounded-md border border-stone-300 px-3 py-2" value={reminderForm.priority} onChange={(event) => setReminderForm((current) => ({ ...current, priority: event.target.value }))}>
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </FormField>
               </div>
-              <label className="grid gap-1 text-sm font-medium text-slate-700">
-                Trigger
-                <input className="rounded-md border border-stone-300 px-3 py-2" type="datetime-local" value={reminderForm.trigger_at ?? ""} onChange={(event) => setReminderForm((current) => ({ ...current, trigger_at: event.target.value }))} />
-              </label>
-              <label className="grid gap-1 text-sm font-medium text-slate-700">
-                Due
-                <input className="rounded-md border border-stone-300 px-3 py-2" type="datetime-local" value={reminderForm.due_at ?? ""} onChange={(event) => setReminderForm((current) => ({ ...current, due_at: event.target.value }))} />
-              </label>
+              <FormField id="reminder-trigger" label="Trigger time" helperText="When the reminder should appear in the app.">
+                <input id="reminder-trigger" aria-describedby={fieldDescribedBy("reminder-trigger", "When the reminder should appear in the app.")} className="rounded-md border border-stone-300 px-3 py-2" type="datetime-local" value={reminderForm.trigger_at ?? ""} onChange={(event) => setReminderForm((current) => ({ ...current, trigger_at: event.target.value }))} />
+              </FormField>
+              <FormField id="reminder-due" label="Due time" optional helperText="After this time, the reminder appears as overdue until completed or dismissed.">
+                <input id="reminder-due" aria-describedby={fieldDescribedBy("reminder-due", "After this time, the reminder appears as overdue until completed or dismissed.")} className="rounded-md border border-stone-300 px-3 py-2" type="datetime-local" value={reminderForm.due_at ?? ""} onChange={(event) => setReminderForm((current) => ({ ...current, due_at: event.target.value }))} />
+              </FormField>
               <button type="submit" className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white">
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 Add Reminder
@@ -337,10 +344,9 @@ export default function RemindersSection() {
                   In-app reminders
                   <input type="checkbox" checked={settings.in_app_enabled} onChange={(event) => void handleSettingsChange({ in_app_enabled: event.target.checked })} />
                 </label>
-                <label className="grid gap-1 text-sm font-medium text-slate-700">
-                  Default snooze minutes
-                  <input className="rounded-md border border-stone-300 px-3 py-2" type="number" value={settings.default_snooze_minutes} onChange={(event) => void handleSettingsChange({ default_snooze_minutes: Number(event.target.value) })} />
-                </label>
+                <FormField id="reminder-default-snooze" label="Default snooze minutes" helperText="Used when you snooze without choosing a custom time.">
+                  <input id="reminder-default-snooze" className="rounded-md border border-stone-300 px-3 py-2" type="number" value={settings.default_snooze_minutes} onChange={(event) => void handleSettingsChange({ default_snooze_minutes: Number(event.target.value) })} />
+                </FormField>
                 <label className="flex items-center justify-between gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm">
                   Daily digest
                   <input type="checkbox" checked={settings.daily_digest_enabled} onChange={(event) => void handleSettingsChange({ daily_digest_enabled: event.target.checked })} />
@@ -368,11 +374,19 @@ export default function RemindersSection() {
         </div>
 
         <form onSubmit={handleCreateRule} className="mb-5 grid gap-3 rounded-lg border border-stone-200 bg-stone-50 p-4 md:grid-cols-6">
-          <input className="rounded-md border border-stone-300 px-3 py-2 md:col-span-2" placeholder="Rule name" value={ruleForm.name} onChange={(event) => setRuleForm((current) => ({ ...current, name: event.target.value }))} required />
-          <input className="rounded-md border border-stone-300 px-3 py-2" placeholder="Module" value={ruleForm.source_module ?? ""} onChange={(event) => setRuleForm((current) => ({ ...current, source_module: event.target.value }))} />
-          <input className="rounded-md border border-stone-300 px-3 py-2" placeholder="Category" value={ruleForm.category ?? ""} onChange={(event) => setRuleForm((current) => ({ ...current, category: event.target.value }))} />
-          <input className="rounded-md border border-stone-300 px-3 py-2" type="number" value={ruleForm.offset_minutes} onChange={(event) => setRuleForm((current) => ({ ...current, offset_minutes: Number(event.target.value) }))} />
-          <button type="submit" className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white">
+          <FormField id="reminder-rule-name" label="Rule name" required className="md:col-span-2" helperText="Example: Fitness block reminder">
+            <input id="reminder-rule-name" className="rounded-md border border-stone-300 px-3 py-2" placeholder="Fitness block reminder" value={ruleForm.name} onChange={(event) => setRuleForm((current) => ({ ...current, name: event.target.value }))} required />
+          </FormField>
+          <FormField id="reminder-rule-module" label="Module" optional>
+            <input id="reminder-rule-module" className="rounded-md border border-stone-300 px-3 py-2" placeholder="fitness" value={ruleForm.source_module ?? ""} onChange={(event) => setRuleForm((current) => ({ ...current, source_module: event.target.value }))} />
+          </FormField>
+          <FormField id="reminder-rule-category" label="Category" optional>
+            <input id="reminder-rule-category" className="rounded-md border border-stone-300 px-3 py-2" placeholder="fitness" value={ruleForm.category ?? ""} onChange={(event) => setRuleForm((current) => ({ ...current, category: event.target.value }))} />
+          </FormField>
+          <FormField id="reminder-rule-offset" label="Offset minutes" helperText="Positive number of minutes before or after the source time.">
+            <input id="reminder-rule-offset" aria-describedby={fieldDescribedBy("reminder-rule-offset", "Positive number of minutes before or after the source time.")} className="rounded-md border border-stone-300 px-3 py-2" type="number" value={ruleForm.offset_minutes} onChange={(event) => setRuleForm((current) => ({ ...current, offset_minutes: Number(event.target.value) }))} />
+          </FormField>
+          <button type="submit" className="inline-flex min-h-10 items-center justify-center gap-2 self-end rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white">
             <Plus className="h-4 w-4" aria-hidden="true" />
             Add Rule
           </button>

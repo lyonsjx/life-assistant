@@ -47,6 +47,7 @@ import {
   updateHouseworkSettings,
   uploadHomePhoto,
 } from "./api";
+import { FormField, fieldDescribedBy } from "./components/forms";
 import ModuleInsightsPanel from "./ModuleInsightsPanel";
 import type {
   CleaningJob,
@@ -489,20 +490,28 @@ function HouseworkSection() {
               Avoid uploading photos that contain visible IDs, mail, bank documents, passwords, screens, or private documents.
             </div>
             <form className="mt-4 grid gap-3" onSubmit={handlePhotoSubmit}>
-              <input className={inputClass} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPhotoFile(event.target.files?.[0] ?? null)} />
-              <select className={inputClass} value={photoRoomId} onChange={(event) => setPhotoRoomId(event.target.value)}>
-                <option value="">Assign room</option>
-                {rooms.map((room) => (
-                  <option key={room.id} value={room.id}>{room.name}</option>
-                ))}
-              </select>
-              <select className={inputClass} value={photoZoneId} onChange={(event) => setPhotoZoneId(event.target.value)}>
-                <option value="">Optional zone</option>
-                {zones.filter((zone) => !photoRoomId || zone.room_id === Number(photoRoomId)).map((zone) => (
-                  <option key={zone.id} value={zone.id}>{zone.name}</option>
-                ))}
-              </select>
-              <textarea className={inputClass} placeholder="Notes" value={photoNotes} onChange={(event) => setPhotoNotes(event.target.value)} />
+              <FormField id="housework-photo-file" label="Apartment photo" required helperText="Avoid uploading photos with visible mail, IDs, bank documents, passwords, or screens. JPG, PNG, and WebP are supported.">
+                <input id="housework-photo-file" aria-describedby={fieldDescribedBy("housework-photo-file", "Avoid uploading photos with visible mail, IDs, bank documents, passwords, or screens. JPG, PNG, and WebP are supported.")} className={inputClass} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPhotoFile(event.target.files?.[0] ?? null)} />
+              </FormField>
+              <FormField id="housework-photo-room" label="Housework room" required helperText="Assign the photo to the room it shows.">
+                <select id="housework-photo-room" aria-describedby={fieldDescribedBy("housework-photo-room", "Assign the photo to the room it shows.")} className={inputClass} value={photoRoomId} onChange={(event) => setPhotoRoomId(event.target.value)}>
+                  <option value="">Assign room</option>
+                  {rooms.map((room) => (
+                    <option key={room.id} value={room.id}>{room.name}</option>
+                  ))}
+                </select>
+              </FormField>
+              <FormField id="housework-photo-zone" label="Zone" optional helperText="Use zones for smaller areas like counters, closet, or desk.">
+                <select id="housework-photo-zone" aria-describedby={fieldDescribedBy("housework-photo-zone", "Use zones for smaller areas like counters, closet, or desk.")} className={inputClass} value={photoZoneId} onChange={(event) => setPhotoZoneId(event.target.value)}>
+                  <option value="">Optional zone</option>
+                  {zones.filter((zone) => !photoRoomId || zone.room_id === Number(photoRoomId)).map((zone) => (
+                    <option key={zone.id} value={zone.id}>{zone.name}</option>
+                  ))}
+                </select>
+              </FormField>
+              <FormField id="housework-photo-notes" label="Photo notes" optional helperText="Add neutral context for later review.">
+                <textarea id="housework-photo-notes" className={inputClass} placeholder="Example: counter after dinner" value={photoNotes} onChange={(event) => setPhotoNotes(event.target.value)} />
+              </FormField>
               <button className={buttonClass} disabled={busy} type="submit">
                 <Upload className="h-4 w-4" /> Save locally
               </button>
@@ -533,34 +542,46 @@ function HouseworkSection() {
         <div className="grid gap-5 lg:grid-cols-[0.9fr_1.4fr]">
           <Panel title="Manual Cleaning Job">
             <form className="grid gap-3" onSubmit={handleJobSubmit}>
-              <input className={inputClass} placeholder="Job title" value={jobForm.title} onChange={(event) => setJobForm({ ...jobForm, title: event.target.value })} />
-              <select className={inputClass} value={jobForm.room_id ?? ""} onChange={(event) => setJobForm({ ...jobForm, room_id: event.target.value ? Number(event.target.value) : null, zone_id: null })}>
-                <option value="">General</option>
-                {rooms.map((room) => (
-                  <option key={room.id} value={room.id}>{room.name}</option>
-                ))}
-              </select>
-              <select className={inputClass} value={jobForm.zone_id ?? ""} onChange={(event) => setJobForm({ ...jobForm, zone_id: event.target.value ? Number(event.target.value) : null })}>
+              <FormField id="housework-job-title" label="Job title" required helperText="Keep the title specific and manageable.">
+                <input id="housework-job-title" className={inputClass} placeholder="Example: Wipe kitchen counters" value={jobForm.title} onChange={(event) => setJobForm({ ...jobForm, title: event.target.value })} />
+              </FormField>
+              <FormField id="housework-job-room" label="Room" optional helperText="Assigning a room helps dashboards show attention areas.">
+                <select id="housework-job-room" className={inputClass} value={jobForm.room_id ?? ""} onChange={(event) => setJobForm({ ...jobForm, room_id: event.target.value ? Number(event.target.value) : null, zone_id: null })}>
+                  <option value="">General</option>
+                  {rooms.map((room) => (
+                    <option key={room.id} value={room.id}>{room.name}</option>
+                  ))}
+                </select>
+              </FormField>
+              <select className={inputClass} aria-label="Housework zone" value={jobForm.zone_id ?? ""} onChange={(event) => setJobForm({ ...jobForm, zone_id: event.target.value ? Number(event.target.value) : null })}>
                 <option value="">Optional zone</option>
                 {zones.filter((zone) => !jobForm.room_id || zone.room_id === jobForm.room_id).map((zone) => (
                   <option key={zone.id} value={zone.id}>{zone.name}</option>
                 ))}
               </select>
-              <select className={inputClass} value={jobForm.job_type} onChange={(event) => setJobForm({ ...jobForm, job_type: event.target.value })}>
+              <select className={inputClass} aria-label="Housework job type" value={jobForm.job_type} onChange={(event) => setJobForm({ ...jobForm, job_type: event.target.value })}>
                 {jobTypes.map((type) => (
                   <option key={type} value={type}>{type}</option>
                 ))}
               </select>
               <div className="grid gap-3 sm:grid-cols-2">
-                <input className={inputClass} type="number" min={1} value={jobForm.estimated_minutes} onChange={(event) => setJobForm({ ...jobForm, estimated_minutes: Number(event.target.value) })} />
-                <select className={inputClass} value={jobForm.priority} onChange={(event) => setJobForm({ ...jobForm, priority: event.target.value })}>
-                  <option value="high">High</option>
-                  <option value="medium">Medium</option>
-                  <option value="low">Low</option>
-                </select>
+                <FormField id="housework-job-minutes" label="Estimated minutes" helperText="Keep jobs small enough to fit into your week.">
+                  <input id="housework-job-minutes" aria-describedby={fieldDescribedBy("housework-job-minutes", "Keep jobs small enough to fit into your week.")} className={inputClass} type="number" min={1} value={jobForm.estimated_minutes} onChange={(event) => setJobForm({ ...jobForm, estimated_minutes: Number(event.target.value) })} />
+                </FormField>
+                <FormField id="housework-job-priority" label="Priority">
+                  <select id="housework-job-priority" className={inputClass} value={jobForm.priority} onChange={(event) => setJobForm({ ...jobForm, priority: event.target.value })}>
+                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
+                  </select>
+                </FormField>
               </div>
-              <input className={inputClass} type="date" value={jobForm.due_date ?? ""} onChange={(event) => setJobForm({ ...jobForm, due_date: event.target.value || null })} />
-              <textarea className={inputClass} placeholder="Description" value={jobForm.description ?? ""} onChange={(event) => setJobForm({ ...jobForm, description: event.target.value })} />
+              <FormField id="housework-job-due" label="Due date" optional helperText="Used to prioritize scheduling, not to shame you.">
+                <input id="housework-job-due" className={inputClass} type="date" value={jobForm.due_date ?? ""} onChange={(event) => setJobForm({ ...jobForm, due_date: event.target.value || null })} />
+              </FormField>
+              <FormField id="housework-job-description" label="Description" optional>
+                <textarea id="housework-job-description" className={inputClass} placeholder="Example: quick room reset before laundry" value={jobForm.description ?? ""} onChange={(event) => setJobForm({ ...jobForm, description: event.target.value })} />
+              </FormField>
               <button className={buttonClass} disabled={busy} type="submit">
                 <Plus className="h-4 w-4" /> Create job
               </button>
@@ -659,22 +680,30 @@ function HouseworkSection() {
         <div className="grid gap-5 lg:grid-cols-[0.9fr_1.4fr]">
           <Panel title="Add Supply">
             <form className="grid gap-3" onSubmit={handleSupplySubmit}>
-              <input className={inputClass} placeholder="Supply name" value={supplyForm.name} onChange={(event) => setSupplyForm({ ...supplyForm, name: event.target.value })} />
-              <select className={inputClass} value={supplyForm.category} onChange={(event) => setSupplyForm({ ...supplyForm, category: event.target.value })}>
+              <FormField id="housework-supply-name" label="Supply name" required>
+                <input id="housework-supply-name" className={inputClass} placeholder="Example: trash bags" value={supplyForm.name} onChange={(event) => setSupplyForm({ ...supplyForm, name: event.target.value })} />
+              </FormField>
+              <select className={inputClass} aria-label="Supply category" value={supplyForm.category} onChange={(event) => setSupplyForm({ ...supplyForm, category: event.target.value })}>
                 {supplyCategories.map((category) => (
                   <option key={category} value={category}>{category.replace("_", " ")}</option>
                 ))}
               </select>
-              <select className={inputClass} value={supplyForm.room_id ?? ""} onChange={(event) => setSupplyForm({ ...supplyForm, room_id: event.target.value ? Number(event.target.value) : null })}>
+              <select className={inputClass} aria-label="Room for this supply" value={supplyForm.room_id ?? ""} onChange={(event) => setSupplyForm({ ...supplyForm, room_id: event.target.value ? Number(event.target.value) : null })}>
                 <option value="">Any room</option>
                 {rooms.map((room) => (
                   <option key={room.id} value={room.id}>{room.name}</option>
                 ))}
               </select>
               <div className="grid gap-3 sm:grid-cols-3">
-                <input className={inputClass} type="number" placeholder="Qty" value={supplyForm.quantity ?? ""} onChange={(event) => setSupplyForm({ ...supplyForm, quantity: event.target.value ? Number(event.target.value) : null })} />
-                <input className={inputClass} placeholder="Unit" value={supplyForm.unit ?? ""} onChange={(event) => setSupplyForm({ ...supplyForm, unit: event.target.value })} />
-                <input className={inputClass} type="number" placeholder="Low" value={supplyForm.low_stock_threshold ?? ""} onChange={(event) => setSupplyForm({ ...supplyForm, low_stock_threshold: event.target.value ? Number(event.target.value) : null })} />
+                <FormField id="housework-supply-quantity" label="Quantity" optional>
+                  <input id="housework-supply-quantity" className={inputClass} type="number" placeholder="Example: 2" value={supplyForm.quantity ?? ""} onChange={(event) => setSupplyForm({ ...supplyForm, quantity: event.target.value ? Number(event.target.value) : null })} />
+                </FormField>
+                <FormField id="housework-supply-unit" label="Unit" optional>
+                  <input id="housework-supply-unit" className={inputClass} placeholder="Example: rolls" value={supplyForm.unit ?? ""} onChange={(event) => setSupplyForm({ ...supplyForm, unit: event.target.value })} />
+                </FormField>
+                <FormField id="housework-supply-low" label="Low-stock threshold" optional helperText="Items at or below this amount appear in low stock.">
+                  <input id="housework-supply-low" aria-describedby={fieldDescribedBy("housework-supply-low", "Items at or below this amount appear in low stock.")} className={inputClass} type="number" placeholder="Example: 1" value={supplyForm.low_stock_threshold ?? ""} onChange={(event) => setSupplyForm({ ...supplyForm, low_stock_threshold: event.target.value ? Number(event.target.value) : null })} />
+                </FormField>
               </div>
               <label className="flex items-center gap-2 text-sm text-slate-700">
                 <input type="checkbox" checked={supplyForm.staple} onChange={(event) => setSupplyForm({ ...supplyForm, staple: event.target.checked })} />

@@ -43,6 +43,7 @@ import {
   updateModuleSetting,
   updateUserProfile,
 } from "./api";
+import { FormField, fieldDescribedBy } from "./components/forms";
 import type {
   BackupSettings,
   AllowedOrigin,
@@ -584,13 +585,19 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
                 <section className="rounded-lg border border-stone-200 bg-stone-50 p-4">
                   <h3 className="font-semibold text-slate-950">Authentication</h3>
                   <p className="mt-1 text-sm text-stone-600">User: {authStatus?.username ?? "not set"} - {authStatus?.auth_enabled ? "enabled" : "not enabled"}</p>
-                  <form onSubmit={handleReauth} className="mt-3 flex gap-2">
-                    <input className="min-w-0 flex-1 rounded-md border border-stone-300 px-3 py-2 text-sm" type="password" placeholder="Password for sensitive changes" value={passwordForm.reauth_password} onChange={(event) => setPasswordForm((current) => ({ ...current, reauth_password: event.target.value }))} />
+                  <form onSubmit={handleReauth} className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
+                    <FormField id="security-reauth-password" label="Password for sensitive changes" helperText="Confirms it is you before changing security-sensitive settings.">
+                      <input id="security-reauth-password" aria-describedby={fieldDescribedBy("security-reauth-password", "Confirms it is you before changing security-sensitive settings.")} className="min-w-0 rounded-md border border-stone-300 px-3 py-2 text-sm" type="password" value={passwordForm.reauth_password} onChange={(event) => setPasswordForm((current) => ({ ...current, reauth_password: event.target.value }))} />
+                    </FormField>
                     <button className="rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" disabled={activeJob === "reauth"}>Reauth</button>
                   </form>
                   <form onSubmit={handlePasswordChange} className="mt-4 grid gap-2">
-                    <input className="rounded-md border border-stone-300 px-3 py-2 text-sm" type="password" placeholder="Current password" value={passwordForm.current_password} onChange={(event) => setPasswordForm((current) => ({ ...current, current_password: event.target.value }))} />
-                    <input className="rounded-md border border-stone-300 px-3 py-2 text-sm" type="password" placeholder="New password" value={passwordForm.new_password} onChange={(event) => setPasswordForm((current) => ({ ...current, new_password: event.target.value }))} />
+                    <FormField id="security-current-password" label="Current password" required>
+                      <input id="security-current-password" className="rounded-md border border-stone-300 px-3 py-2 text-sm" type="password" value={passwordForm.current_password} onChange={(event) => setPasswordForm((current) => ({ ...current, current_password: event.target.value }))} />
+                    </FormField>
+                    <FormField id="security-new-password" label="New password" required helperText="Use a password you do not reuse elsewhere.">
+                      <input id="security-new-password" aria-describedby={fieldDescribedBy("security-new-password", "Use a password you do not reuse elsewhere.")} className="rounded-md border border-stone-300 px-3 py-2 text-sm" type="password" value={passwordForm.new_password} onChange={(event) => setPasswordForm((current) => ({ ...current, new_password: event.target.value }))} />
+                    </FormField>
                     <button className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" disabled={activeJob === "password"}>Change Password</button>
                   </form>
                 </section>
@@ -610,8 +617,12 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
                 <section className="rounded-lg border border-stone-200 bg-stone-50 p-4">
                   <h3 className="font-semibold text-slate-950">Allowed Frontend Origins</h3>
                   <form onSubmit={handleAddOrigin} className="mt-3 grid gap-2">
-                    <input className="rounded-md border border-stone-300 px-3 py-2 text-sm" placeholder="http://192.168.1.25:5173" value={originForm.origin} onChange={(event) => setOriginForm((current) => ({ ...current, origin: event.target.value }))} />
-                    <input className="rounded-md border border-stone-300 px-3 py-2 text-sm" placeholder="Description" value={originForm.description} onChange={(event) => setOriginForm((current) => ({ ...current, description: event.target.value }))} />
+                    <FormField id="security-allowed-origin" label="Allowed frontend origin" required helperText="Only these frontend URLs can call the backend in production. Do not use wildcards.">
+                      <input id="security-allowed-origin" aria-describedby={fieldDescribedBy("security-allowed-origin", "Only these frontend URLs can call the backend in production. Do not use wildcards.")} className="rounded-md border border-stone-300 px-3 py-2 text-sm" placeholder="http://192.168.1.25:5173" value={originForm.origin} onChange={(event) => setOriginForm((current) => ({ ...current, origin: event.target.value }))} />
+                    </FormField>
+                    <FormField id="security-origin-description" label="Description" optional>
+                      <input id="security-origin-description" className="rounded-md border border-stone-300 px-3 py-2 text-sm" placeholder="Example: iPhone on home Wi-Fi" value={originForm.description} onChange={(event) => setOriginForm((current) => ({ ...current, description: event.target.value }))} />
+                    </FormField>
                     <button className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700">Add Origin</button>
                   </form>
                   <div className="mt-3 grid gap-2">

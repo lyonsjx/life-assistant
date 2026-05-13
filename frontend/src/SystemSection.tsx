@@ -296,6 +296,7 @@ export default function SystemSection() {
 
   async function handleRestore() {
     if (!restorePath.trim()) return;
+    if (!window.confirm(`Restore ${restoreType} backup from "${restorePath.trim()}"? This will replace current local data after creating a pre-restore safety backup.`)) return;
     setActiveJob("restore");
     setError(null);
     try {
@@ -618,6 +619,7 @@ export default function SystemSection() {
         <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
           <h2 className="text-xl font-semibold">Restore</h2>
           <p className="mt-1 text-sm text-stone-500">Restore creates a full pre-restore backup before changing data.</p>
+          <p className="mt-1 text-sm text-amber-800">Restore replaces current local data after creating a safety backup. Validate the archive and confirm the exact restore type before continuing.</p>
           <div className="mt-4 grid gap-3">
             <label className="grid gap-1 text-sm font-semibold text-slate-700">
               Backup file path
@@ -630,6 +632,7 @@ export default function SystemSection() {
                 }}
                 placeholder="~/Documents/LifeAssistant/backups/life-assistant-full-..."
               />
+              <span className="text-xs font-normal leading-5 text-stone-500">Choose the backup zip you want to validate before restore.</span>
             </label>
             <label className="grid gap-1 text-sm font-semibold text-slate-700">
               Restore type
@@ -642,6 +645,7 @@ export default function SystemSection() {
                 <option value="database">Database only</option>
                 <option value="files">Files only</option>
               </select>
+              <span className="text-xs font-normal leading-5 text-stone-500">Full restores database and files. Database-only and files-only restore one side.</span>
             </label>
             <div className="flex flex-wrap gap-2">
               <button
@@ -665,7 +669,7 @@ export default function SystemSection() {
             </div>
             <label className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
               <input className="mt-1" type="checkbox" checked={restoreConfirmed} onChange={(event) => setRestoreConfirmed(event.target.checked)} />
-              <span>I understand this will replace current local data after creating a pre-restore backup.</span>
+              <span>I understand this will replace current local data after creating a pre-restore backup, and that an app restart may be required.</span>
             </label>
             {validationSummary ? (
               <div className={`rounded-md border px-3 py-2 text-sm ${validationSummary.valid ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-rose-200 bg-rose-50 text-rose-800"}`}>

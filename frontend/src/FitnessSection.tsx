@@ -35,6 +35,7 @@ import {
   skipRunningWorkout,
   syncGarminAll,
 } from "./api";
+import { FormField, fieldDescribedBy } from "./components/forms";
 import ModuleInsightsPanel from "./ModuleInsightsPanel";
 import type {
   FitnessDashboardSummary,
@@ -554,13 +555,17 @@ export default function FitnessSection() {
                 {garminStatus?.integration?.auth_storage_mode === "encrypted_credentials" ? <p className="mt-1 text-sm text-stone-500">Credentials saved locally and encrypted. Leave the fields blank for future syncs.</p> : null}
                 {garminStatus?.integration?.last_error ? <p className="mt-2 text-sm text-rose-700">{garminStatus.integration.last_error}</p> : null}
               </div>
-              <div className="grid gap-2 sm:grid-cols-2 lg:w-[28rem]">
-                <input className={inputClass} value={garminEmail} onChange={(event) => setGarminEmail(event.target.value)} placeholder={garminStatus?.integration?.garmin_account_email ?? "Garmin email"} />
-                <input className={inputClass} type="password" value={garminPassword} onChange={(event) => setGarminPassword(event.target.value)} placeholder="Password, saved encrypted" />
+              <div className="grid gap-3 sm:grid-cols-2 lg:w-[28rem]">
+                <FormField id="garmin-email" label="Garmin email" optional helperText="Leave blank after a successful saved login unless Garmin asks you to reconnect.">
+                  <input id="garmin-email" aria-describedby={fieldDescribedBy("garmin-email", "Leave blank after a successful saved login unless Garmin asks you to reconnect.")} className={inputClass} value={garminEmail} onChange={(event) => setGarminEmail(event.target.value)} placeholder={garminStatus?.integration?.garmin_account_email ?? "you@example.com"} />
+                </FormField>
+                <FormField id="garmin-password" label="Garmin password" optional helperText="Used only to connect or refresh the encrypted Garmin session. Never shown after saving.">
+                  <input id="garmin-password" aria-describedby={fieldDescribedBy("garmin-password", "Used only to connect or refresh the encrypted Garmin session. Never shown after saving.")} className={inputClass} type="password" value={garminPassword} onChange={(event) => setGarminPassword(event.target.value)} placeholder="Password" />
+                </FormField>
                 <button type="button" className={buttonClass} disabled={isSaving || !garminStatus?.feature_enabled} onClick={() => void runAction(() => connectGarmin({ email: garminEmail || null, password: garminPassword || null, store_session: true }))}>Save & Connect</button>
                 <button type="button" className={buttonClass} disabled={isSaving || !garminStatus?.feature_enabled} onClick={() => void runAction(() => syncGarminAll({ email: garminEmail || null, password: garminPassword || null }))}>Sync Garmin</button>
-                <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void runAction(disconnectGarmin)}>Disconnect</button>
-                <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void runAction(clearGarminSession)}>Clear Saved Login</button>
+                <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => window.confirm("Disconnect Garmin? This stops future Garmin imports until you connect again. Existing imported fitness data stays in Life Assistant.") ? void runAction(disconnectGarmin) : undefined}>Disconnect</button>
+                <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => window.confirm("Clear the saved Garmin login session? You will need to enter your Garmin email and password the next time Garmin requires authentication.") ? void runAction(clearGarminSession) : undefined}>Clear Saved Login</button>
               </div>
             </div>
           </section>

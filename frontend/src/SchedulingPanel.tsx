@@ -17,6 +17,7 @@ import {
   resolveScheduleConflict,
   scheduleSchedulingRequest,
 } from "./api";
+import { FormField, fieldDescribedBy } from "./components/forms";
 import type { CategoryLoadLimit, EnergyProfile, NewCategoryLoadLimit, NewEnergyProfile, NewScheduleRequest, ScheduleConflict, ScheduleRequest } from "./types";
 
 const initialRequest: NewScheduleRequest = {
@@ -196,81 +197,117 @@ export default function SchedulingPanel({ weekStart, onScheduleChanged }: { week
           </div>
         </div>
 
-        <form onSubmit={handleCreateRequest} className="mt-5 grid gap-3 rounded-lg border border-stone-200 bg-stone-50 p-4">
+        <form onSubmit={handleCreateRequest} className="mt-5 grid gap-4 rounded-lg border border-stone-200 bg-stone-50 p-4">
           <div className="grid gap-3 lg:grid-cols-[1fr_150px_140px_140px]">
-            <input
-              className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-              value={requestForm.title}
-              onChange={(event) => setRequestForm((current) => ({ ...current, title: event.target.value }))}
-              placeholder="Request title"
-            />
-            <input
-              className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-              value={requestForm.requested_category}
-              onChange={(event) => setRequestForm((current) => ({ ...current, requested_category: event.target.value }))}
-              placeholder="Category"
-            />
-            <select
-              className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-              value={requestForm.priority}
-              onChange={(event) => setRequestForm((current) => ({ ...current, priority: event.target.value }))}
-            >
-              <option value="high">High</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low</option>
-            </select>
-            <select
-              className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-              value={requestForm.rigidity}
-              onChange={(event) => setRequestForm((current) => ({ ...current, rigidity: event.target.value }))}
-            >
-              <option value="anchored">Anchored</option>
-              <option value="flexible">Flexible</option>
-              <option value="fixed">Fixed</option>
-              <option value="optional">Optional</option>
-            </select>
+            <FormField id="schedule-request-title" label="Request title" required helperText="Name the thing you want the Planner to place.">
+              <input
+                id="schedule-request-title"
+                aria-describedby={fieldDescribedBy("schedule-request-title", "Name the thing you want the Planner to place.")}
+                className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                value={requestForm.title}
+                onChange={(event) => setRequestForm((current) => ({ ...current, title: event.target.value }))}
+                placeholder="Example: Weekly finance review"
+              />
+            </FormField>
+            <FormField id="schedule-request-category" label="Category" helperText="Used for load limits and schedule balance.">
+              <input
+                id="schedule-request-category"
+                aria-describedby={fieldDescribedBy("schedule-request-category", "Used for load limits and schedule balance.")}
+                className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                value={requestForm.requested_category}
+                onChange={(event) => setRequestForm((current) => ({ ...current, requested_category: event.target.value }))}
+                placeholder="Example: finance"
+              />
+            </FormField>
+            <FormField id="schedule-request-priority" label="Priority" helperText="Higher priority requests are scheduled first.">
+              <select
+                id="schedule-request-priority"
+                aria-describedby={fieldDescribedBy("schedule-request-priority", "Higher priority requests are scheduled first.")}
+                className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                value={requestForm.priority}
+                onChange={(event) => setRequestForm((current) => ({ ...current, priority: event.target.value }))}
+              >
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+            </FormField>
+            <FormField id="schedule-request-rigidity" label="Rigidity" helperText="Fixed items should not move. Flexible items can be placed where they fit.">
+              <select
+                id="schedule-request-rigidity"
+                aria-describedby={fieldDescribedBy("schedule-request-rigidity", "Fixed items should not move. Flexible items can be placed where they fit.")}
+                className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                value={requestForm.rigidity}
+                onChange={(event) => setRequestForm((current) => ({ ...current, rigidity: event.target.value }))}
+              >
+                <option value="anchored">Anchored</option>
+                <option value="flexible">Flexible</option>
+                <option value="fixed">Fixed</option>
+                <option value="optional">Optional</option>
+              </select>
+            </FormField>
           </div>
 
           <div className="grid gap-3 lg:grid-cols-6">
-            <input
-              type="number"
-              min={1}
-              className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-              value={requestForm.estimated_minutes}
-              onChange={(event) => setRequestForm((current) => ({ ...current, estimated_minutes: Number(event.target.value) }))}
-            />
-            <input
-              type="date"
-              className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-              value={requestForm.earliest_date ?? ""}
-              onChange={(event) => setRequestForm((current) => ({ ...current, earliest_date: event.target.value || null }))}
-            />
-            <input
-              type="date"
-              className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-              value={requestForm.latest_date ?? ""}
-              onChange={(event) => setRequestForm((current) => ({ ...current, latest_date: event.target.value || null }))}
-            />
-            <input
-              className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-              value={requestForm.preferred_days ?? ""}
-              onChange={(event) => setRequestForm((current) => ({ ...current, preferred_days: event.target.value || null }))}
-              placeholder="Days e.g. Mon,Wed"
-            />
-            <select
-              className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-              value={requestForm.preferred_time_of_day ?? ""}
-              onChange={(event) => setRequestForm((current) => ({ ...current, preferred_time_of_day: event.target.value || null }))}
-            >
-              <option value="">Any time</option>
-              <option value="morning">Morning</option>
-              <option value="afternoon">Afternoon</option>
-              <option value="evening">Evening</option>
-              <option value="night">Night</option>
-            </select>
+            <FormField id="schedule-request-minutes" label="Estimated minutes" helperText="How long this usually takes. The Planner uses this to find a slot.">
+              <input
+                id="schedule-request-minutes"
+                type="number"
+                min={1}
+                aria-describedby={fieldDescribedBy("schedule-request-minutes", "How long this usually takes. The Planner uses this to find a slot.")}
+                className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                value={requestForm.estimated_minutes}
+                onChange={(event) => setRequestForm((current) => ({ ...current, estimated_minutes: Number(event.target.value) }))}
+              />
+            </FormField>
+            <FormField id="schedule-request-earliest" label="Earliest date" optional helperText="Choose when this can first appear on your schedule.">
+              <input
+                id="schedule-request-earliest"
+                type="date"
+                aria-describedby={fieldDescribedBy("schedule-request-earliest", "Choose when this can first appear on your schedule.")}
+                className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                value={requestForm.earliest_date ?? ""}
+                onChange={(event) => setRequestForm((current) => ({ ...current, earliest_date: event.target.value || null }))}
+              />
+            </FormField>
+            <FormField id="schedule-request-latest" label="Latest date" optional helperText="Used by the Planner when finding a safe time block.">
+              <input
+                id="schedule-request-latest"
+                type="date"
+                aria-describedby={fieldDescribedBy("schedule-request-latest", "Used by the Planner when finding a safe time block.")}
+                className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                value={requestForm.latest_date ?? ""}
+                onChange={(event) => setRequestForm((current) => ({ ...current, latest_date: event.target.value || null }))}
+              />
+            </FormField>
+            <FormField id="schedule-request-days" label="Preferred days" optional helperText="Use short day names separated by commas.">
+              <input
+                id="schedule-request-days"
+                aria-describedby={fieldDescribedBy("schedule-request-days", "Use short day names separated by commas.")}
+                className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                value={requestForm.preferred_days ?? ""}
+                onChange={(event) => setRequestForm((current) => ({ ...current, preferred_days: event.target.value || null }))}
+                placeholder="Example: Mon, Wed"
+              />
+            </FormField>
+            <FormField id="schedule-request-time-of-day" label="Preferred time" optional helperText="The Planner will try this window first.">
+              <select
+                id="schedule-request-time-of-day"
+                aria-describedby={fieldDescribedBy("schedule-request-time-of-day", "The Planner will try this window first.")}
+                className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                value={requestForm.preferred_time_of_day ?? ""}
+                onChange={(event) => setRequestForm((current) => ({ ...current, preferred_time_of_day: event.target.value || null }))}
+              >
+                <option value="">Any time</option>
+                <option value="morning">Morning</option>
+                <option value="afternoon">Afternoon</option>
+                <option value="evening">Evening</option>
+                <option value="night">Night</option>
+              </select>
+            </FormField>
             <button
               type="submit"
-              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:bg-stone-400"
+              className="inline-flex min-h-10 items-center justify-center gap-2 self-end rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:bg-stone-400"
               disabled={isWorking}
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
@@ -370,17 +407,25 @@ export default function SchedulingPanel({ weekStart, onScheduleChanged }: { week
             Energy Profiles
           </h2>
           <form onSubmit={handleCreateEnergyProfile} className="mt-4 grid gap-3 sm:grid-cols-5">
-            <select className="rounded-md border border-stone-300 px-3 py-2 text-sm" value={energyForm.day_of_week} onChange={(event) => setEnergyForm((current) => ({ ...current, day_of_week: Number(event.target.value) }))}>
-              {dayNames.map((name, index) => <option key={name} value={index}>{name}</option>)}
-            </select>
-            <input type="time" className="rounded-md border border-stone-300 px-3 py-2 text-sm" value={energyForm.start_time} onChange={(event) => setEnergyForm((current) => ({ ...current, start_time: event.target.value }))} />
-            <input type="time" className="rounded-md border border-stone-300 px-3 py-2 text-sm" value={energyForm.end_time} onChange={(event) => setEnergyForm((current) => ({ ...current, end_time: event.target.value }))} />
-            <select className="rounded-md border border-stone-300 px-3 py-2 text-sm" value={energyForm.energy_level} onChange={(event) => setEnergyForm((current) => ({ ...current, energy_level: event.target.value }))}>
-              <option value="high">High</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low</option>
-            </select>
-            <button type="submit" className="rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white">Add</button>
+            <FormField id="energy-day" label="Day">
+              <select id="energy-day" className="rounded-md border border-stone-300 px-3 py-2 text-sm" value={energyForm.day_of_week} onChange={(event) => setEnergyForm((current) => ({ ...current, day_of_week: Number(event.target.value) }))}>
+                {dayNames.map((name, index) => <option key={name} value={index}>{name}</option>)}
+              </select>
+            </FormField>
+            <FormField id="energy-start" label="Start time">
+              <input id="energy-start" type="time" className="rounded-md border border-stone-300 px-3 py-2 text-sm" value={energyForm.start_time} onChange={(event) => setEnergyForm((current) => ({ ...current, start_time: event.target.value }))} />
+            </FormField>
+            <FormField id="energy-end" label="End time">
+              <input id="energy-end" type="time" className="rounded-md border border-stone-300 px-3 py-2 text-sm" value={energyForm.end_time} onChange={(event) => setEnergyForm((current) => ({ ...current, end_time: event.target.value }))} />
+            </FormField>
+            <FormField id="energy-level" label="Energy level" helperText="The Planner favors high-energy windows for harder work.">
+              <select id="energy-level" aria-describedby={fieldDescribedBy("energy-level", "The Planner favors high-energy windows for harder work.")} className="rounded-md border border-stone-300 px-3 py-2 text-sm" value={energyForm.energy_level} onChange={(event) => setEnergyForm((current) => ({ ...current, energy_level: event.target.value }))}>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+            </FormField>
+            <button type="submit" className="self-end rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white">Add</button>
           </form>
           <div className="mt-4 grid gap-2">
             {energyProfiles.slice(0, 8).map((profile) => (
@@ -398,10 +443,16 @@ export default function SchedulingPanel({ weekStart, onScheduleChanged }: { week
             Category Load Limits
           </h2>
           <form onSubmit={handleCreateLoadLimit} className="mt-4 grid gap-3 sm:grid-cols-4">
-            <input className="rounded-md border border-stone-300 px-3 py-2 text-sm" value={limitForm.category} onChange={(event) => setLimitForm((current) => ({ ...current, category: event.target.value }))} placeholder="Category" />
-            <input type="number" className="rounded-md border border-stone-300 px-3 py-2 text-sm" value={limitForm.max_minutes_per_day ?? ""} onChange={(event) => setLimitForm((current) => ({ ...current, max_minutes_per_day: event.target.value ? Number(event.target.value) : null }))} placeholder="Daily min" />
-            <input type="number" className="rounded-md border border-stone-300 px-3 py-2 text-sm" value={limitForm.max_minutes_per_week ?? ""} onChange={(event) => setLimitForm((current) => ({ ...current, max_minutes_per_week: event.target.value ? Number(event.target.value) : null }))} placeholder="Weekly min" />
-            <button type="submit" className="rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white">Add</button>
+            <FormField id="load-limit-category" label="Category" helperText="Matches the category on ScheduleRequests.">
+              <input id="load-limit-category" aria-describedby={fieldDescribedBy("load-limit-category", "Matches the category on ScheduleRequests.")} className="rounded-md border border-stone-300 px-3 py-2 text-sm" value={limitForm.category} onChange={(event) => setLimitForm((current) => ({ ...current, category: event.target.value }))} placeholder="Example: housework" />
+            </FormField>
+            <FormField id="load-limit-daily" label="Max minutes per day" helperText="Prevents the Planner from overloading a day.">
+              <input id="load-limit-daily" aria-describedby={fieldDescribedBy("load-limit-daily", "Prevents the Planner from overloading a day.")} type="number" className="rounded-md border border-stone-300 px-3 py-2 text-sm" value={limitForm.max_minutes_per_day ?? ""} onChange={(event) => setLimitForm((current) => ({ ...current, max_minutes_per_day: event.target.value ? Number(event.target.value) : null }))} placeholder="Example: 60" />
+            </FormField>
+            <FormField id="load-limit-weekly" label="Max minutes per week" helperText="Caps a category across the planning week.">
+              <input id="load-limit-weekly" aria-describedby={fieldDescribedBy("load-limit-weekly", "Caps a category across the planning week.")} type="number" className="rounded-md border border-stone-300 px-3 py-2 text-sm" value={limitForm.max_minutes_per_week ?? ""} onChange={(event) => setLimitForm((current) => ({ ...current, max_minutes_per_week: event.target.value ? Number(event.target.value) : null }))} placeholder="Example: 180" />
+            </FormField>
+            <button type="submit" className="self-end rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white">Add</button>
           </form>
           <div className="mt-4 grid gap-2">
             {loadLimits.map((limit) => (

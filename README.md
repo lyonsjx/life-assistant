@@ -9,6 +9,10 @@ A local-first personal life assistant with tasks, inbox, habits, planner, financ
 - Local API URL: `http://localhost:8000`
 - Local frontend URL: `http://localhost:5173`
 
+## UI Form Accessibility
+
+Forms should use visible labels for every input, select, textarea, checkbox, toggle, file upload, date/time field, and number field. Placeholders are examples, not labels. Helper text should explain fields that affect scheduling, imports, privacy, backups, or security. Dangerous actions should explain what will happen, whether data is replaced or removed, and whether a safety backup is created.
+
 ## Project Structure
 
 ```text

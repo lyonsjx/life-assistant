@@ -88,6 +88,7 @@ import {
   updateRecipeInstruction,
   updateShoppingTrip,
 } from "./api";
+import { FormField, fieldDescribedBy } from "./components/forms";
 import ModuleInsightsPanel from "./ModuleInsightsPanel";
 import type {
   GroceryList,
@@ -925,6 +926,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   }
 
   async function removeMealEntry(entryId: number) {
+    if (!window.confirm("Remove this meal from the plan? This only removes the plan entry; the recipe stays in your library.")) return;
     setIsSaving(true);
     try {
       await deleteMealPlanEntry(entryId);
@@ -978,6 +980,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   }
 
   async function removeGroceryItem(itemId: number) {
+    if (!window.confirm("Remove this grocery item from the current list? This does not change the source recipe or pantry item.")) return;
     setIsSaving(true);
     try {
       await deleteGroceryListItem(itemId);
@@ -1043,6 +1046,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   }
 
   async function removePantry(pantryId: number) {
+    if (!window.confirm("Remove this pantry item? This can be added again later, but the current pantry record will be deleted.")) return;
     setIsSaving(true);
     try {
       await deletePantryItem(pantryId);
@@ -1331,13 +1335,25 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         <section className="grid gap-6 xl:grid-cols-[420px_1fr]">
           <Panel title={editingRecipeId ? "Edit Recipe" : "Manual Recipe"}>
             <form onSubmit={saveRecipe} className="grid gap-3">
-              <input className={inputClass} placeholder="Recipe title" value={recipeForm.title} onChange={(event) => setRecipeForm({ ...recipeForm, title: event.target.value })} />
-              <textarea className={inputClass} placeholder="Description" value={recipeForm.description ?? ""} onChange={(event) => setRecipeForm({ ...recipeForm, description: event.target.value })} />
+              <FormField id="meal-recipe-title" label="Recipe title" required>
+                <input id="meal-recipe-title" className={inputClass} placeholder="Example: Turkey chili" value={recipeForm.title} onChange={(event) => setRecipeForm({ ...recipeForm, title: event.target.value })} />
+              </FormField>
+              <FormField id="meal-recipe-description" label="Description" optional helperText="A short note about why this recipe is useful.">
+                <textarea id="meal-recipe-description" className={inputClass} placeholder="Example: freezer-friendly weeknight dinner" value={recipeForm.description ?? ""} onChange={(event) => setRecipeForm({ ...recipeForm, description: event.target.value })} />
+              </FormField>
               <div className="grid gap-3 sm:grid-cols-2">
-                <input className={inputClass} type="number" step="0.5" value={recipeForm.servings} onChange={(event) => setRecipeForm({ ...recipeForm, servings: toNumber(event.target.value, 1) })} />
-                <Select value={recipeForm.meal_type} onChange={(value) => setRecipeForm({ ...recipeForm, meal_type: value })} options={mealTypes} />
-                <Select value={recipeForm.difficulty} onChange={(value) => setRecipeForm({ ...recipeForm, difficulty: value })} options={difficultyOptions} />
-                <input className={inputClass} placeholder="Cuisine" value={recipeForm.cuisine ?? ""} onChange={(event) => setRecipeForm({ ...recipeForm, cuisine: event.target.value })} />
+                <FormField id="meal-recipe-servings" label="Servings">
+                  <input id="meal-recipe-servings" className={inputClass} type="number" step="0.5" value={recipeForm.servings} onChange={(event) => setRecipeForm({ ...recipeForm, servings: toNumber(event.target.value, 1) })} />
+                </FormField>
+                <FormField id="meal-recipe-type" label="Meal type">
+                  <Select id="meal-recipe-type" value={recipeForm.meal_type} onChange={(value) => setRecipeForm({ ...recipeForm, meal_type: value })} options={mealTypes} />
+                </FormField>
+                <FormField id="meal-recipe-difficulty" label="Difficulty">
+                  <Select id="meal-recipe-difficulty" value={recipeForm.difficulty} onChange={(value) => setRecipeForm({ ...recipeForm, difficulty: value })} options={difficultyOptions} />
+                </FormField>
+                <FormField id="meal-recipe-cuisine" label="Cuisine" optional>
+                  <input id="meal-recipe-cuisine" className={inputClass} placeholder="Example: Mexican" value={recipeForm.cuisine ?? ""} onChange={(event) => setRecipeForm({ ...recipeForm, cuisine: event.target.value })} />
+                </FormField>
               </div>
               <div className="grid gap-3 sm:grid-cols-3">
                 <NumberInput label="Prep min" value={recipeForm.prep_minutes} onChange={(value) => setRecipeForm({ ...recipeForm, prep_minutes: value })} />
@@ -1354,11 +1370,17 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 <NumberInput label="Fat g" value={recipeForm.fat_grams} onChange={(value) => setRecipeForm({ ...recipeForm, fat_grams: value })} />
                 <NumberInput label="Sodium mg" value={recipeForm.sodium_mg} onChange={(value) => setRecipeForm({ ...recipeForm, sodium_mg: value })} />
               </div>
-              <input className={inputClass} placeholder="Source URL" value={recipeForm.source_url ?? ""} onChange={(event) => setRecipeForm({ ...recipeForm, source_url: event.target.value })} />
+              <FormField id="meal-recipe-source-url" label="Source URL" optional helperText="Stored for attribution and duplicate detection.">
+                <input id="meal-recipe-source-url" aria-describedby={fieldDescribedBy("meal-recipe-source-url", "Stored for attribution and duplicate detection.")} className={inputClass} placeholder="https://example.com/recipe" value={recipeForm.source_url ?? ""} onChange={(event) => setRecipeForm({ ...recipeForm, source_url: event.target.value })} />
+              </FormField>
               {!editingRecipeId ? (
                 <>
-                  <textarea className={`${inputClass} min-h-28`} placeholder="Ingredients, one per line" value={ingredientLines} onChange={(event) => setIngredientLines(event.target.value)} />
-                  <textarea className={`${inputClass} min-h-28`} placeholder="Instructions, one step per line" value={instructionLines} onChange={(event) => setInstructionLines(event.target.value)} />
+                  <FormField id="meal-recipe-ingredients" label="Ingredients" helperText="Enter one ingredient per line so grocery lists can use them.">
+                    <textarea id="meal-recipe-ingredients" className={`${inputClass} min-h-28`} placeholder="Example: 1 can black beans" value={ingredientLines} onChange={(event) => setIngredientLines(event.target.value)} />
+                  </FormField>
+                  <FormField id="meal-recipe-instructions" label="Instructions" helperText="Enter one step per line.">
+                    <textarea id="meal-recipe-instructions" className={`${inputClass} min-h-28`} placeholder="Example: Simmer for 20 minutes" value={instructionLines} onChange={(event) => setInstructionLines(event.target.value)} />
+                  </FormField>
                 </>
               ) : null}
               <Checkbox label="Favorite" checked={recipeForm.favorite} onChange={(checked) => setRecipeForm({ ...recipeForm, favorite: checked })} />
@@ -1430,7 +1452,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                             {recipe.meal_type.replace("_", " ")} - {recipe.total_minutes ?? "?"} min - {recipe.servings} servings
                           </p>
                         </div>
-                        <button type="button" className={secondaryButtonClass} onClick={() => void toggleRecipeFavorite(recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, recipe.id))}>
+                        <button type="button" className={secondaryButtonClass} aria-label={recipe.favorite ? `Remove ${recipe.title} from favorites` : `Mark ${recipe.title} as favorite`} onClick={() => void toggleRecipeFavorite(recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, recipe.id))}>
                           <Heart className={`h-4 w-4 ${recipe.favorite ? "fill-rose-500 text-rose-500" : ""}`} aria-hidden="true" />
                         </button>
                       </div>
@@ -1485,10 +1507,10 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 onIngredientDraft={(value) => setIngredientEdit((current) => ({ ...current, [selectedRecipe.recipe.id]: value }))}
                 onInstructionDraft={(value) => setInstructionEdit((current) => ({ ...current, [selectedRecipe.recipe.id]: value }))}
                 onAddIngredient={() => saveIngredient(selectedRecipe.recipe.id)}
-                onDeleteIngredient={(ingredientId) => deleteRecipeIngredient(ingredientId).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
+                onDeleteIngredient={(ingredientId) => window.confirm("Remove this ingredient from the recipe? Grocery lists generated later will no longer include it from this recipe.") ? deleteRecipeIngredient(ingredientId).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id)) : undefined}
                 onUpdateIngredient={(ingredientId, ingredientName) => updateRecipeIngredient(ingredientId, { ingredient_name: ingredientName }).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
                 onAddInstruction={() => saveInstruction(selectedRecipe.recipe.id)}
-                onDeleteInstruction={(instructionId) => deleteRecipeInstruction(instructionId).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
+                onDeleteInstruction={(instructionId) => window.confirm("Remove this instruction step from the recipe?") ? deleteRecipeInstruction(instructionId).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id)) : undefined}
                 onUpdateInstruction={(instructionId, instructionText) => updateRecipeInstruction(instructionId, { instruction_text: instructionText }).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
                 feedback={recipeFeedback[selectedRecipe.recipe.id] ?? []}
                 feedbackDraft={feedbackDrafts[selectedRecipe.recipe.id] ?? { overall_rating: "", would_make_again: "maybe", notes: "" }}
@@ -1497,7 +1519,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 onMarkFavorite={() => markRecipeFavorite(selectedRecipe.recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
                 onDoNotSuggest={() => markRecipeDoNotSuggest(selectedRecipe.recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
                 onNeedsModification={() => markRecipeNeedsModification(selectedRecipe.recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
-                onDeleteRecipe={() => deleteRecipe(selectedRecipe.recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, null))}
+                onDeleteRecipe={() => window.confirm(`Archive "${selectedRecipe.recipe.title}"? It will stop appearing in normal recipe suggestions, but existing history stays intact.`) ? deleteRecipe(selectedRecipe.recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, null)) : undefined}
               />
             ) : null}
           </section>
@@ -1519,14 +1541,18 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
 
             <Panel title="Generate Meal Plan">
               <div className="grid gap-3">
-                <input className={inputClass} type="date" value={generatorForm.week_start_date} onChange={(event) => setGeneratorForm({ ...generatorForm, week_start_date: event.target.value })} />
+                <FormField id="meal-generator-week" label="Week start date" helperText="The generator fills this meal planning week.">
+                  <input id="meal-generator-week" className={inputClass} type="date" value={generatorForm.week_start_date} onChange={(event) => setGeneratorForm({ ...generatorForm, week_start_date: event.target.value })} />
+                </FormField>
                 <div className="grid grid-cols-2 gap-3">
                   <NumberInput label="Breakfasts" value={generatorForm.breakfasts} onChange={(value) => setGeneratorForm({ ...generatorForm, breakfasts: value ?? 0 })} />
                   <NumberInput label="Lunches" value={generatorForm.lunches} onChange={(value) => setGeneratorForm({ ...generatorForm, lunches: value ?? 0 })} />
                   <NumberInput label="Dinners" value={generatorForm.dinners} onChange={(value) => setGeneratorForm({ ...generatorForm, dinners: value ?? 0 })} />
                   <NumberInput label="Snacks" value={generatorForm.snacks} onChange={(value) => setGeneratorForm({ ...generatorForm, snacks: value ?? 0 })} />
                 </div>
-                <input className={inputClass} type="number" placeholder="Max cooking minutes" value={generatorForm.max_cooking_time} onChange={(event) => setGeneratorForm({ ...generatorForm, max_cooking_time: event.target.value })} />
+                <FormField id="meal-generator-max-time" label="Max cooking minutes" optional helperText="Keeps suggestions within the time you want to spend cooking.">
+                  <input id="meal-generator-max-time" className={inputClass} type="number" placeholder="Example: 35" value={generatorForm.max_cooking_time} onChange={(event) => setGeneratorForm({ ...generatorForm, max_cooking_time: event.target.value })} />
+                </FormField>
                 <Checkbox label="High protein" checked={generatorForm.high_protein} onChange={(checked) => setGeneratorForm({ ...generatorForm, high_protein: checked })} />
                 <Checkbox label="Quick meals" checked={generatorForm.quick_meals} onChange={(checked) => setGeneratorForm({ ...generatorForm, quick_meals: checked })} />
                 <Checkbox label="Meal prep friendly" checked={generatorForm.meal_prep_friendly} onChange={(checked) => setGeneratorForm({ ...generatorForm, meal_prep_friendly: checked })} />
@@ -1856,7 +1882,9 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         <section className="grid gap-6 lg:grid-cols-[420px_1fr]">
           <Panel title="Import Recipe URL">
             <form onSubmit={runRecipeImport} className="grid gap-3">
-              <input className={inputClass} placeholder="https://example.com/recipe" value={importUrl} onChange={(event) => setImportUrl(event.target.value)} />
+              <FormField id="recipe-import-url" label="Recipe URL" required helperText="Paste an individual recipe URL. The importer looks for structured schema.org Recipe data.">
+                <input id="recipe-import-url" aria-describedby={fieldDescribedBy("recipe-import-url", "Paste an individual recipe URL. The importer looks for structured schema.org Recipe data.")} className={inputClass} placeholder="https://example.com/recipe" value={importUrl} onChange={(event) => setImportUrl(event.target.value)} />
+              </FormField>
               <button type="submit" className={buttonClass} disabled={isSaving}>
                 Import URL
               </button>
@@ -1868,10 +1896,12 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
 
           <Panel title="Recipe Site Import">
             <form onSubmit={runSiteImport} className="grid gap-3">
-              <input className={inputClass} placeholder="https://example.com/recipes" value={siteImportForm.source_url} onChange={(event) => setSiteImportForm({ ...siteImportForm, source_url: event.target.value })} />
+              <FormField id="recipe-site-url" label="Recipe site URL" required helperText="Paste a recipe site, category page, sitemap, or individual recipe URL.">
+                <input id="recipe-site-url" aria-describedby={fieldDescribedBy("recipe-site-url", "Paste a recipe site, category page, sitemap, or individual recipe URL.")} className={inputClass} placeholder="https://example.com/recipes" value={siteImportForm.source_url} onChange={(event) => setSiteImportForm({ ...siteImportForm, source_url: event.target.value })} />
+              </FormField>
               <div className="grid gap-3 sm:grid-cols-2">
-                <NumberInput label="Max pages" value={siteImportForm.max_pages} onChange={(value) => setSiteImportForm({ ...siteImportForm, max_pages: value ?? 50 })} />
-                <NumberInput label="Crawl delay sec" value={siteImportForm.crawl_delay_seconds} onChange={(value) => setSiteImportForm({ ...siteImportForm, crawl_delay_seconds: value ?? 1.5 })} />
+                <NumberInput label="Max pages" helperText="Limits how many pages the importer will check." value={siteImportForm.max_pages} onChange={(value) => setSiteImportForm({ ...siteImportForm, max_pages: value ?? 50 })} />
+                <NumberInput label="Crawl delay seconds" helperText="Delay between requests so the app does not hammer the site." value={siteImportForm.crawl_delay_seconds} onChange={(value) => setSiteImportForm({ ...siteImportForm, crawl_delay_seconds: value ?? 1.5 })} />
               </div>
               <Checkbox label="Sitemap only" checked={siteImportForm.sitemap_only} onChange={(checked) => setSiteImportForm({ ...siteImportForm, sitemap_only: checked })} />
               <button type="submit" className={buttonClass} disabled={isSaving}>
@@ -2336,9 +2366,9 @@ function SimpleList({
   );
 }
 
-function Select({ value, options, onChange }: { value: string; options: string[]; onChange: (value: string) => void }) {
+function Select({ id, value, options, onChange }: { id?: string; value: string; options: string[]; onChange: (value: string) => void }) {
   return (
-    <select className={inputClass} value={value} onChange={(event) => onChange(event.target.value)}>
+    <select id={id} className={inputClass} value={value} onChange={(event) => onChange(event.target.value)}>
       {options.map((option) => (
         <option key={option} value={option}>
           {option.replace("_", " ")}
@@ -2357,11 +2387,13 @@ function Checkbox({ label, checked, onChange }: { label: string; checked: boolea
   );
 }
 
-function NumberInput({ label, value, onChange }: { label: string; value: number | null; onChange: (value: number | null) => void }) {
+function NumberInput({ label, helperText, value, onChange }: { label: string; helperText?: string; value: number | null; onChange: (value: number | null) => void }) {
+  const id = `number-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   return (
     <label className="grid gap-1 text-sm font-medium text-slate-700">
       {label}
-      <input className={inputClass} type="number" step="0.01" value={value ?? ""} onChange={(event) => onChange(asNullableNumber(event.target.value))} />
+      <input className={inputClass} type="number" step="0.01" value={value ?? ""} aria-describedby={helperText ? `${id}-help` : undefined} onChange={(event) => onChange(asNullableNumber(event.target.value))} />
+      {helperText ? <span id={`${id}-help`} className="text-xs leading-5 text-stone-500">{helperText}</span> : null}
     </label>
   );
 }

@@ -56,6 +56,7 @@ import {
   updateTransactionCategory,
   uploadFinanceImportFile,
 } from "./api";
+import { FormField, fieldDescribedBy } from "./components/forms";
 import ModuleInsightsPanel from "./ModuleInsightsPanel";
 import type {
   AccountImportAlias,
@@ -1138,9 +1139,14 @@ export default function FinanceSection() {
                 <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
                   Choose the account if the downloaded file has a generic filename. This prevents imports from being mapped to the wrong account.
                 </p>
-                <label className="grid gap-2 text-sm font-medium text-slate-700">
-                  Import account
-                  <select className={inputClass} value={uploadAccountId} onChange={(event) => setUploadAccountId(event.target.value)}>
+                <FormField id="finance-upload-account" label="Finance account" helperText="Choose the account if the downloaded file has a generic filename. Use auto-detect only when you are not sure.">
+                  <select
+                    id="finance-upload-account"
+                    className={inputClass}
+                    aria-describedby={fieldDescribedBy("finance-upload-account", "Choose the account if the downloaded file has a generic filename. Use auto-detect only when you are not sure.")}
+                    value={uploadAccountId}
+                    onChange={(event) => setUploadAccountId(event.target.value)}
+                  >
                     <option value="">Auto-detect / Not sure</option>
                     {uploadAccountOptions().map((account) => (
                       <option key={account.id} value={account.id}>
@@ -1148,13 +1154,17 @@ export default function FinanceSection() {
                       </option>
                     ))}
                   </select>
-                </label>
-                <input
-                  className={inputClass}
-                  type="file"
-                  accept=".csv,.ofx,.qfx,.pdf"
-                  onChange={(event) => setUploadFile(event.target.files?.[0] ?? null)}
-                />
+                </FormField>
+                <FormField id="finance-upload-file" label="Bank export or statement file" required helperText="Upload CSV, OFX, QFX, or PDF files downloaded from your bank.">
+                  <input
+                    id="finance-upload-file"
+                    className={inputClass}
+                    type="file"
+                    accept=".csv,.ofx,.qfx,.pdf"
+                    aria-describedby={fieldDescribedBy("finance-upload-file", "Upload CSV, OFX, QFX, or PDF files downloaded from your bank.")}
+                    onChange={(event) => setUploadFile(event.target.files?.[0] ?? null)}
+                  />
+                </FormField>
                 <button type="submit" className={buttonClass} disabled={!uploadFile || isSaving}>
                   {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                   Upload and import
@@ -1165,12 +1175,22 @@ export default function FinanceSection() {
             <Panel title="Archive/Cleanup Settings">
               {importSettings ? (
                 <form onSubmit={saveImportSettings} className="grid gap-3">
-                  <input className={inputClass} value={importSettings.default_watch_folder} onChange={(event) => setImportSettings({ ...importSettings, default_watch_folder: event.target.value })} />
+                  <FormField id="finance-default-watch-folder" label="Default import folder" helperText="Local mode only. Production uploads use the upload form instead of a folder watcher.">
+                    <input id="finance-default-watch-folder" aria-describedby={fieldDescribedBy("finance-default-watch-folder", "Local mode only. Production uploads use the upload form instead of a folder watcher.")} className={inputClass} value={importSettings.default_watch_folder} onChange={(event) => setImportSettings({ ...importSettings, default_watch_folder: event.target.value })} />
+                  </FormField>
                   <div className="grid gap-3 sm:grid-cols-2">
-                    <input className={inputClass} type="number" value={importSettings.archive_retention_days} onChange={(event) => setImportSettings({ ...importSettings, archive_retention_days: Number(event.target.value) })} />
-                    <input className={inputClass} type="number" value={importSettings.pdf_retention_days} onChange={(event) => setImportSettings({ ...importSettings, pdf_retention_days: Number(event.target.value) })} />
-                    <input className={inputClass} type="number" value={importSettings.duplicate_file_retention_days} onChange={(event) => setImportSettings({ ...importSettings, duplicate_file_retention_days: Number(event.target.value) })} />
-                    <input className={inputClass} type="number" value={importSettings.failed_file_retention_days} onChange={(event) => setImportSettings({ ...importSettings, failed_file_retention_days: Number(event.target.value) })} />
+                    <FormField id="finance-archive-retention" label="Successful file retention days" helperText="How long to keep archived CSV/OFX/QFX files.">
+                      <input id="finance-archive-retention" className={inputClass} type="number" value={importSettings.archive_retention_days} onChange={(event) => setImportSettings({ ...importSettings, archive_retention_days: Number(event.target.value) })} />
+                    </FormField>
+                    <FormField id="finance-pdf-retention" label="PDF retention days" helperText="PDF statements are kept longer by default.">
+                      <input id="finance-pdf-retention" className={inputClass} type="number" value={importSettings.pdf_retention_days} onChange={(event) => setImportSettings({ ...importSettings, pdf_retention_days: Number(event.target.value) })} />
+                    </FormField>
+                    <FormField id="finance-duplicate-retention" label="Duplicate retention days" helperText="How long duplicate uploads stay in the duplicate archive.">
+                      <input id="finance-duplicate-retention" className={inputClass} type="number" value={importSettings.duplicate_file_retention_days} onChange={(event) => setImportSettings({ ...importSettings, duplicate_file_retention_days: Number(event.target.value) })} />
+                    </FormField>
+                    <FormField id="finance-failed-retention" label="Failed file retention days" helperText="Failed files are not auto-deleted unless retention is explicitly configured.">
+                      <input id="finance-failed-retention" className={inputClass} type="number" value={importSettings.failed_file_retention_days} onChange={(event) => setImportSettings({ ...importSettings, failed_file_retention_days: Number(event.target.value) })} />
+                    </FormField>
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
                     <Checkbox label="Watcher enabled" checked={importSettings.watcher_enabled} onChange={(checked) => setImportSettings({ ...importSettings, watcher_enabled: checked })} />
@@ -1205,6 +1225,7 @@ export default function FinanceSection() {
                     <div className="md:col-span-4 flex flex-col gap-2 sm:flex-row sm:items-center">
                       <select
                         className={inputClass}
+                        aria-label="Final finance account for this import"
                         value={mappingAccountByRun[selectedRun.id] ?? selectedRun.final_account_id ?? selectedRun.selected_account_id ?? selectedRun.detected_account_id ?? ""}
                         onChange={(event) => setMappingAccountByRun({ ...mappingAccountByRun, [selectedRun.id]: event.target.value })}
                       >
@@ -1354,18 +1375,28 @@ export default function FinanceSection() {
 
             <Panel title="Account Mapping">
               <form onSubmit={saveAlias} className="mb-5 grid gap-3">
-                <select className={inputClass} value={aliasForm.account_id || ""} onChange={(event) => setAliasForm({ ...aliasForm, account_id: Number(event.target.value) })}>
-                  <option value="">Account</option>
-                  {accounts.map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.name}
-                    </option>
-                  ))}
-                </select>
-                <Select value={aliasForm.alias_type} onChange={(value) => setAliasForm({ ...aliasForm, alias_type: value })} options={["filename_contains", "pdf_text_contains", "account_last4", "manual"]} />
-                <input className={inputClass} placeholder="Alias value" value={aliasForm.alias_value} onChange={(event) => setAliasForm({ ...aliasForm, alias_value: event.target.value })} />
-                <input className={inputClass} placeholder="Institution" value={aliasForm.institution ?? ""} onChange={(event) => setAliasForm({ ...aliasForm, institution: event.target.value })} />
-                <input className={inputClass} type="number" value={aliasForm.priority} onChange={(event) => setAliasForm({ ...aliasForm, priority: Number(event.target.value) })} />
+                <FormField id="finance-alias-account" label="Account" helperText="Use this when the app cannot confidently tell which account a file belongs to.">
+                  <select id="finance-alias-account" aria-describedby={fieldDescribedBy("finance-alias-account", "Use this when the app cannot confidently tell which account a file belongs to.")} className={inputClass} value={aliasForm.account_id || ""} onChange={(event) => setAliasForm({ ...aliasForm, account_id: Number(event.target.value) })}>
+                    <option value="">Choose account</option>
+                    {accounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.name}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+                <FormField id="finance-alias-type" label="Alias type" helperText="Filename aliases help local watcher imports. PDF text and last-4 aliases help statements.">
+                  <Select id="finance-alias-type" value={aliasForm.alias_type} onChange={(value) => setAliasForm({ ...aliasForm, alias_type: value })} options={["filename_contains", "pdf_text_contains", "account_last4", "manual"]} />
+                </FormField>
+                <FormField id="finance-alias-value" label="Alias value" helperText="Example: infinite, chequing, american express, or the card last 4.">
+                  <input id="finance-alias-value" className={inputClass} placeholder="Example: infinite" value={aliasForm.alias_value} onChange={(event) => setAliasForm({ ...aliasForm, alias_value: event.target.value })} />
+                </FormField>
+                <FormField id="finance-alias-institution" label="Institution" optional>
+                  <input id="finance-alias-institution" className={inputClass} placeholder="Example: TD" value={aliasForm.institution ?? ""} onChange={(event) => setAliasForm({ ...aliasForm, institution: event.target.value })} />
+                </FormField>
+                <FormField id="finance-alias-priority" label="Priority" helperText="Higher priority aliases win when multiple aliases match.">
+                  <input id="finance-alias-priority" className={inputClass} type="number" value={aliasForm.priority} onChange={(event) => setAliasForm({ ...aliasForm, priority: Number(event.target.value) })} />
+                </FormField>
                 <Checkbox label="Active" checked={aliasForm.active} onChange={(checked) => setAliasForm({ ...aliasForm, active: checked })} />
                 <SaveButton isSaving={isSaving} label={editingAliasId ? "Save alias" : "Add alias"} />
               </form>
@@ -1411,30 +1442,46 @@ export default function FinanceSection() {
           <Panel title="Import Rules">
             <div className="grid gap-6 lg:grid-cols-[360px_1fr]">
               <form onSubmit={saveImportRule} className="grid gap-3">
-                <input className={inputClass} placeholder="Rule name" value={ruleForm.name} onChange={(event) => setRuleForm({ ...ruleForm, name: event.target.value })} />
-                <input className={inputClass} placeholder="Merchant contains" value={ruleForm.merchant_contains ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, merchant_contains: event.target.value })} />
-                <input className={inputClass} placeholder="Description contains" value={ruleForm.description_contains ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, description_contains: event.target.value })} />
+                <FormField id="finance-rule-name" label="Rule name" required helperText="A short label for this categorization rule.">
+                  <input id="finance-rule-name" className={inputClass} placeholder="Example: Grocery stores" value={ruleForm.name} onChange={(event) => setRuleForm({ ...ruleForm, name: event.target.value })} />
+                </FormField>
+                <FormField id="finance-rule-merchant" label="Merchant contains" optional helperText="Match part of the merchant name.">
+                  <input id="finance-rule-merchant" className={inputClass} placeholder="Example: Loblaws" value={ruleForm.merchant_contains ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, merchant_contains: event.target.value })} />
+                </FormField>
+                <FormField id="finance-rule-description" label="Description contains" optional helperText="Match text from the raw bank description.">
+                  <input id="finance-rule-description" className={inputClass} placeholder="Example: grocery" value={ruleForm.description_contains ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, description_contains: event.target.value })} />
+                </FormField>
                 <div className="grid grid-cols-2 gap-3">
-                  <input className={inputClass} type="number" step="0.01" placeholder="Min" value={ruleForm.amount_min ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, amount_min: asNullableNumber(event.target.value) })} />
-                  <input className={inputClass} type="number" step="0.01" placeholder="Max" value={ruleForm.amount_max ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, amount_max: asNullableNumber(event.target.value) })} />
+                  <FormField id="finance-rule-min" label="Minimum amount" optional>
+                    <input id="finance-rule-min" className={inputClass} type="number" step="0.01" placeholder="0.00" value={ruleForm.amount_min ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, amount_min: asNullableNumber(event.target.value) })} />
+                  </FormField>
+                  <FormField id="finance-rule-max" label="Maximum amount" optional>
+                    <input id="finance-rule-max" className={inputClass} type="number" step="0.01" placeholder="100.00" value={ruleForm.amount_max ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, amount_max: asNullableNumber(event.target.value) })} />
+                  </FormField>
                 </div>
-                <select className={inputClass} value={ruleForm.account_id ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, account_id: asNullableNumber(event.target.value) })}>
-                  <option value="">Any account</option>
-                  {accounts.map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.name}
-                    </option>
-                  ))}
-                </select>
-                <select className={inputClass} value={ruleForm.category_id ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, category_id: asNullableNumber(event.target.value) })}>
-                  <option value="">No category</option>
-                  {categories.map((category) => (
-                    <option key={category.id} value={category.id}>
-                      {category.name}
-                    </option>
-                  ))}
-                </select>
-                <Select value={ruleForm.transaction_type ?? "expense"} onChange={(value) => setRuleForm({ ...ruleForm, transaction_type: value })} options={["expense", "income", "transfer", "payment", "refund", "fee", "interest", "unknown"]} />
+                <FormField id="finance-rule-account" label="Account" optional>
+                  <select id="finance-rule-account" className={inputClass} value={ruleForm.account_id ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, account_id: asNullableNumber(event.target.value) })}>
+                    <option value="">Any account</option>
+                    {accounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.name}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+                <FormField id="finance-rule-category" label="Suggested category" optional helperText="Rules suggest categories; they do not overwrite reviewed user choices.">
+                  <select id="finance-rule-category" aria-describedby={fieldDescribedBy("finance-rule-category", "Rules suggest categories; they do not overwrite reviewed user choices.")} className={inputClass} value={ruleForm.category_id ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, category_id: asNullableNumber(event.target.value) })}>
+                    <option value="">No category</option>
+                    {categories.map((category) => (
+                      <option key={category.id} value={category.id}>
+                        {category.name}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+                <FormField id="finance-rule-transaction-type" label="Transaction type">
+                  <Select id="finance-rule-transaction-type" value={ruleForm.transaction_type ?? "expense"} onChange={(value) => setRuleForm({ ...ruleForm, transaction_type: value })} options={["expense", "income", "transfer", "payment", "refund", "fee", "interest", "unknown"]} />
+                </FormField>
                 <Checkbox label="Active" checked={ruleForm.active} onChange={(checked) => setRuleForm({ ...ruleForm, active: checked })} />
                 <SaveButton isSaving={isSaving} label={editingRuleId ? "Save rule" : "Create rule"} />
               </form>
@@ -1620,7 +1667,7 @@ function ReviewRowCard({
   return (
     <div className="grid gap-3 rounded-md border border-stone-200 bg-stone-50 p-3 text-sm">
       <div className="grid gap-3 md:grid-cols-[auto_1fr_auto] md:items-center">
-      <input type="checkbox" className="h-4 w-4 accent-cyan-800" checked={selected} onChange={onToggle} />
+      <input type="checkbox" className="h-4 w-4 accent-cyan-800" checked={selected} onChange={onToggle} aria-label={`Select transaction row ${row.parsed_description ?? row.id}`} />
       <div className="min-w-0">
         <p className="truncate font-semibold text-slate-900">{row.parsed_description ?? row.raw_text ?? "Review row"}</p>
         <p className="mt-1 text-stone-500">
@@ -1640,15 +1687,15 @@ function ReviewRowCard({
       </div>
       </div>
       <div className="grid gap-2 md:grid-cols-6">
-        <input className={inputClass} type="date" defaultValue={row.parsed_date ?? ""} onBlur={(event) => onPatch({ parsed_date: event.target.value || null })} />
-        <input className={inputClass} defaultValue={row.parsed_description ?? ""} onBlur={(event) => onPatch({ parsed_description: event.target.value })} />
-        <input className={inputClass} defaultValue={row.parsed_merchant ?? ""} onBlur={(event) => onPatch({ parsed_merchant: event.target.value })} />
-        <input className={inputClass} type="number" step="0.01" defaultValue={row.parsed_amount ?? ""} onBlur={(event) => onPatch({ parsed_amount: asNullableNumber(event.target.value) })} />
-        <input className={inputClass} defaultValue={row.parsed_currency ?? ""} onBlur={(event) => onPatch({ parsed_currency: event.target.value })} />
-        <Select value={row.parsed_transaction_type ?? "unknown"} onChange={(value) => onPatch({ parsed_transaction_type: value })} options={["expense", "income", "transfer", "payment", "refund", "fee", "interest", "unknown"]} />
+        <input className={inputClass} type="date" aria-label="Parsed transaction date" defaultValue={row.parsed_date ?? ""} onBlur={(event) => onPatch({ parsed_date: event.target.value || null })} />
+        <input className={inputClass} aria-label="Parsed transaction description" defaultValue={row.parsed_description ?? ""} onBlur={(event) => onPatch({ parsed_description: event.target.value })} />
+        <input className={inputClass} aria-label="Parsed merchant" defaultValue={row.parsed_merchant ?? ""} onBlur={(event) => onPatch({ parsed_merchant: event.target.value })} />
+        <input className={inputClass} type="number" step="0.01" aria-label="Parsed amount" defaultValue={row.parsed_amount ?? ""} onBlur={(event) => onPatch({ parsed_amount: asNullableNumber(event.target.value) })} />
+        <input className={inputClass} aria-label="Parsed currency" defaultValue={row.parsed_currency ?? ""} onBlur={(event) => onPatch({ parsed_currency: event.target.value })} />
+        <Select ariaLabel="Parsed transaction type" value={row.parsed_transaction_type ?? "unknown"} onChange={(value) => onPatch({ parsed_transaction_type: value })} options={["expense", "income", "transfer", "payment", "refund", "fee", "interest", "unknown"]} />
       </div>
       <div className="grid gap-2 md:grid-cols-2">
-        <select className={inputClass} defaultValue={row.account_id ?? ""} onChange={(event) => onPatch({ account_id: asNullableNumber(event.target.value) })}>
+        <select className={inputClass} aria-label="Final account for transaction row" defaultValue={row.account_id ?? ""} onChange={(event) => onPatch({ account_id: asNullableNumber(event.target.value) })}>
           <option value="">No account</option>
           {accounts.map((account) => (
             <option key={account.id} value={account.id}>
@@ -1656,7 +1703,7 @@ function ReviewRowCard({
             </option>
           ))}
         </select>
-        <select className={inputClass} defaultValue={row.suggested_category_id ?? ""} onChange={(event) => onPatch({ suggested_category_id: asNullableNumber(event.target.value) })}>
+        <select className={inputClass} aria-label="Suggested transaction category" defaultValue={row.suggested_category_id ?? ""} onChange={(event) => onPatch({ suggested_category_id: asNullableNumber(event.target.value) })}>
           <option value="">Uncategorized</option>
           {categories.map((category) => (
             <option key={category.id} value={category.id}>
@@ -1699,11 +1746,11 @@ function StatementReviewRowCard({
       </div>
       </div>
       <div className="grid gap-2 md:grid-cols-5">
-        <input className={inputClass} type="date" defaultValue={row.parsed_date ?? ""} onBlur={(event) => onPatch({ parsed_date: event.target.value || null })} />
-        <input className={inputClass} defaultValue={row.parsed_description ?? ""} onBlur={(event) => onPatch({ parsed_description: event.target.value })} />
-        <input className={inputClass} type="number" step="0.01" defaultValue={row.parsed_amount ?? ""} onBlur={(event) => onPatch({ parsed_amount: asNullableNumber(event.target.value) })} />
-        <input className={inputClass} defaultValue={row.parsed_currency ?? ""} onBlur={(event) => onPatch({ parsed_currency: event.target.value })} />
-        <Select value={row.parsed_type ?? "unknown"} onChange={(value) => onPatch({ parsed_type: value })} options={["purchase", "payment", "credit", "refund", "fee", "interest", "unknown"]} />
+        <input className={inputClass} type="date" aria-label="Statement transaction date" defaultValue={row.parsed_date ?? ""} onBlur={(event) => onPatch({ parsed_date: event.target.value || null })} />
+        <input className={inputClass} aria-label="Statement transaction description" defaultValue={row.parsed_description ?? ""} onBlur={(event) => onPatch({ parsed_description: event.target.value })} />
+        <input className={inputClass} type="number" step="0.01" aria-label="Statement transaction amount" defaultValue={row.parsed_amount ?? ""} onBlur={(event) => onPatch({ parsed_amount: asNullableNumber(event.target.value) })} />
+        <input className={inputClass} aria-label="Statement transaction currency" defaultValue={row.parsed_currency ?? ""} onBlur={(event) => onPatch({ parsed_currency: event.target.value })} />
+        <Select ariaLabel="Statement transaction type" value={row.parsed_type ?? "unknown"} onChange={(value) => onPatch({ parsed_type: value })} options={["purchase", "payment", "credit", "refund", "fee", "interest", "unknown"]} />
       </div>
     </div>
   );
@@ -1739,9 +1786,9 @@ function Checkbox({ label, checked, onChange }: { label: string; checked: boolea
   );
 }
 
-function Select({ value, onChange, options }: { value: string; onChange: (value: string) => void; options: string[] }) {
+function Select({ id, ariaLabel, value, onChange, options }: { id?: string; ariaLabel?: string; value: string; onChange: (value: string) => void; options: string[] }) {
   return (
-    <select className={inputClass} value={value} onChange={(event) => onChange(event.target.value)}>
+    <select id={id} aria-label={ariaLabel} className={inputClass} value={value} onChange={(event) => onChange(event.target.value)}>
       {options.map((option) => (
         <option key={option} value={option}>
           {option}
