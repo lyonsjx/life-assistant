@@ -384,7 +384,12 @@ function HouseworkSection() {
       </div>
 
       {error ? <ErrorState title="Housework needs attention" message={error} actions={<RetryButton onRetry={() => void loadData()} isLoading={busy} />} /> : null}
-      {message ? <div className="rounded-lg border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm text-cyan-800">{message}</div> : null}
+      {message ? (
+        <div className="inline-flex w-fit items-center gap-2 rounded-md border border-emerald-100 bg-emerald-50 px-3 py-2 text-sm text-emerald-900" role="status" aria-live="polite">
+          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+          {message}
+        </div>
+      ) : null}
       {busy && !dashboard ? <LoadingState label="Loading housework data" /> : null}
 
       {activeView === "dashboard" ? (
@@ -394,10 +399,10 @@ function HouseworkSection() {
           <SummaryCard title="Review" value={dashboard?.suggested_jobs_needing_review.length ?? 0} detail="photo suggestions" />
           <ModuleInsightsPanel sourceModule="housework" title="Housework Insights" />
           <Panel title="Today's Housework">
-            <ChunkList chunks={dashboard?.todays_jobs ?? []} onComplete={(chunk) => runAction(() => completeCleaningChunk(chunk.id))} onSkip={(chunk) => runAction(() => skipCleaningChunk(chunk.id))} />
+            <ChunkList chunks={dashboard?.todays_jobs ?? []} onComplete={(chunk) => runAction(() => completeCleaningChunk(chunk.id), "Housework chunk completed.")} onSkip={(chunk) => runAction(() => skipCleaningChunk(chunk.id), "Housework chunk skipped.")} />
           </Panel>
           <Panel title="Quick 5/10/15-Minute Jobs">
-            <ChunkList chunks={dashboard?.quick_jobs ?? []} onComplete={(chunk) => runAction(() => completeCleaningChunk(chunk.id))} onSkip={(chunk) => runAction(() => skipCleaningChunk(chunk.id))} />
+            <ChunkList chunks={dashboard?.quick_jobs ?? []} onComplete={(chunk) => runAction(() => completeCleaningChunk(chunk.id), "Quick job completed.")} onSkip={(chunk) => runAction(() => skipCleaningChunk(chunk.id), "Quick job skipped.")} />
           </Panel>
           <Panel title="Rooms Needing Attention">
             <SimpleList
@@ -597,10 +602,10 @@ function HouseworkSection() {
                   key={job.id}
                   job={job}
                   rooms={rooms}
-                  onApprove={() => runAction(() => approveCleaningJob(job.id))}
-                  onComplete={() => runAction(() => completeCleaningJob(job.id))}
-                  onSkip={() => runAction(() => skipCleaningJob(job.id))}
-                  onSplit={() => runAction(() => splitCleaningJob(job.id, settings?.default_chunk_minutes))}
+                  onApprove={() => runAction(() => approveCleaningJob(job.id), "Cleaning job approved.")}
+                  onComplete={() => runAction(() => completeCleaningJob(job.id), "Cleaning job completed.")}
+                  onSkip={() => runAction(() => skipCleaningJob(job.id), "Cleaning job skipped.")}
+                  onSplit={() => runAction(() => splitCleaningJob(job.id, settings?.default_chunk_minutes), "Cleaning job split into chunks.")}
                 />
               ))}
             </div>
@@ -661,8 +666,8 @@ function HouseworkSection() {
                       <p className="text-sm text-stone-500">{formatDate(chunk.scheduled_date)} - {chunk.estimated_minutes} min - {chunk.status}</p>
                     </div>
                     <div className="flex gap-2">
-                      <button className={secondaryButtonClass} type="button" onClick={() => runAction(() => completeCleaningChunk(chunk.id))}>Done</button>
-                      <button className={secondaryButtonClass} type="button" onClick={() => runAction(() => skipCleaningChunk(chunk.id))}>Skip</button>
+                      <button className={secondaryButtonClass} type="button" onClick={() => runAction(() => completeCleaningChunk(chunk.id), "Housework chunk completed.")}>Done</button>
+                      <button className={secondaryButtonClass} type="button" onClick={() => runAction(() => skipCleaningChunk(chunk.id), "Housework chunk skipped.")}>Skip</button>
                     </div>
                   </div>
                 </div>
@@ -733,9 +738,9 @@ function HouseworkSection() {
                   <p className="font-semibold">Photo #{assessment.photo_id}</p>
                   <p className="text-sm text-stone-600">{assessment.summary ?? "Manual review"}</p>
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <button className={secondaryButtonClass} type="button" onClick={() => runAction(() => generateAssessmentJobs(assessment.id))}>Generate jobs</button>
-                    <button className={buttonClass} type="button" onClick={() => runAction(() => approveAssessmentJobs(assessment.id))}>Approve jobs</button>
-                    <button className={secondaryButtonClass} type="button" onClick={() => runAction(() => rejectAssessment(assessment.id))}>Reject</button>
+                    <button className={secondaryButtonClass} type="button" onClick={() => runAction(() => generateAssessmentJobs(assessment.id), "Jobs generated from the assessment.")}>Generate jobs</button>
+                    <button className={buttonClass} type="button" onClick={() => runAction(() => approveAssessmentJobs(assessment.id), "Assessment jobs approved.")}>Approve jobs</button>
+                    <button className={secondaryButtonClass} type="button" onClick={() => runAction(() => rejectAssessment(assessment.id), "Assessment rejected.")}>Reject</button>
                   </div>
                 </div>
               ))}
@@ -748,10 +753,10 @@ function HouseworkSection() {
                   key={job.id}
                   job={job}
                   rooms={rooms}
-                  onApprove={() => runAction(() => approveCleaningJob(job.id))}
-                  onComplete={() => runAction(() => completeCleaningJob(job.id))}
-                  onSkip={() => runAction(() => skipCleaningJob(job.id))}
-                  onSplit={() => runAction(() => splitCleaningJob(job.id, settings?.default_chunk_minutes))}
+                  onApprove={() => runAction(() => approveCleaningJob(job.id), "Cleaning job approved.")}
+                  onComplete={() => runAction(() => completeCleaningJob(job.id), "Cleaning job completed.")}
+                  onSkip={() => runAction(() => skipCleaningJob(job.id), "Cleaning job skipped.")}
+                  onSplit={() => runAction(() => splitCleaningJob(job.id, settings?.default_chunk_minutes), "Cleaning job split into chunks.")}
                 />
               ))}
               {!suggestedJobs.length ? <p className="text-sm text-stone-500">No suggested jobs waiting.</p> : null}

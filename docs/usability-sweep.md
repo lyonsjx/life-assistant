@@ -31,6 +31,7 @@ Scope: app-wide route, tab, drawer, modal, list, form, notice, and action review
 - Added Finance completion feedback for accounts, categories, transactions, budgets, bills, debts, goals, uploads, account mapping, import rules, import-row review, statement review, cleanup, and scanner actions.
 - Added visible labels and helper text to the high-use Finance account and transaction forms, including currency/account-mapping guidance.
 - Added Fitness/Garmin completion feedback for plan generation, metric recalculation, workout scheduling, complete/skip actions, manual logs, Garmin connect/sync/disconnect, and saved-login clearing.
+- Extended Housework completion feedback to dashboard chunks, quick jobs, cleaning job approval/complete/skip/split, schedule chunks, and photo-assessment review actions.
 - Tightened a brittle reminder regression test so it verifies the TimeBlock generated from the ScheduleRequest instead of whichever seeded block sorts first.
 
 ## Cross-App Findings
@@ -318,7 +319,7 @@ Findings:
 Recommended next fixes:
 - Add a simple `How housework flows` explanation in the empty state.
 - Add success notices for job split/schedule request creation.
-- Main shell success feedback exists now; module-specific Housework actions still need the same treatment.
+- Fixed in this pass for the common Housework actions; remaining work is mostly explanatory flow, not silent-button feedback.
 - Add room-level quick actions.
 
 ### Fitness And Garmin
