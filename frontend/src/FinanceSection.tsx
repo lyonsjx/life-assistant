@@ -1216,10 +1216,18 @@ export default function FinanceSection() {
         <section className="grid gap-6 lg:grid-cols-2">
           <Panel title={editingCategoryId ? "Edit Category" : "Budget Categories"}>
             <form onSubmit={saveCategory} className="grid gap-3">
-              <input className={inputClass} placeholder="Category name" value={categoryForm.name} onChange={(event) => setCategoryForm({ ...categoryForm, name: event.target.value })} />
-              <input className={inputClass} placeholder="Parent category" value={categoryForm.parent_category ?? ""} onChange={(event) => setCategoryForm({ ...categoryForm, parent_category: event.target.value })} />
-              <Select value={categoryForm.category_type} onChange={(value) => setCategoryForm({ ...categoryForm, category_type: value })} options={["expense", "income", "transfer"]} />
-              <input className={inputClass} type="number" step="0.01" value={categoryForm.monthly_budget_default} onChange={(event) => setCategoryForm({ ...categoryForm, monthly_budget_default: Number(event.target.value) })} />
+              <FormField id="finance-category-name" label="Category name" required helperText="Use a clear spending or income category name.">
+                <input id="finance-category-name" className={inputClass} placeholder="Example: Groceries" value={categoryForm.name} onChange={(event) => setCategoryForm({ ...categoryForm, name: event.target.value })} />
+              </FormField>
+              <FormField id="finance-category-parent" label="Parent category" optional helperText="Optional grouping, such as Food or Bills.">
+                <input id="finance-category-parent" className={inputClass} placeholder="Example: Food" value={categoryForm.parent_category ?? ""} onChange={(event) => setCategoryForm({ ...categoryForm, parent_category: event.target.value })} />
+              </FormField>
+              <FormField id="finance-category-type" label="Category type">
+                <Select id="finance-category-type" value={categoryForm.category_type} onChange={(value) => setCategoryForm({ ...categoryForm, category_type: value })} options={["expense", "income", "transfer"]} />
+              </FormField>
+              <FormField id="finance-category-default-budget" label="Default monthly budget" helperText="Used as the starting amount when creating monthly budgets.">
+                <input id="finance-category-default-budget" className={inputClass} type="number" step="0.01" value={categoryForm.monthly_budget_default} onChange={(event) => setCategoryForm({ ...categoryForm, monthly_budget_default: Number(event.target.value) })} />
+              </FormField>
               <Checkbox label="Active" checked={categoryForm.active} onChange={(checked) => setCategoryForm({ ...categoryForm, active: checked })} />
               <SaveButton isSaving={isSaving} label={editingCategoryId ? "Save category" : "Create category"} />
             </form>
@@ -1240,15 +1248,25 @@ export default function FinanceSection() {
           <Panel title={editingBudgetId ? "Edit Monthly Budget" : "Monthly Budgets"}>
             <form onSubmit={saveBudget} className="mb-5 grid gap-3">
               <div className="grid grid-cols-2 gap-3">
-                <input className={inputClass} type="number" value={budgetForm.month} onChange={(event) => setBudgetForm({ ...budgetForm, month: Number(event.target.value) })} />
-                <input className={inputClass} type="number" value={budgetForm.year} onChange={(event) => setBudgetForm({ ...budgetForm, year: Number(event.target.value) })} />
+                <FormField id="finance-budget-month" label="Month">
+                  <input id="finance-budget-month" className={inputClass} type="number" value={budgetForm.month} onChange={(event) => setBudgetForm({ ...budgetForm, month: Number(event.target.value) })} />
+                </FormField>
+                <FormField id="finance-budget-year" label="Year">
+                  <input id="finance-budget-year" className={inputClass} type="number" value={budgetForm.year} onChange={(event) => setBudgetForm({ ...budgetForm, year: Number(event.target.value) })} />
+                </FormField>
               </div>
-              <select className={inputClass} value={budgetForm.category_id ?? ""} onChange={(event) => setBudgetForm({ ...budgetForm, category_id: asNullableNumber(event.target.value) })}>
-                <option value="">Uncategorized</option>
-                {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
-              </select>
-              <input className={inputClass} type="number" step="0.01" value={budgetForm.budgeted_amount} onChange={(event) => setBudgetForm({ ...budgetForm, budgeted_amount: Number(event.target.value) })} />
-              <textarea className={inputClass} placeholder="Notes" value={budgetForm.notes ?? ""} onChange={(event) => setBudgetForm({ ...budgetForm, notes: event.target.value })} />
+              <FormField id="finance-budget-category" label="Budget category">
+                <select id="finance-budget-category" className={inputClass} value={budgetForm.category_id ?? ""} onChange={(event) => setBudgetForm({ ...budgetForm, category_id: asNullableNumber(event.target.value) })}>
+                  <option value="">Uncategorized</option>
+                  {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+                </select>
+              </FormField>
+              <FormField id="finance-budget-amount" label="Budgeted amount" helperText="Planned amount for this category and month.">
+                <input id="finance-budget-amount" className={inputClass} type="number" step="0.01" value={budgetForm.budgeted_amount} onChange={(event) => setBudgetForm({ ...budgetForm, budgeted_amount: Number(event.target.value) })} />
+              </FormField>
+              <FormField id="finance-budget-notes" label="Notes" optional>
+                <textarea id="finance-budget-notes" className={inputClass} placeholder="Example: includes Costco trip" value={budgetForm.notes ?? ""} onChange={(event) => setBudgetForm({ ...budgetForm, notes: event.target.value })} />
+              </FormField>
               <SaveButton isSaving={isSaving} label={editingBudgetId ? "Save budget" : "Create budget"} />
             </form>
             <SimpleList
@@ -1272,11 +1290,21 @@ export default function FinanceSection() {
           title={editingBillId ? "Edit Bill" : "Create Bill"}
           form={
             <form onSubmit={saveBill} className="grid gap-3">
-              <input className={inputClass} placeholder="Name" value={billForm.name} onChange={(event) => setBillForm({ ...billForm, name: event.target.value })} />
-              <input className={inputClass} type="number" step="0.01" value={billForm.amount} onChange={(event) => setBillForm({ ...billForm, amount: Number(event.target.value) })} />
-              <input className={inputClass} type="number" value={billForm.due_day} onChange={(event) => setBillForm({ ...billForm, due_day: Number(event.target.value) })} />
-              <input className={inputClass} placeholder="Frequency" value={billForm.frequency} onChange={(event) => setBillForm({ ...billForm, frequency: event.target.value })} />
-              <input className={inputClass} type="number" value={billForm.reminder_days_before} onChange={(event) => setBillForm({ ...billForm, reminder_days_before: Number(event.target.value) })} />
+              <FormField id="finance-bill-name" label="Bill name" required>
+                <input id="finance-bill-name" className={inputClass} placeholder="Example: Amex payment" value={billForm.name} onChange={(event) => setBillForm({ ...billForm, name: event.target.value })} />
+              </FormField>
+              <FormField id="finance-bill-amount" label="Expected amount" helperText="Use the normal amount if it changes month to month.">
+                <input id="finance-bill-amount" className={inputClass} type="number" step="0.01" value={billForm.amount} onChange={(event) => setBillForm({ ...billForm, amount: Number(event.target.value) })} />
+              </FormField>
+              <FormField id="finance-bill-due-day" label="Due day of month" helperText="Day number, for example 15.">
+                <input id="finance-bill-due-day" className={inputClass} type="number" value={billForm.due_day} onChange={(event) => setBillForm({ ...billForm, due_day: Number(event.target.value) })} />
+              </FormField>
+              <FormField id="finance-bill-frequency" label="Frequency">
+                <input id="finance-bill-frequency" className={inputClass} placeholder="monthly" value={billForm.frequency} onChange={(event) => setBillForm({ ...billForm, frequency: event.target.value })} />
+              </FormField>
+              <FormField id="finance-bill-reminder-days" label="Reminder days before" helperText="Creates a bill reminder this many days before the due day.">
+                <input id="finance-bill-reminder-days" className={inputClass} type="number" value={billForm.reminder_days_before} onChange={(event) => setBillForm({ ...billForm, reminder_days_before: Number(event.target.value) })} />
+              </FormField>
               <Checkbox label="Autopay" checked={billForm.autopay} onChange={(checked) => setBillForm({ ...billForm, autopay: checked })} />
               <Checkbox label="Active" checked={billForm.active} onChange={(checked) => setBillForm({ ...billForm, active: checked })} />
               <SaveButton isSaving={isSaving} label={editingBillId ? "Save bill" : "Create bill"} />
@@ -1300,13 +1328,27 @@ export default function FinanceSection() {
           title={editingDebtId ? "Edit Debt" : "Create Debt"}
           form={
             <form onSubmit={saveDebt} className="grid gap-3">
-              <input className={inputClass} placeholder="Name" value={debtForm.name} onChange={(event) => setDebtForm({ ...debtForm, name: event.target.value })} />
-              <input className={inputClass} placeholder="Type" value={debtForm.debt_type} onChange={(event) => setDebtForm({ ...debtForm, debt_type: event.target.value })} />
-              <input className={inputClass} type="number" step="0.01" value={debtForm.original_balance} onChange={(event) => setDebtForm({ ...debtForm, original_balance: Number(event.target.value) })} />
-              <input className={inputClass} type="number" step="0.01" value={debtForm.current_balance} onChange={(event) => setDebtForm({ ...debtForm, current_balance: Number(event.target.value) })} />
-              <input className={inputClass} type="number" step="0.01" value={debtForm.interest_rate} onChange={(event) => setDebtForm({ ...debtForm, interest_rate: Number(event.target.value) })} />
-              <input className={inputClass} type="number" step="0.01" value={debtForm.minimum_payment} onChange={(event) => setDebtForm({ ...debtForm, minimum_payment: Number(event.target.value) })} />
-              <Select value={debtForm.priority} onChange={(value) => setDebtForm({ ...debtForm, priority: value })} options={["high", "medium", "low"]} />
+              <FormField id="finance-debt-name" label="Debt name" required>
+                <input id="finance-debt-name" className={inputClass} placeholder="Example: Student loan" value={debtForm.name} onChange={(event) => setDebtForm({ ...debtForm, name: event.target.value })} />
+              </FormField>
+              <FormField id="finance-debt-type" label="Debt type">
+                <input id="finance-debt-type" className={inputClass} placeholder="Example: loan" value={debtForm.debt_type} onChange={(event) => setDebtForm({ ...debtForm, debt_type: event.target.value })} />
+              </FormField>
+              <FormField id="finance-debt-original-balance" label="Original balance">
+                <input id="finance-debt-original-balance" className={inputClass} type="number" step="0.01" value={debtForm.original_balance} onChange={(event) => setDebtForm({ ...debtForm, original_balance: Number(event.target.value) })} />
+              </FormField>
+              <FormField id="finance-debt-current-balance" label="Current balance">
+                <input id="finance-debt-current-balance" className={inputClass} type="number" step="0.01" value={debtForm.current_balance} onChange={(event) => setDebtForm({ ...debtForm, current_balance: Number(event.target.value) })} />
+              </FormField>
+              <FormField id="finance-debt-interest-rate" label="Interest rate percent" helperText="Enter the annual rate as a percent, not a decimal.">
+                <input id="finance-debt-interest-rate" className={inputClass} type="number" step="0.01" value={debtForm.interest_rate} onChange={(event) => setDebtForm({ ...debtForm, interest_rate: Number(event.target.value) })} />
+              </FormField>
+              <FormField id="finance-debt-minimum-payment" label="Minimum payment">
+                <input id="finance-debt-minimum-payment" className={inputClass} type="number" step="0.01" value={debtForm.minimum_payment} onChange={(event) => setDebtForm({ ...debtForm, minimum_payment: Number(event.target.value) })} />
+              </FormField>
+              <FormField id="finance-debt-priority" label="Payoff priority">
+                <Select id="finance-debt-priority" value={debtForm.priority} onChange={(value) => setDebtForm({ ...debtForm, priority: value })} options={["high", "medium", "low"]} />
+              </FormField>
               <Checkbox label="Active" checked={debtForm.active} onChange={(checked) => setDebtForm({ ...debtForm, active: checked })} />
               <SaveButton isSaving={isSaving} label={editingDebtId ? "Save debt" : "Create debt"} />
             </form>
@@ -1329,12 +1371,24 @@ export default function FinanceSection() {
           title={editingGoalId ? "Edit Savings Goal" : "Create Savings Goal"}
           form={
             <form onSubmit={saveGoal} className="grid gap-3">
-              <input className={inputClass} placeholder="Name" value={goalForm.name} onChange={(event) => setGoalForm({ ...goalForm, name: event.target.value })} />
-              <input className={inputClass} type="number" step="0.01" value={goalForm.target_amount} onChange={(event) => setGoalForm({ ...goalForm, target_amount: Number(event.target.value) })} />
-              <input className={inputClass} type="number" step="0.01" value={goalForm.current_amount} onChange={(event) => setGoalForm({ ...goalForm, current_amount: Number(event.target.value) })} />
-              <input className={inputClass} type="date" value={goalForm.target_date ?? ""} onChange={(event) => setGoalForm({ ...goalForm, target_date: event.target.value || null })} />
-              <input className={inputClass} type="number" step="0.01" value={goalForm.monthly_contribution} onChange={(event) => setGoalForm({ ...goalForm, monthly_contribution: Number(event.target.value) })} />
-              <Select value={goalForm.priority} onChange={(value) => setGoalForm({ ...goalForm, priority: value })} options={["high", "medium", "low"]} />
+              <FormField id="finance-goal-name" label="Goal name" required>
+                <input id="finance-goal-name" className={inputClass} placeholder="Example: Emergency fund" value={goalForm.name} onChange={(event) => setGoalForm({ ...goalForm, name: event.target.value })} />
+              </FormField>
+              <FormField id="finance-goal-target" label="Target amount">
+                <input id="finance-goal-target" className={inputClass} type="number" step="0.01" value={goalForm.target_amount} onChange={(event) => setGoalForm({ ...goalForm, target_amount: Number(event.target.value) })} />
+              </FormField>
+              <FormField id="finance-goal-current" label="Current amount">
+                <input id="finance-goal-current" className={inputClass} type="number" step="0.01" value={goalForm.current_amount} onChange={(event) => setGoalForm({ ...goalForm, current_amount: Number(event.target.value) })} />
+              </FormField>
+              <FormField id="finance-goal-date" label="Target date" optional>
+                <input id="finance-goal-date" className={inputClass} type="date" value={goalForm.target_date ?? ""} onChange={(event) => setGoalForm({ ...goalForm, target_date: event.target.value || null })} />
+              </FormField>
+              <FormField id="finance-goal-contribution" label="Monthly contribution">
+                <input id="finance-goal-contribution" className={inputClass} type="number" step="0.01" value={goalForm.monthly_contribution} onChange={(event) => setGoalForm({ ...goalForm, monthly_contribution: Number(event.target.value) })} />
+              </FormField>
+              <FormField id="finance-goal-priority" label="Goal priority">
+                <Select id="finance-goal-priority" value={goalForm.priority} onChange={(value) => setGoalForm({ ...goalForm, priority: value })} options={["high", "medium", "low"]} />
+              </FormField>
               <Checkbox label="Active" checked={goalForm.active} onChange={(checked) => setGoalForm({ ...goalForm, active: checked })} />
               <SaveButton isSaving={isSaving} label={editingGoalId ? "Save goal" : "Create goal"} />
             </form>

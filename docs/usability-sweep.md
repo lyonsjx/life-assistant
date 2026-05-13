@@ -492,3 +492,16 @@ Remaining friction:
 - Calendar filtering is much clearer, but existing imported blocks still need a user-facing cleanup flow for stale external Google events.
 - Recipe imports still depend on public structured metadata; the UI now explains that limitation, but finding high-quality accessible catalogues remains a content/source problem.
 - Reminders would benefit from quick snooze chips beyond the default 60-minute action.
+
+## Follow-Up Sweep Notes - Fitness, Housework, Finance Forms
+
+Changes applied:
+- Fitness planning and logging forms now use visible labels and helper text for run title/date/distance/type/intensity, lift title/date/focus/template, run logs, and lift set logs.
+- Housework room and zone creation now explains room type, priority, zones, and optional room notes.
+- Housework photo review and manual job fields now use clearer labels for zones, job type, and manual review summaries.
+- Finance budget, bill, debt, and savings goal forms now label every major numeric field instead of relying on positional inputs.
+
+Remaining friction:
+- Some older low-traffic settings and import-rule forms still use compact inline inputs.
+- Finance would benefit from a dedicated edit drawer for bills/debts/goals instead of dense side-by-side CRUD panels.
+- Fitness could use a clearer distinction between planned workouts and completed logs in the tab labels.

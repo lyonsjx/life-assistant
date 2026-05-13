@@ -444,23 +444,33 @@ export default function FitnessSection() {
           <form onSubmit={submitRun} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 text-lg font-semibold">Add Run</h2>
             <div className="grid gap-3">
-              <input className={inputClass} value={runForm.title} onChange={(event) => setRunForm({ ...runForm, title: event.target.value })} placeholder="Title" />
-              <input className={inputClass} type="date" value={runForm.planned_date} onChange={(event) => setRunForm({ ...runForm, planned_date: event.target.value })} />
+              <FormField id="fitness-run-title" label="Run title" helperText="Name this the way you want it to appear in Planner.">
+                <input id="fitness-run-title" className={inputClass} value={runForm.title} onChange={(event) => setRunForm({ ...runForm, title: event.target.value })} placeholder="Example: Easy run" />
+              </FormField>
+              <FormField id="fitness-run-date" label="Planned date" helperText="Used when requesting time from the Planner.">
+                <input id="fitness-run-date" className={inputClass} type="date" value={runForm.planned_date} onChange={(event) => setRunForm({ ...runForm, planned_date: event.target.value })} />
+              </FormField>
               <div className="grid grid-cols-2 gap-3">
-                <input className={inputClass} type="number" value={runForm.planned_distance ?? ""} onChange={(event) => setRunForm({ ...runForm, planned_distance: numberOrNull(event.target.value) })} placeholder="Distance" />
-                <select className={inputClass} value={runForm.workout_type} onChange={(event) => setRunForm({ ...runForm, workout_type: event.target.value })}>
-                  <option value="easy">Easy</option>
-                  <option value="tempo">Tempo</option>
-                  <option value="intervals">Intervals</option>
-                  <option value="long_run">Long run</option>
-                  <option value="recovery">Recovery</option>
-                </select>
+                <FormField id="fitness-run-distance" label="Distance" optional helperText="Use your preferred distance unit from Settings.">
+                  <input id="fitness-run-distance" className={inputClass} type="number" value={runForm.planned_distance ?? ""} onChange={(event) => setRunForm({ ...runForm, planned_distance: numberOrNull(event.target.value) })} placeholder="Example: 5" />
+                </FormField>
+                <FormField id="fitness-run-type" label="Run type">
+                  <select id="fitness-run-type" className={inputClass} value={runForm.workout_type} onChange={(event) => setRunForm({ ...runForm, workout_type: event.target.value })}>
+                    <option value="easy">Easy</option>
+                    <option value="tempo">Tempo</option>
+                    <option value="intervals">Intervals</option>
+                    <option value="long_run">Long run</option>
+                    <option value="recovery">Recovery</option>
+                  </select>
+                </FormField>
               </div>
-              <select className={inputClass} value={runForm.planned_intensity} onChange={(event) => setRunForm({ ...runForm, planned_intensity: event.target.value })}>
-                <option value="easy">Easy</option>
-                <option value="moderate">Moderate</option>
-                <option value="hard">Hard</option>
-              </select>
+              <FormField id="fitness-run-intensity" label="Planned intensity" helperText="Hard sessions are used by recovery and scheduling conflict checks.">
+                <select id="fitness-run-intensity" className={inputClass} value={runForm.planned_intensity} onChange={(event) => setRunForm({ ...runForm, planned_intensity: event.target.value })}>
+                  <option value="easy">Easy</option>
+                  <option value="moderate">Moderate</option>
+                  <option value="hard">Hard</option>
+                </select>
+              </FormField>
               <button className={buttonClass} disabled={isSaving}>Add Run</button>
             </div>
           </form>
@@ -480,20 +490,28 @@ export default function FitnessSection() {
           <form onSubmit={submitLift} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 text-lg font-semibold">Add Lift</h2>
             <div className="grid gap-3">
-              <input className={inputClass} value={liftForm.title} onChange={(event) => setLiftForm({ ...liftForm, title: event.target.value })} placeholder="Title" />
-              <input className={inputClass} type="date" value={liftForm.planned_date} onChange={(event) => setLiftForm({ ...liftForm, planned_date: event.target.value })} />
-              <select className={inputClass} value={liftForm.focus} onChange={(event) => setLiftForm({ ...liftForm, focus: event.target.value })}>
-                <option value="lower">Lower</option>
-                <option value="upper">Upper</option>
-                <option value="full_body">Full body</option>
-                <option value="push">Push</option>
-                <option value="pull">Pull</option>
-                <option value="legs">Legs</option>
-              </select>
-              <select className={inputClass} value={liftForm.workout_template_id ?? ""} onChange={(event) => setLiftForm({ ...liftForm, workout_template_id: numberOrNull(event.target.value) })}>
-                <option value="">No template</option>
-                {templates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
-              </select>
+              <FormField id="fitness-lift-title" label="Lift title" helperText="Name this the way you want it to appear in Planner.">
+                <input id="fitness-lift-title" className={inputClass} value={liftForm.title} onChange={(event) => setLiftForm({ ...liftForm, title: event.target.value })} placeholder="Example: Upper A" />
+              </FormField>
+              <FormField id="fitness-lift-date" label="Planned date" helperText="Used when requesting time from the Planner.">
+                <input id="fitness-lift-date" className={inputClass} type="date" value={liftForm.planned_date} onChange={(event) => setLiftForm({ ...liftForm, planned_date: event.target.value })} />
+              </FormField>
+              <FormField id="fitness-lift-focus" label="Workout focus">
+                <select id="fitness-lift-focus" className={inputClass} value={liftForm.focus} onChange={(event) => setLiftForm({ ...liftForm, focus: event.target.value })}>
+                  <option value="lower">Lower</option>
+                  <option value="upper">Upper</option>
+                  <option value="full_body">Full body</option>
+                  <option value="push">Push</option>
+                  <option value="pull">Pull</option>
+                  <option value="legs">Legs</option>
+                </select>
+              </FormField>
+              <FormField id="fitness-lift-template" label="Template" optional helperText="Templates prefill the intended workout structure for logging.">
+                <select id="fitness-lift-template" className={inputClass} value={liftForm.workout_template_id ?? ""} onChange={(event) => setLiftForm({ ...liftForm, workout_template_id: numberOrNull(event.target.value) })}>
+                  <option value="">No template</option>
+                  {templates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
+                </select>
+              </FormField>
               <button className={buttonClass} disabled={isSaving}>Add Lift</button>
             </div>
           </form>
@@ -530,28 +548,46 @@ export default function FitnessSection() {
           <form onSubmit={submitRunLog} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 text-lg font-semibold">Log Run</h2>
             <div className="grid gap-3">
-              <select className={inputClass} value={runLogForm.running_workout_id ?? ""} onChange={(event) => setRunLogForm({ ...runLogForm, running_workout_id: numberOrNull(event.target.value) })}>
-                <option value="">Manual run</option>
-                {runs.map((run) => <option key={run.id} value={run.id}>{run.title} - {formatDate(run.planned_date)}</option>)}
-              </select>
-              <input className={inputClass} type="date" value={runLogForm.date} onChange={(event) => setRunLogForm({ ...runLogForm, date: event.target.value })} />
-              <input className={inputClass} type="number" value={runLogForm.distance} onChange={(event) => setRunLogForm({ ...runLogForm, distance: Number(event.target.value) })} />
-              <input className={inputClass} type="number" value={runLogForm.duration_minutes ?? ""} onChange={(event) => setRunLogForm({ ...runLogForm, duration_minutes: numberOrNull(event.target.value) })} placeholder="Minutes" />
+              <FormField id="fitness-run-log-workout" label="Planned run" optional helperText="Link this log to a planned run, or leave it as a manual run.">
+                <select id="fitness-run-log-workout" className={inputClass} value={runLogForm.running_workout_id ?? ""} onChange={(event) => setRunLogForm({ ...runLogForm, running_workout_id: numberOrNull(event.target.value) })}>
+                  <option value="">Manual run</option>
+                  {runs.map((run) => <option key={run.id} value={run.id}>{run.title} - {formatDate(run.planned_date)}</option>)}
+                </select>
+              </FormField>
+              <FormField id="fitness-run-log-date" label="Run date">
+                <input id="fitness-run-log-date" className={inputClass} type="date" value={runLogForm.date} onChange={(event) => setRunLogForm({ ...runLogForm, date: event.target.value })} />
+              </FormField>
+              <FormField id="fitness-run-log-distance" label="Distance">
+                <input id="fitness-run-log-distance" className={inputClass} type="number" value={runLogForm.distance} onChange={(event) => setRunLogForm({ ...runLogForm, distance: Number(event.target.value) })} />
+              </FormField>
+              <FormField id="fitness-run-log-duration" label="Duration minutes" optional>
+                <input id="fitness-run-log-duration" className={inputClass} type="number" value={runLogForm.duration_minutes ?? ""} onChange={(event) => setRunLogForm({ ...runLogForm, duration_minutes: numberOrNull(event.target.value) })} placeholder="Example: 42" />
+              </FormField>
               <button className={buttonClass} disabled={isSaving}>Log Run</button>
             </div>
           </form>
           <form onSubmit={submitLiftLog} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 text-lg font-semibold">Log Lift Set</h2>
             <div className="grid gap-3">
-              <select className={inputClass} value={liftLogForm.lifting_workout_id ?? ""} onChange={(event) => setLiftLogForm({ ...liftLogForm, lifting_workout_id: numberOrNull(event.target.value) })}>
-                <option value="">Manual set</option>
-                {lifts.map((lift) => <option key={lift.id} value={lift.id}>{lift.title} - {formatDate(lift.planned_date)}</option>)}
-              </select>
-              <input className={inputClass} value={liftLogForm.exercise_name} onChange={(event) => setLiftLogForm({ ...liftLogForm, exercise_name: event.target.value })} placeholder="Exercise" />
+              <FormField id="fitness-lift-log-workout" label="Planned lift" optional helperText="Link this set to a planned lift, or leave it manual.">
+                <select id="fitness-lift-log-workout" className={inputClass} value={liftLogForm.lifting_workout_id ?? ""} onChange={(event) => setLiftLogForm({ ...liftLogForm, lifting_workout_id: numberOrNull(event.target.value) })}>
+                  <option value="">Manual set</option>
+                  {lifts.map((lift) => <option key={lift.id} value={lift.id}>{lift.title} - {formatDate(lift.planned_date)}</option>)}
+                </select>
+              </FormField>
+              <FormField id="fitness-lift-log-exercise" label="Exercise name">
+                <input id="fitness-lift-log-exercise" className={inputClass} value={liftLogForm.exercise_name} onChange={(event) => setLiftLogForm({ ...liftLogForm, exercise_name: event.target.value })} placeholder="Example: Back squat" />
+              </FormField>
               <div className="grid grid-cols-3 gap-3">
-                <input className={inputClass} type="number" value={liftLogForm.set_number} onChange={(event) => setLiftLogForm({ ...liftLogForm, set_number: Number(event.target.value) })} />
-                <input className={inputClass} type="number" value={liftLogForm.reps ?? ""} onChange={(event) => setLiftLogForm({ ...liftLogForm, reps: numberOrNull(event.target.value) })} placeholder="Reps" />
-                <input className={inputClass} type="number" value={liftLogForm.weight ?? ""} onChange={(event) => setLiftLogForm({ ...liftLogForm, weight: numberOrNull(event.target.value) })} placeholder="Weight" />
+                <FormField id="fitness-lift-log-set" label="Set">
+                  <input id="fitness-lift-log-set" className={inputClass} type="number" value={liftLogForm.set_number} onChange={(event) => setLiftLogForm({ ...liftLogForm, set_number: Number(event.target.value) })} />
+                </FormField>
+                <FormField id="fitness-lift-log-reps" label="Reps" optional>
+                  <input id="fitness-lift-log-reps" className={inputClass} type="number" value={liftLogForm.reps ?? ""} onChange={(event) => setLiftLogForm({ ...liftLogForm, reps: numberOrNull(event.target.value) })} placeholder="Example: 5" />
+                </FormField>
+                <FormField id="fitness-lift-log-weight" label="Weight" optional>
+                  <input id="fitness-lift-log-weight" className={inputClass} type="number" value={liftLogForm.weight ?? ""} onChange={(event) => setLiftLogForm({ ...liftLogForm, weight: numberOrNull(event.target.value) })} placeholder="Example: 185" />
+                </FormField>
               </div>
               <button className={buttonClass} disabled={isSaving}>Log Set</button>
             </div>
