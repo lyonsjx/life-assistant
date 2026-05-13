@@ -103,6 +103,9 @@ import type {
   GroceryStore,
   GoogleCalendarConnectUrl,
   GoogleCalendarStatus,
+  GoogleCalendarImportFilter,
+  GoogleCalendarImportFilterCreate,
+  GoogleCalendarImportFilterUpdate,
   GoogleCalendarSyncResult,
   GoogleBusyEvent,
   GoogleBusyImportResult,
@@ -1050,6 +1053,30 @@ export function getGoogleBusyEvents(): Promise<GoogleBusyEvent[]> {
 export function importGoogleBusyEventAsTimeBlock(busyEventId: number): Promise<TimeBlock> {
   return request<TimeBlock>(`/calendar/google/busy-events/${busyEventId}/import-time-block`, {
     method: "POST",
+  });
+}
+
+export function getGoogleCalendarImportFilters(): Promise<GoogleCalendarImportFilter[]> {
+  return request<GoogleCalendarImportFilter[]>("/calendar/google/import-filters");
+}
+
+export function createGoogleCalendarImportFilter(payload: GoogleCalendarImportFilterCreate): Promise<GoogleCalendarImportFilter> {
+  return request<GoogleCalendarImportFilter>("/calendar/google/import-filters", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateGoogleCalendarImportFilter(filterId: number, payload: GoogleCalendarImportFilterUpdate): Promise<GoogleCalendarImportFilter> {
+  return request<GoogleCalendarImportFilter>(`/calendar/google/import-filters/${filterId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteGoogleCalendarImportFilter(filterId: number): Promise<void> {
+  return request<void>(`/calendar/google/import-filters/${filterId}`, {
+    method: "DELETE",
   });
 }
 

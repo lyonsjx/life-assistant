@@ -11,6 +11,7 @@ from ..core.system_log import record_system_log
 from ..models import CalendarSyncMapping, GoogleBusyEvent, GooglePlannerImportResult, TimeBlock, TimeBlockRead, utc_now
 from .event_mapping import remote_event_hash
 from .google_sync import get_google_integration
+from .import_filters import google_busy_event_allowed_by_import_filters
 
 
 DEFAULT_TIMEZONE = "America/Toronto"
@@ -65,6 +66,30 @@ def _raw_event_hash(busy_event: GoogleBusyEvent) -> str | None:
         return None
 
 
+def _raw_event(busy_event: GoogleBusyEvent) -> dict:
+    if not busy_event.raw_json:
+        return {}
+    try:
+        parsed = json.loads(busy_event.raw_json)
+    except Exception:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _is_holiday_or_birthday_calendar_event(busy_event: GoogleBusyEvent) -> bool:
+    calendar_id = busy_event.google_calendar_id.lower()
+    calendar_name = (busy_event.calendar_name or "").lower()
+    raw = _raw_event(busy_event)
+    event_type = str(raw.get("eventType") or "").lower()
+    if event_type in {"birthday"}:
+        return True
+    if "#holiday@" in calendar_id or "holiday@group.v.calendar.google.com" in calendar_id:
+        return True
+    if "#contacts@" in calendar_id or "birthday" in calendar_name:
+        return True
+    return "holiday" in calendar_name or "holidays" in calendar_name
+
+
 def busy_event_to_time_block(
     session: Session,
     busy_event: GoogleBusyEvent,
@@ -76,8 +101,11 @@ def busy_event_to_time_block(
         raise ValueError("Events from the Life Assistant Google Calendar cannot be imported back into Planner.")
     if busy_event.status == "cancelled":
         raise ValueError("Cancelled Google events cannot be imported into Planner.")
-    if busy_event.transparency == "transparent":
-        raise ValueError("Free/transparent Google events are not imported as Planner blocks.")
+    if busy_event.transparency == "transparent" and _is_holiday_or_birthday_calendar_event(busy_event):
+        raise ValueError("Holiday/birthday calendar events marked free are not imported as Planner blocks.")
+    allowed, reason = google_busy_event_allowed_by_import_filters(session, busy_event)
+    if not allowed:
+        raise ValueError(reason or "Google event is filtered out by calendar import rules.")
 
     start = _to_local(busy_event.start_time, timezone_name)
     end = _to_local(busy_event.end_time, timezone_name)

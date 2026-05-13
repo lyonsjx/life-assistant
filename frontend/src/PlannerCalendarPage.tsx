@@ -405,11 +405,6 @@ export default function PlannerCalendarPage({
           onEventDrop={(arg) => void handleEventMove(arg)}
           onEventResize={(arg) => void handleEventMove(arg)}
         />
-        <div className="pointer-events-none absolute bottom-3 left-3 z-10 hidden max-w-3xl lg:block">
-          <div className="pointer-events-auto rounded-lg border border-stone-200 bg-white/95 p-2 shadow-sm backdrop-blur">
-            <PlannerLegend />
-          </div>
-        </div>
         {!calendarLoading && calendarEvents.length === 0 ? (
           <div className="absolute right-3 top-3 z-10 max-w-sm">
             <EmptyState
@@ -429,6 +424,10 @@ export default function PlannerCalendarPage({
             />
           </div>
         ) : null}
+      </div>
+
+      <div className="rounded-lg border border-stone-200 bg-white p-3 shadow-sm">
+        <PlannerLegend />
       </div>
 
       {selectedBlock ? (

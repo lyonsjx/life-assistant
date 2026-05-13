@@ -539,11 +539,36 @@ export type GoogleBusyImportResult = {
     updated: number;
     cancelled: number;
     skipped: number;
+    filtered?: number;
     errors: string[];
   }[];
 };
 
 export type GoogleCalendarImportSummary = GoogleBusyImportResult["calendars"][number];
+
+export type GoogleCalendarImportFilter = {
+  id: number;
+  calendar_id: string | null;
+  calendar_name: string | null;
+  title_contains: string;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string | null;
+};
+
+export type GoogleCalendarImportFilterCreate = {
+  calendar_id?: string | null;
+  calendar_name?: string | null;
+  title_contains: string;
+  enabled?: boolean;
+};
+
+export type GoogleCalendarImportFilterUpdate = {
+  calendar_id?: string | null;
+  calendar_name?: string | null;
+  title_contains?: string | null;
+  enabled?: boolean | null;
+};
 
 export type GooglePlannerImportResult = {
   imported: number;

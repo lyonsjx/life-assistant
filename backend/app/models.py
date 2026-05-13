@@ -563,6 +563,40 @@ class GoogleBusyEventRead(SQLModel):
     updated_at: datetime | None
 
 
+class GoogleCalendarImportFilter(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    calendar_id: str | None = Field(default=None, max_length=240, index=True)
+    calendar_name: str | None = Field(default=None, max_length=240, index=True)
+    title_contains: str = Field(max_length=240)
+    enabled: bool = Field(default=True, index=True)
+    created_at: datetime = Field(default_factory=utc_now, nullable=False)
+    updated_at: datetime | None = None
+
+
+class GoogleCalendarImportFilterCreate(SQLModel):
+    calendar_id: str | None = Field(default=None, max_length=240)
+    calendar_name: str | None = Field(default=None, max_length=240)
+    title_contains: str = Field(max_length=240)
+    enabled: bool = True
+
+
+class GoogleCalendarImportFilterRead(SQLModel):
+    id: int
+    calendar_id: str | None
+    calendar_name: str | None
+    title_contains: str
+    enabled: bool
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class GoogleCalendarImportFilterUpdate(SQLModel):
+    calendar_id: str | None = Field(default=None, max_length=240)
+    calendar_name: str | None = Field(default=None, max_length=240)
+    title_contains: str | None = Field(default=None, max_length=240)
+    enabled: bool | None = None
+
+
 class GoogleCalendarStatus(SQLModel):
     configured: bool
     scopes: list[str]

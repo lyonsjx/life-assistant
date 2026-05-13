@@ -3,9 +3,12 @@ import type { ReactNode } from "react";
 import { CalendarCheck, CalendarPlus, ExternalLink, Loader2, RefreshCw, Unplug } from "lucide-react";
 
 import {
+  createGoogleCalendarImportFilter,
+  deleteGoogleCalendarImportFilter,
   disconnectGoogleCalendar,
   fixGoogleLifeAssistantCalendar,
   getGoogleBusyEvents,
+  getGoogleCalendarImportFilters,
   getGoogleCalendarConnectUrl,
   getGoogleCalendarStatus,
   getGoogleCalendarSyncLog,
@@ -13,9 +16,18 @@ import {
   importGoogleBusyEvents,
   importGoogleExternalEventsToPlanner,
   syncGoogleCalendar,
+  updateGoogleCalendarImportFilter,
 } from "./api";
 import { EmptyState, ErrorState, LoadingState, RetryButton } from "./components/ui";
-import type { CalendarSyncMapping, GoogleBusyEvent, GoogleBusyImportResult, GoogleCalendarStatus, GoogleCalendarSyncResult, GooglePlannerImportResult } from "./types";
+import type {
+  CalendarSyncMapping,
+  GoogleBusyEvent,
+  GoogleBusyImportResult,
+  GoogleCalendarImportFilter,
+  GoogleCalendarStatus,
+  GoogleCalendarSyncResult,
+  GooglePlannerImportResult,
+} from "./types";
 
 const buttonClass =
   "inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:cursor-not-allowed disabled:bg-stone-400";
@@ -36,9 +48,12 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
   const [status, setStatus] = useState<GoogleCalendarStatus | null>(null);
   const [syncLog, setSyncLog] = useState<CalendarSyncMapping[]>([]);
   const [busyEvents, setBusyEvents] = useState<GoogleBusyEvent[]>([]);
+  const [importFilters, setImportFilters] = useState<GoogleCalendarImportFilter[]>([]);
   const [syncResult, setSyncResult] = useState<GoogleCalendarSyncResult | null>(null);
   const [busyImportResult, setBusyImportResult] = useState<GoogleBusyImportResult | null>(null);
   const [plannerImportResult, setPlannerImportResult] = useState<GooglePlannerImportResult | null>(null);
+  const [filterCalendarName, setFilterCalendarName] = useState("");
+  const [filterTitleContains, setFilterTitleContains] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,10 +62,16 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
     setIsLoading(true);
     setError(null);
     try {
-      const [statusResult, logResult, busyResult] = await Promise.all([getGoogleCalendarStatus(), getGoogleCalendarSyncLog(), getGoogleBusyEvents()]);
+      const [statusResult, logResult, busyResult, filterResult] = await Promise.all([
+        getGoogleCalendarStatus(),
+        getGoogleCalendarSyncLog(),
+        getGoogleBusyEvents(),
+        getGoogleCalendarImportFilters(),
+      ]);
       setStatus(statusResult);
       setSyncLog(logResult);
       setBusyEvents(busyResult);
+      setImportFilters(filterResult);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to load calendar settings");
     } finally {
@@ -149,6 +170,52 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
     }
   }
 
+  async function handleCreateImportFilter() {
+    setIsSaving(true);
+    setError(null);
+    try {
+      await createGoogleCalendarImportFilter({
+        calendar_name: filterCalendarName.trim(),
+        title_contains: filterTitleContains.trim(),
+        enabled: true,
+      });
+      setFilterCalendarName("");
+      setFilterTitleContains("");
+      await loadCalendar();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to create Google Calendar import filter");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function handleToggleImportFilter(importFilter: GoogleCalendarImportFilter) {
+    setIsSaving(true);
+    setError(null);
+    try {
+      await updateGoogleCalendarImportFilter(importFilter.id, { enabled: !importFilter.enabled });
+      await loadCalendar();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to update Google Calendar import filter");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function handleDeleteImportFilter(importFilter: GoogleCalendarImportFilter) {
+    if (!window.confirm(`Delete the Google Calendar import filter for "${importFilter.calendar_name ?? importFilter.calendar_id}"? Future pulls will import all events from that calendar again.`)) return;
+    setIsSaving(true);
+    setError(null);
+    try {
+      await deleteGoogleCalendarImportFilter(importFilter.id);
+      await loadCalendar();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to delete Google Calendar import filter");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
   async function handleConnect() {
     setIsSaving(true);
     setError(null);
@@ -237,6 +304,75 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
         <Metric label="Busy events" value={String(busyEvents.length)} />
         <Metric label="Token expiry" value={formatDateTime(integration?.token_expiry ?? null)} />
         <Metric label="App sync target" value="Life Assistant calendar only" />
+      </section>
+
+      <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-col gap-2">
+          <h3 className="text-lg font-semibold">Calendar Import Filters</h3>
+          <p className="text-sm text-stone-600">
+            Limit noisy shared calendars before they become Planner blocks. Calendars without filters still import normally. If a calendar has a filter, only matching event titles are pulled in.
+          </p>
+        </div>
+        <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_1fr_auto] lg:items-end">
+          <label className="grid gap-1 text-sm font-semibold text-slate-700">
+            Calendar name
+            <input
+              className="min-h-10 rounded-md border border-stone-300 px-3 py-2 font-normal text-slate-900"
+              value={filterCalendarName}
+              onChange={(event) => setFilterCalendarName(event.target.value)}
+              placeholder="City Pool Schedule"
+              disabled={isSaving}
+            />
+            <span className="text-xs font-normal text-stone-500">Use the exact Google calendar name shown in the import summary.</span>
+          </label>
+          <label className="grid gap-1 text-sm font-semibold text-slate-700">
+            Event title contains
+            <input
+              className="min-h-10 rounded-md border border-stone-300 px-3 py-2 font-normal text-slate-900"
+              value={filterTitleContains}
+              onChange={(event) => setFilterTitleContains(event.target.value)}
+              placeholder="Lumps"
+              disabled={isSaving}
+            />
+            <span className="text-xs font-normal text-stone-500">Matching is case-insensitive, so "lumps" and "Lumps" both work.</span>
+          </label>
+          <button
+            type="button"
+            className={buttonClass}
+            onClick={() => void handleCreateImportFilter()}
+            disabled={isSaving || !filterCalendarName.trim() || !filterTitleContains.trim()}
+          >
+            Add Filter
+          </button>
+        </div>
+        {importFilters.length ? (
+          <div className="mt-4 grid gap-2">
+            {importFilters.map((importFilter) => (
+              <div key={importFilter.id} className="flex flex-col gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="font-semibold text-slate-900">
+                    {importFilter.calendar_name ?? importFilter.calendar_id} - title contains "{importFilter.title_contains}"
+                  </p>
+                  <p className="mt-1 text-sm text-stone-500">{importFilter.enabled ? "Enabled" : "Disabled"}</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className={secondaryButtonClass} onClick={() => void handleToggleImportFilter(importFilter)} disabled={isSaving}>
+                    {importFilter.enabled ? "Disable" : "Enable"}
+                  </button>
+                  <button type="button" className={secondaryButtonClass} onClick={() => void handleDeleteImportFilter(importFilter)} disabled={isSaving}>
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            title="No calendar filters yet."
+            description='Add one for a shared calendar like "City Pool Schedule" if only one event type should be pulled into Planner.'
+            className="mt-4 py-5"
+          />
+        )}
       </section>
 
       {integration?.last_error ? (
@@ -345,7 +481,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
           <div className="grid gap-3">
             {busyEvents.slice(0, 8).map((event) => {
               const importedBlockId = importedBusyEventBlocks.get(`${event.google_calendar_id}:${event.google_event_id}`);
-              const cannotImport = event.transparency === "transparent" || event.status === "cancelled";
+              const cannotImport = event.status === "cancelled";
               return (
                 <div key={event.id} className="flex flex-col gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
@@ -382,6 +518,7 @@ function CalendarImportSummaries({ calendars }: { calendars: GooglePlannerImport
           <p className="font-semibold text-slate-900">{calendar.calendar_name}</p>
           <p className="mt-1 text-stone-600">
             Added {calendar.imported}, updated {calendar.updated}, cancelled {calendar.cancelled}, skipped {calendar.skipped}
+            {calendar.filtered ? `, filtered ${calendar.filtered}` : ""}
             {calendar.access_role ? ` - ${calendar.access_role}` : ""}
             {calendar.hidden ? " - hidden" : ""}
           </p>

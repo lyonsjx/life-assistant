@@ -7,6 +7,8 @@ const legendItems = [
   ["work", "Work"],
   ["school", "School"],
   ["review", "Review"],
+  ["calendar", "Calendar"],
+  ["sleep", "Sleep"],
 ];
 
 export function PlannerLegend() {

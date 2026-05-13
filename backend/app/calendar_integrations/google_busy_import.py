@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, timezone
 import json
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 from sqlmodel import Session, select
 
@@ -11,6 +12,10 @@ from ..core.system_log import record_system_log
 from ..models import CalendarIntegration, GoogleBusyEvent, GoogleBusyEventRead, GoogleBusyImportResult, utc_now
 from .calendar_errors import is_not_found_error, is_sync_token_gone_error, record_calendar_error
 from .google_sync import get_access_token_for_integration, get_connected_google_integration
+from .import_filters import google_event_allowed_by_import_filters
+
+
+DEFAULT_TIMEZONE = "America/Toronto"
 
 
 class GoogleBusyClientProtocol(Protocol):
@@ -27,11 +32,14 @@ class GoogleBusyClientProtocol(Protocol):
     def refresh_access_token(self, refresh_token: str) -> dict: ...
 
 
-def parse_google_datetime(value: dict, key: str) -> tuple[datetime, bool]:
+def parse_google_datetime(value: dict, key: str, *, timezone_name: str = DEFAULT_TIMEZONE) -> tuple[datetime, bool]:
     raw = value.get(key, {})
     if raw.get("dateTime"):
         text = str(raw["dateTime"]).replace("Z", "+00:00")
-        return datetime.fromisoformat(text), False
+        parsed = datetime.fromisoformat(text)
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(ZoneInfo(timezone_name)).replace(tzinfo=None)
+        return parsed, False
     if raw.get("date"):
         parsed_date = date.fromisoformat(str(raw["date"]))
         return datetime.combine(parsed_date, time.min), True
@@ -152,6 +160,7 @@ def import_google_busy_events(
                 "updated": 0,
                 "cancelled": 0,
                 "skipped": 0,
+                "filtered": 0,
                 "errors": [],
             }
             result.calendars.append(calendar_summary)
@@ -169,6 +178,18 @@ def import_google_busy_events(
                         payload = {"items": payload}
 
                     for event in payload.get("items", []):
+                        summary = display_summary_for_event(event, calendar_name)
+                        allowed, _ = google_event_allowed_by_import_filters(
+                            session,
+                            calendar_id=calendar_id,
+                            calendar_name=calendar_name,
+                            summary=summary,
+                        )
+                        if not allowed:
+                            result.skipped += 1
+                            calendar_summary["skipped"] += 1
+                            calendar_summary["filtered"] += 1
+                            continue
                         saved, status = upsert_busy_event(session, calendar_id=calendar_id, calendar_name=calendar_name, event=event)
                         if status == "imported":
                             result.imported += 1
@@ -202,6 +223,18 @@ def import_google_busy_events(
                         if isinstance(payload, list):
                             payload = {"items": payload}
                         for event in payload.get("items", []):
+                            summary = display_summary_for_event(event, calendar_name)
+                            allowed, _ = google_event_allowed_by_import_filters(
+                                session,
+                                calendar_id=calendar_id,
+                                calendar_name=calendar_name,
+                                summary=summary,
+                            )
+                            if not allowed:
+                                result.skipped += 1
+                                calendar_summary["skipped"] += 1
+                                calendar_summary["filtered"] += 1
+                                continue
                             saved, status = upsert_busy_event(session, calendar_id=calendar_id, calendar_name=calendar_name, event=event)
                             if status == "imported":
                                 result.imported += 1

@@ -17,6 +17,10 @@ from ..models import (
     GoogleBusyEvent,
     GoogleBusyEventRead,
     GoogleBusyImportResult,
+    GoogleCalendarImportFilter,
+    GoogleCalendarImportFilterCreate,
+    GoogleCalendarImportFilterRead,
+    GoogleCalendarImportFilterUpdate,
     GoogleCalendarStatus,
     GoogleCalendarSyncResult,
     GooglePlannerImportResult,
@@ -269,6 +273,114 @@ def google_calendar_sync_log(
         statement = statement.where(CalendarSyncMapping.created_at >= since)
     statement = statement.order_by(CalendarSyncMapping.updated_at.desc(), CalendarSyncMapping.created_at.desc()).limit(100)
     return list(session.exec(statement).all())
+
+
+def _clean_optional_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _validate_import_filter(calendar_id: str | None, calendar_name: str | None, title_contains: str | None) -> None:
+    if not calendar_id and not calendar_name:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Provide a Google calendar name or calendar ID for this import filter.")
+    if title_contains is not None and not title_contains.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Provide the event title text this calendar filter should allow.")
+
+
+@router.get("/import-filters", response_model=list[GoogleCalendarImportFilterRead])
+def list_google_calendar_import_filters(session: Session = Depends(get_session)) -> list[GoogleCalendarImportFilter]:
+    return list(session.exec(select(GoogleCalendarImportFilter).order_by(GoogleCalendarImportFilter.created_at.desc())).all())
+
+
+@router.post("/import-filters", response_model=GoogleCalendarImportFilterRead)
+def create_google_calendar_import_filter(
+    payload: GoogleCalendarImportFilterCreate,
+    session: Session = Depends(get_session),
+) -> GoogleCalendarImportFilter:
+    calendar_id = _clean_optional_text(payload.calendar_id)
+    calendar_name = _clean_optional_text(payload.calendar_name)
+    title_contains = payload.title_contains.strip()
+    _validate_import_filter(calendar_id, calendar_name, title_contains)
+    import_filter = GoogleCalendarImportFilter(
+        calendar_id=calendar_id,
+        calendar_name=calendar_name,
+        title_contains=title_contains,
+        enabled=payload.enabled,
+    )
+    session.add(import_filter)
+    session.commit()
+    session.refresh(import_filter)
+    record_audit_log(
+        session,
+        actor="user",
+        module="calendar",
+        action="google_calendar_import_filter_created",
+        object_type="google_calendar_import_filter",
+        object_id=import_filter.id,
+        after=GoogleCalendarImportFilterRead.model_validate(import_filter).model_dump(),
+    )
+    return import_filter
+
+
+@router.patch("/import-filters/{filter_id}", response_model=GoogleCalendarImportFilterRead)
+def update_google_calendar_import_filter(
+    filter_id: int,
+    payload: GoogleCalendarImportFilterUpdate,
+    session: Session = Depends(get_session),
+) -> GoogleCalendarImportFilter:
+    import_filter = session.get(GoogleCalendarImportFilter, filter_id)
+    if import_filter is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Google calendar import filter not found")
+    before = GoogleCalendarImportFilterRead.model_validate(import_filter).model_dump()
+    updates = payload.model_dump(exclude_unset=True)
+    if "calendar_id" in updates:
+        import_filter.calendar_id = _clean_optional_text(payload.calendar_id)
+    if "calendar_name" in updates:
+        import_filter.calendar_name = _clean_optional_text(payload.calendar_name)
+    if "title_contains" in updates:
+        title_contains = (payload.title_contains or "").strip()
+        _validate_import_filter(import_filter.calendar_id, import_filter.calendar_name, title_contains)
+        import_filter.title_contains = title_contains
+    if "enabled" in updates and payload.enabled is not None:
+        import_filter.enabled = payload.enabled
+    _validate_import_filter(import_filter.calendar_id, import_filter.calendar_name, import_filter.title_contains)
+    import_filter.updated_at = utc_now()
+    session.add(import_filter)
+    session.commit()
+    session.refresh(import_filter)
+    record_audit_log(
+        session,
+        actor="user",
+        module="calendar",
+        action="google_calendar_import_filter_updated",
+        object_type="google_calendar_import_filter",
+        object_id=import_filter.id,
+        before=before,
+        after=GoogleCalendarImportFilterRead.model_validate(import_filter).model_dump(),
+    )
+    return import_filter
+
+
+@router.delete("/import-filters/{filter_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_google_calendar_import_filter(filter_id: int, session: Session = Depends(get_session)) -> None:
+    import_filter = session.get(GoogleCalendarImportFilter, filter_id)
+    if import_filter is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Google calendar import filter not found")
+    before = GoogleCalendarImportFilterRead.model_validate(import_filter).model_dump()
+    session.delete(import_filter)
+    session.commit()
+    record_audit_log(
+        session,
+        actor="user",
+        module="calendar",
+        action="google_calendar_import_filter_deleted",
+        object_type="google_calendar_import_filter",
+        object_id=filter_id,
+        before=before,
+    )
+    return None
 
 
 @router.post("/import-busy", response_model=GoogleBusyImportResult)

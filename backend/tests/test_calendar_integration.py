@@ -8,12 +8,12 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.calendar_integrations.event_mapping import time_block_to_google_event
-from app.calendar_integrations.google_busy_import import import_google_busy_events
+from app.calendar_integrations.google_busy_import import import_google_busy_events, parse_google_datetime
 from app.calendar_integrations.google_client import GoogleCalendarClient
 from app.calendar_integrations.google_event_import import import_all_busy_events_as_time_blocks, import_busy_event_as_time_block
 from app.calendar_integrations.google_oauth import decrypt_token, encrypt_token, get_google_oauth_config
 from app.calendar_integrations.google_sync import delete_google_event_for_time_block, sync_selected_time_blocks, sync_time_block_to_google
-from app.models import CalendarIntegration, CalendarSyncMapping, GoogleBusyEvent, ReviewItem, ScheduleConflict, SystemLog, TimeBlock
+from app.models import CalendarIntegration, CalendarSyncMapping, GoogleBusyEvent, GoogleCalendarImportFilter, ReviewItem, ScheduleConflict, SystemLog, TimeBlock
 from app.scheduling.conflict_detection import detect_schedule_conflicts
 
 
@@ -373,6 +373,19 @@ def google_all_day_event_payload() -> dict:
     }
 
 
+def test_google_datetime_is_stored_as_local_wall_clock_time() -> None:
+    parsed, all_day = parse_google_datetime({"start": {"dateTime": "2026-05-11T18:30:00-04:00"}}, "start")
+    parsed_utc, utc_all_day = parse_google_datetime({"start": {"dateTime": "2026-05-11T22:30:00Z"}}, "start")
+
+    assert all_day is False
+    assert parsed.tzinfo is None
+    assert parsed.date() == date(2026, 5, 11)
+    assert parsed.time() == time(18, 30)
+    assert utc_all_day is False
+    assert parsed_utc.tzinfo is None
+    assert parsed_utc.time() == time(18, 30)
+
+
 def test_busy_event_import_stores_google_busy_event(session: Session) -> None:
     fake_client = FakeGoogleCalendarClient(events_payload=google_event_payload())
 
@@ -458,6 +471,134 @@ def test_missing_google_summary_uses_calendar_name_fallback(session: Session) ->
 
     assert saved.summary == "Private event: Personal"
     assert block.title == "Private event: Personal"
+
+
+def test_transparent_real_world_event_imports_to_planner(session: Session) -> None:
+    fake_client = FakeGoogleCalendarClient(
+        events_payload={
+            "items": [
+                {
+                    "id": "concert-1",
+                    "summary": "Dethklok & Amon Amarth",
+                    "status": "confirmed",
+                    "transparency": "transparent",
+                    "start": {"dateTime": "2026-05-11T20:00:00-04:00"},
+                    "end": {"dateTime": "2026-05-11T23:00:00-04:00"},
+                }
+            ],
+            "nextSyncToken": "sync-next",
+        }
+    )
+    import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+    saved = session.exec(select(GoogleBusyEvent).where(GoogleBusyEvent.google_event_id == "concert-1")).one()
+
+    block = import_busy_event_as_time_block(session, saved.id or 0)
+
+    assert block.title == "Dethklok & Amon Amarth"
+    assert block.date == date(2026, 5, 11)
+    assert block.start_time == time(20, 0)
+
+
+def test_transparent_holiday_calendar_event_still_skips_planner_import(session: Session) -> None:
+    fake_client = FakeGoogleCalendarClient(
+        calendars=[
+            {"id": "en.canadian#holiday@group.v.calendar.google.com", "summary": "Canadian Holidays"},
+            {"id": "life-calendar", "summary": "Life Assistant"},
+        ],
+        events_payload={
+            "items": [
+                {
+                    "id": "victoria-day",
+                    "summary": "Victoria Day",
+                    "status": "confirmed",
+                    "transparency": "transparent",
+                    "start": {"date": "2026-05-18"},
+                    "end": {"date": "2026-05-19"},
+                }
+            ],
+            "nextSyncToken": "sync-next",
+        },
+    )
+    import_google_busy_events(session, start=date(2026, 5, 18), end=date(2026, 5, 19), client=fake_client)
+    saved = session.exec(select(GoogleBusyEvent).where(GoogleBusyEvent.google_event_id == "victoria-day")).one()
+
+    with pytest.raises(ValueError, match="Holiday/birthday"):
+        import_busy_event_as_time_block(session, saved.id or 0)
+
+
+def test_calendar_import_filter_only_allows_matching_titles_for_calendar(session: Session) -> None:
+    session.add(GoogleCalendarImportFilter(calendar_name="City Pool Schedule", title_contains="Lumps"))
+    session.commit()
+    fake_client = FakeGoogleCalendarClient(
+        calendars=[
+            {"id": "city-pool", "summary": "City Pool Schedule"},
+            {"id": "life-calendar", "summary": "Life Assistant"},
+        ],
+        events_payload={
+            "items": [
+                {
+                    "id": "lumps-1",
+                    "summary": "Lumps lane swim",
+                    "status": "confirmed",
+                    "start": {"dateTime": "2026-05-11T06:00:00-04:00"},
+                    "end": {"dateTime": "2026-05-11T07:00:00-04:00"},
+                },
+                {
+                    "id": "corey-1",
+                    "summary": "Corey lane swim",
+                    "status": "confirmed",
+                    "start": {"dateTime": "2026-05-11T07:00:00-04:00"},
+                    "end": {"dateTime": "2026-05-11T08:00:00-04:00"},
+                },
+            ],
+            "nextSyncToken": "sync-next",
+        },
+    )
+
+    result = import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+
+    assert result.imported == 1
+    assert result.skipped == 1
+    assert result.calendars[0]["filtered"] == 1
+    assert session.exec(select(GoogleBusyEvent).where(GoogleBusyEvent.google_event_id == "lumps-1")).first() is not None
+    assert session.exec(select(GoogleBusyEvent).where(GoogleBusyEvent.google_event_id == "corey-1")).first() is None
+
+
+def test_calendar_import_filter_does_not_affect_other_calendars(session: Session) -> None:
+    session.add(GoogleCalendarImportFilter(calendar_name="City Pool Schedule", title_contains="Lumps"))
+    session.commit()
+    fake_client = FakeGoogleCalendarClient(
+        calendars=[
+            {"id": "primary", "summary": "James Lyons"},
+            {"id": "life-calendar", "summary": "Life Assistant"},
+        ],
+        events_payload={
+            "items": [
+                {
+                    "id": "concert-2",
+                    "summary": "Dethklok concert",
+                    "status": "confirmed",
+                    "start": {"dateTime": "2026-05-11T20:00:00-04:00"},
+                    "end": {"dateTime": "2026-05-11T23:00:00-04:00"},
+                },
+                {
+                    "id": "flight-1",
+                    "summary": "Flight to Nashville",
+                    "status": "confirmed",
+                    "start": {"dateTime": "2026-05-12T09:00:00-04:00"},
+                    "end": {"dateTime": "2026-05-12T11:00:00-04:00"},
+                },
+            ],
+            "nextSyncToken": "sync-next",
+        },
+    )
+
+    result = import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+
+    assert result.imported == 2
+    assert result.skipped == 0
+    assert session.exec(select(GoogleBusyEvent).where(GoogleBusyEvent.google_event_id == "concert-2")).first() is not None
+    assert session.exec(select(GoogleBusyEvent).where(GoogleBusyEvent.google_event_id == "flight-1")).first() is not None
 
 
 def test_busy_event_can_be_imported_as_fixed_time_block(session: Session) -> None:
