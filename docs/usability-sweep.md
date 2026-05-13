@@ -25,6 +25,8 @@ Scope: app-wide route, tab, drawer, modal, list, form, notice, and action review
 - Added an `Open Planner` recovery action when a scheduling operation fails because another block already occupies the time.
 - Replaced the placeholder `/search` route with a usable global search page backed by the existing local search API.
 - Turned the top header metric tiles into clickable navigation targets with short helper labels.
+- Added transient success feedback for common Today, Weekly Review, Planner, Google Calendar, task, habit, review, and time-block actions.
+- Added Review Queue completion feedback after resolve, dismiss, snooze, pin, and create-action/request operations.
 - Tightened a brittle reminder regression test so it verifies the TimeBlock generated from the ScheduleRequest instead of whichever seeded block sorts first.
 
 ## Cross-App Findings
@@ -45,6 +47,10 @@ Scope: app-wide route, tab, drawer, modal, list, form, notice, and action review
   - Example: validation, expected conflicts, auth timeout, backend crash, CORS, and unsupported site import all used similar red cards.
   - Fixed partially with friendlier messages and less alarming titles.
   - Remaining work: introduce separate notice variants: info, warning, constraint, error, system outage.
+
+- Successful actions can feel silent.
+  - Fixed partially in this pass for the main shell, Today actions, Planner actions, Google Calendar actions, Weekly Review actions, and Review Queue triage actions.
+  - Remaining work: roll the same shared success/status pattern through Meals, Finance, Housework, Fitness, Settings, and System module-specific actions.
 
 ### High Priority UX Problems
 
@@ -114,6 +120,7 @@ Findings:
 - Schedule/action errors were too red and too generic.
 - Quick capture is useful, but `Capture type` could use visible helper text for `Schedule request` vs `Action`.
 - Header metric cards are now clickable and include short helper labels.
+- Common actions now show short success feedback instead of only mutating the list silently.
 
 Recommended next fixes:
 - Expand `Today Brief` into the eventual compact status strip with optional details.
@@ -161,6 +168,8 @@ Reviewed surfaces:
 Findings:
 - Powerful, but still intimidating because every item gets equal visual weight inside groups.
 - Native prompt for dismiss/resolve reason is jarring.
+- Fixed in this pass: dismiss/resolve/bulk reasons now use the shared app-native prompt dialog.
+- Triage actions now show a short success message after completion.
 - Bulk actions are useful, but need a confirmation summary for destructive/large dismisses.
 
 Recommended next fixes:
@@ -303,6 +312,7 @@ Findings:
 Recommended next fixes:
 - Add a simple `How housework flows` explanation in the empty state.
 - Add success notices for job split/schedule request creation.
+- Main shell success feedback exists now; module-specific Housework actions still need the same treatment.
 - Add room-level quick actions.
 
 ### Fitness And Garmin
@@ -431,14 +441,14 @@ Recommended next fixes:
 
 ## App-Wide Follow-Up Backlog
 
-1. Build a shared `Notice` component with variants:
+1. Promote the new local success/error notice pattern into a shared `Notice` component with variants:
    - `info`
    - `success`
    - `warning`
    - `constraint`
    - `system-error`
 2. Add a global status tray so Today does not become a stack of banners.
-3. Add a command/action result toast system.
+3. Add a command/action result toast system for module-level actions that do not live in the main shell.
 4. Add richer contextual recovery actions for scheduling overlaps.
 5. Group large tab sets into sidebar or segmented sections.
 6. Move logs/raw JSON/parser details behind Advanced panels.
@@ -447,6 +457,7 @@ Recommended next fixes:
 ## Validation Notes
 
 - Frontend production build passed after the shared error-message changes.
+- Frontend production build passed after the success-feedback changes.
 - Backend test behavior was tightened; backend business logic was not changed in this pass.
 - No API contracts were changed.
 - Frontend route/state/planner/form/data checks passed.

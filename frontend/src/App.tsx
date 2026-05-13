@@ -250,6 +250,7 @@ function AppContent() {
   const [processingItemId, setProcessingItemId] = useState<number | null>(null);
   const [loggingHabitId, setLoggingHabitId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const todayKey = formatDateKey();
   const weekDays = useMemo(() => getWeekDays(), []);
@@ -297,6 +298,17 @@ function AppContent() {
     window.addEventListener("keydown", handleCommandShortcut);
     return () => window.removeEventListener("keydown", handleCommandShortcut);
   }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = window.setTimeout(() => setNotice(null), 6000);
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
+
+  function showNotice(message: string) {
+    setError(null);
+    setNotice(message);
+  }
 
   async function loadData() {
     setIsLoading(true);
@@ -533,6 +545,7 @@ function AppContent() {
         });
         setCoreActions((current) => [created, ...current]);
         setCapture("");
+        showNotice("Captured as an action for today.");
         return;
       }
       if (captureType === "schedule") {
@@ -557,6 +570,7 @@ function AppContent() {
           notes: null,
         });
         setCapture("");
+        showNotice("Captured as a schedule request. The Planner can place it when you process requests.");
         return;
       }
       const created = await createInboxItem({
@@ -566,7 +580,9 @@ function AppContent() {
       });
       setInboxItems((current) => [created, ...current]);
       setCapture("");
+      showNotice("Captured to the inbox.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to capture inbox item"));
     } finally {
       setIsCapturing(false);
@@ -580,7 +596,9 @@ function AppContent() {
     try {
       const updated = await updateInboxItem(itemId, { status: "processed" });
       setInboxItems((current) => current.map((item) => (item.id === itemId ? updated : item)));
+      showNotice("Inbox item marked processed.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to mark item as processed"));
     } finally {
       setProcessingItemId(null);
@@ -608,7 +626,9 @@ function AppContent() {
       });
       setTasks((current) => [created, ...current]);
       setTaskForm(initialTask);
+      showNotice("Task created.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to create task"));
     } finally {
       setIsSavingTask(false);
@@ -637,7 +657,9 @@ function AppContent() {
       });
       setHabits((current) => [created, ...current]);
       setHabitForm(initialHabit);
+      showNotice("Habit created.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to create habit"));
     } finally {
       setIsSavingHabit(false);
@@ -655,7 +677,9 @@ function AppContent() {
         completed,
       });
       storeHabitLog(updated);
+      showNotice(completed ? "Habit checked off for today." : "Habit check-in removed.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to log habit"));
     } finally {
       setLoggingHabitId(null);
@@ -674,7 +698,9 @@ function AppContent() {
         priorities_next_week: weeklyReviewForm.priorities_next_week.trim(),
       });
       setWeeklyReview((current) => (current ? { ...current, latest_review: saved } : current));
+      showNotice("Weekly review saved.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to save weekly review"));
     } finally {
       setIsSavingWeeklyReview(false);
@@ -699,7 +725,9 @@ function AppContent() {
         ? await updateDailyCheckIn(todayDashboard.daily_check_in.id, payload)
         : await createDailyCheckIn(payload);
       setTodayDashboard((current) => (current ? { ...current, daily_check_in: saved } : current));
+      showNotice("Daily check-in saved.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to save daily check-in"));
     } finally {
       setIsSavingCheckIn(false);
@@ -722,7 +750,9 @@ function AppContent() {
         ? await updateDailyCloseout(todayDashboard.daily_closeout.id, payload)
         : await createDailyCloseout(payload);
       setTodayDashboard((current) => (current ? { ...current, daily_closeout: saved } : current));
+      showNotice("Daily closeout saved.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to save daily closeout"));
     } finally {
       setIsSavingCloseout(false);
@@ -743,7 +773,9 @@ function AppContent() {
             }
           : current,
       );
+      showNotice(nextStatus === "completed" ? "Action completed." : "Action skipped.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to update action item"));
     }
   }
@@ -756,7 +788,9 @@ function AppContent() {
       setTodayDashboard((current) =>
         current ? { ...current, open_review_items: current.open_review_items.filter((review) => review.id !== updated.id) } : current,
       );
+      showNotice(nextStatus === "resolved" ? "Review item resolved." : "Review item dismissed.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to update review item"));
     }
   }
@@ -767,7 +801,9 @@ function AppContent() {
     try {
       await generateDashboardWeeklyReviewSummary(weekDays[0].key);
       setDashboardWeeklyReview(await getDashboardWeeklyReview(weekDays[0].key));
+      showNotice("Weekly Review summary refreshed.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to generate weekly summary"));
     } finally {
       setIsSavingWeeklyReview(false);
@@ -784,7 +820,9 @@ function AppContent() {
     try {
       await completeDashboardWeeklyReview(reviewId);
       setDashboardWeeklyReview(await getDashboardWeeklyReview(weekDays[0].key));
+      showNotice("Weekly Review completed.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to complete weekly review"));
     } finally {
       setIsSavingWeeklyReview(false);
@@ -799,7 +837,9 @@ function AppContent() {
       setSetupSummary(summary);
       setDashboardWeeklyReview(await getDashboardWeeklyReview(weekDays[0].key));
       setScheduleWeek(await getScheduleWeek(weekDays[0].key));
+      showNotice("Next week setup is ready to review.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to set up next week"));
     } finally {
       setIsSettingUpWeek(false);
@@ -813,7 +853,9 @@ function AppContent() {
       await syncGoogleCalendar();
       setDashboardWeeklyReview(await getDashboardWeeklyReview(weekDays[0].key));
       setTodayDashboard(await getTodayDashboard(todayKey));
+      showNotice("Google Calendar sync finished.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to sync Google Calendar"));
     } finally {
       setIsSavingWeeklyReview(false);
@@ -827,7 +869,9 @@ function AppContent() {
       await importGoogleBusyEvents();
       setDashboardWeeklyReview(await getDashboardWeeklyReview(weekDays[0].key));
       setTodayDashboard(await getTodayDashboard(todayKey));
+      showNotice("Google busy events import finished.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to import Google busy events"));
     } finally {
       setIsSavingWeeklyReview(false);
@@ -841,7 +885,9 @@ function AppContent() {
     try {
       setScheduleWeek(await generateScheduleWeek({ week_start: plannerWeekStart }));
       setEditingBlock(null);
+      showNotice("Planner generated the week.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to generate weekly schedule"));
     } finally {
       setIsGeneratingWeek(false);
@@ -858,7 +904,9 @@ function AppContent() {
       setPlannerWeekStart(currentWeekStart);
       setScheduleWeek(await getScheduleWeek(currentWeekStart));
       setEditingBlock(null);
+      showNotice("Planner generated today.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to plan today"));
     } finally {
       setIsGeneratingDay(false);
@@ -886,7 +934,9 @@ function AppContent() {
       });
       updateScheduleBlock(updated);
       setEditingBlock(updated);
+      showNotice("Time block updated.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to update time block"));
     } finally {
       setIsSavingBlock(false);
@@ -903,7 +953,9 @@ function AppContent() {
         setEditingBlock(updated);
         setBlockEditForm((current) => ({ ...current, status: updated.status }));
       }
+      showNotice(`Time block marked ${nextStatus}.`);
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to update time block status"));
     }
   }
@@ -918,7 +970,9 @@ function AppContent() {
         setEditingBlock(updated);
         setBlockEditForm((current) => ({ ...current, sync_to_google_calendar: updated.sync_to_google_calendar }));
       }
+      showNotice(syncToGoogle ? "Google sync enabled for this block." : "Google sync disabled for this block.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to update Google Calendar sync setting"));
     }
   }
@@ -929,7 +983,9 @@ function AppContent() {
     try {
       await syncGoogleTimeBlock(block.id);
       setScheduleWeek(await getScheduleWeek(plannerWeekStart));
+      showNotice("Time block synced to Google Calendar.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to sync time block"));
     }
   }
@@ -940,7 +996,9 @@ function AppContent() {
     try {
       const updated = await deleteGoogleCalendarEvent(block.id);
       updateScheduleBlock(updated);
+      showNotice("Google Calendar event removed for this block.");
     } catch (caught) {
+      setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to remove Google Calendar event"));
     }
   }
@@ -1043,6 +1101,7 @@ function AppContent() {
         {error && activeView !== "today" ? (
           <ActionNotice message={error} onDismiss={() => setError(null)} onRefresh={() => void loadData()} isRefreshing={isLoading} onOpenPlanner={() => navigate("planner")} />
         ) : null}
+        {notice && !error ? <SuccessNotice message={notice} onDismiss={() => setNotice(null)} /> : null}
 
         {isLoading && !todayDashboard ? <LoadingState label="Loading Life Assistant workspace" /> : null}
 
@@ -2625,6 +2684,23 @@ function ActionNotice({
           </div>
         </div>
         <button type="button" onClick={onDismiss} className="rounded-md p-1 text-amber-900 hover:bg-amber-100" aria-label="Dismiss notice">
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function SuccessNotice({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+  return (
+    <section className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-950 shadow-sm" role="status" aria-live="polite">
+      <div className="flex items-start gap-3">
+        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold">Done</p>
+          <p className="mt-1 text-sm leading-6">{message}</p>
+        </div>
+        <button type="button" onClick={onDismiss} className="rounded-md p-1 text-emerald-900 hover:bg-emerald-100" aria-label="Dismiss status message">
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>

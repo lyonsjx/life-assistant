@@ -86,6 +86,12 @@ function openInternalRoute(route: string) {
   window.open(route, "_blank", "noopener,noreferrer");
 }
 
+function completedLabel(label: string) {
+  if (label.toLowerCase().startsWith("pinning")) return "Pinned review item.";
+  if (label.toLowerCase().startsWith("unpinning")) return "Unpinned review item.";
+  return `${label.replace(/ing\b/i, "ed")}.`;
+}
+
 export default function ReviewQueuePanel({ onChanged }: Props) {
   const { prompt, promptDialog } = useTextPromptDialog();
   const [summary, setSummary] = useState<ReviewQueueSummary | null>(null);
@@ -102,6 +108,7 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
   const [hasActionUrl, setHasActionUrl] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
 
   async function load() {
@@ -151,10 +158,13 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
   async function runAction(label: string, action: () => Promise<unknown>) {
     setBusyLabel(label);
     setError(null);
+    setFeedback(null);
     try {
       await action();
       await afterMutation();
+      setFeedback(completedLabel(label));
     } catch (caught) {
+      setFeedback(null);
       setError(friendlyErrorMessage(caught, `${label} failed`));
     } finally {
       setBusyLabel(null);
@@ -237,6 +247,12 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
     >
       {promptDialog}
       {error ? <ErrorState title="Review Queue needs attention" message={error} actions={<RetryButton onRetry={() => void load()} isLoading={isLoading} />} /> : null}
+      {feedback && !error ? (
+        <div className="inline-flex w-fit items-center gap-2 rounded-md border border-emerald-100 bg-emerald-50 px-3 py-2 text-sm text-emerald-900" role="status" aria-live="polite">
+          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+          {feedback}
+        </div>
+      ) : null}
       {busyLabel ? (
         <div className="inline-flex w-fit items-center gap-2 rounded-md border border-cyan-100 bg-cyan-50 px-3 py-2 text-sm text-cyan-900">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
