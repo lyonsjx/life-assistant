@@ -223,6 +223,14 @@ function siteStepProgress(active: "create" | "discover" | "load" | "done" | "fai
   ];
 }
 
+function failedSiteStepProgress(failedStep: "create" | "discover" | "load"): ImportStep[] {
+  return [
+    { label: "Create import run", status: failedStep === "create" ? "failed" : "done" },
+    { label: "Check robots.txt and discover recipe URLs", status: failedStep === "discover" ? "failed" : failedStep === "load" ? "done" : "pending" },
+    { label: "Load candidates and previews", status: failedStep === "load" ? "failed" : "pending" },
+  ];
+}
+
 function summarizeSiteImport(run: RecipeSiteImportRun, candidates: RecipeSiteCandidateUrl[], items: RecipeBulkImportItem[]): ImportProgress {
   const failedCandidates = candidates.filter((candidate) => candidate.status === "failed");
   const blockedCandidates = failedCandidates.filter((candidate) => candidate.error_message?.toLowerCase().includes("restricted") || candidate.error_message?.toLowerCase().includes("blocked"));
@@ -956,6 +964,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       detail: "Creating an import run before any pages are checked.",
       steps: siteStepProgress("create"),
     });
+    let failedStep: "create" | "discover" | "load" = "create";
     try {
       let run = await createRecipeSiteImport({
         source_url: siteImportForm.source_url.trim(),
@@ -973,6 +982,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         runId: run.id,
         steps: siteStepProgress("discover"),
       });
+      failedStep = "discover";
       run = await discoverRecipeSiteImport(run.id, siteImportForm.sitemap_only);
       setImportProgress({
         operation: "site-discovery",
@@ -982,6 +992,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         runId: run.id,
         steps: siteStepProgress("load"),
       });
+      failedStep = "load";
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId, { showError: false });
       const { candidates, items } = await refreshSiteImport(run.id);
       const stopped = run.status === "failed" || run.status === "cancelled" || run.status === "needs_review";
@@ -1004,7 +1015,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         state: "error",
         title: "Site discovery failed",
         detail: message,
-        steps: siteStepProgress("failed"),
+        steps: failedSiteStepProgress(failedStep),
       });
     } finally {
       setIsSaving(false);

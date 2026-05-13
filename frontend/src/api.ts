@@ -316,6 +316,56 @@ function likelyCorsOrNetworkMessage() {
   return `Life Assistant could not reach the backend from ${window.location.origin}. API URL: ${API_BASE_URL}. If that backend URL opens directly, set backend CORS_ALLOWED_ORIGINS and FRONTEND_PUBLIC_URL to ${window.location.origin}, then redeploy the backend.`;
 }
 
+async function probeBackendHealth(): Promise<boolean> {
+  if (typeof window === "undefined" || getApiConfigurationIssue()) return false;
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 5_000);
+  try {
+    const response = await fetch(`${API_BASE_URL}/core/health/mobile-summary`, {
+      method: "GET",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    return response.ok;
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}
+
+async function publicJsonRequest<T>(path: string): Promise<T> {
+  const configurationIssue = getApiConfigurationIssue();
+  if (configurationIssue) {
+    window.dispatchEvent(new CustomEvent("life-assistant:api-status", { detail: { backendReachable: false, configurationError: configurationIssue } }));
+    throw new Error(configurationIssue);
+  }
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 5_000);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      method: "GET",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+  } catch (caught) {
+    const timedOut = caught instanceof DOMException && caught.name === "AbortError";
+    window.dispatchEvent(new CustomEvent("life-assistant:api-status", { detail: { backendReachable: false } }));
+    throw new Error(timedOut ? "Backend health check timed out." : likelyCorsOrNetworkMessage());
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+
+  window.dispatchEvent(new CustomEvent("life-assistant:api-status", { detail: { backendReachable: true } }));
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(message || `Request failed with status ${response.status}`);
+  }
+  const text = await response.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
 export function getStoredAccessToken() {
   return window.localStorage.getItem(ACCESS_TOKEN_KEY);
 }
@@ -390,11 +440,14 @@ async function request<T>(path: string, options?: ApiRequestInit, retry = true):
     window.dispatchEvent(new CustomEvent("life-assistant:api-status", { detail: { backendReachable: true } }));
   } catch (caught) {
     const timedOut = caught instanceof DOMException && caught.name === "AbortError";
-    window.dispatchEvent(new CustomEvent("life-assistant:api-status", { detail: { backendReachable: timedOut ? true : false } }));
+    const backendHealthy = timedOut ? true : await probeBackendHealth();
+    window.dispatchEvent(new CustomEvent("life-assistant:api-status", { detail: { backendReachable: backendHealthy } }));
     throw new Error(
       timedOut
         ? timeoutMessage || "This request timed out. The backend may still be working, but the app stopped waiting so the screen does not spin forever."
-        : likelyCorsOrNetworkMessage(),
+        : backendHealthy
+          ? `The backend health check is reachable, but this request did not complete: ${path}. Refresh the page, sign in again if prompted, and retry the action.`
+          : likelyCorsOrNetworkMessage(),
     );
   } finally {
     if (timeoutId) window.clearTimeout(timeoutId);
@@ -1710,6 +1763,8 @@ export function createRecipeSiteImport(payload: RecipeSiteImportCreateRequest): 
   return request<RecipeSiteImportRun>("/meals/site-imports", {
     method: "POST",
     body: JSON.stringify(payload),
+    timeoutMs: 15_000,
+    timeoutMessage: "Creating the recipe site import run timed out. The backend health check will stay visible if the app cannot reach the API.",
   });
 }
 
@@ -1724,6 +1779,8 @@ export function getRecipeSiteImport(runId: number): Promise<RecipeSiteImportRun>
 export function discoverRecipeSiteImport(runId: number, sitemapOnly = false): Promise<RecipeSiteImportRun> {
   return request<RecipeSiteImportRun>(`/meals/site-imports/${runId}/discover?sitemap_only=${String(sitemapOnly)}`, {
     method: "POST",
+    timeoutMs: 60_000,
+    timeoutMessage: "Recipe site discovery timed out after 60 seconds. The backend may still be checking sitemaps; open the import run in a moment to see whether candidates were saved.",
   });
 }
 
@@ -1731,6 +1788,8 @@ export function parseRecipeSiteImportPreviews(runId: number, limit?: number | nu
   const query = limit ? `?limit=${encodeURIComponent(String(limit))}` : "";
   return request<RecipeSiteImportRun>(`/meals/site-imports/${runId}/parse-previews${query}`, {
     method: "POST",
+    timeoutMs: 35_000,
+    timeoutMessage: "Recipe preview parsing timed out for this batch. Some pages may still have been checked; refresh the import run before retrying.",
   });
 }
 
@@ -2232,7 +2291,7 @@ export function getProductionHealth(): Promise<ProductionHealthSummary> {
 }
 
 export function getMobileHealthSummary(): Promise<MobileHealthSummary> {
-  return request<MobileHealthSummary>("/core/health/mobile-summary");
+  return publicJsonRequest<MobileHealthSummary>("/core/health/mobile-summary");
 }
 
 export function getSettings(category?: string): Promise<AppSetting[]> {

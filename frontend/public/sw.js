@@ -1,4 +1,4 @@
-const CACHE_VERSION = "life-assistant-shell-v2";
+const CACHE_VERSION = "life-assistant-shell-v3";
 const APP_SHELL = ["/", "/today", "/index.html", "/manifest.webmanifest", "/favicon.svg", "/icons/icon-192.svg", "/icons/icon-512.svg", "/icons/maskable.svg"];
 const API_PREFIXES = [
   "/assistant",
