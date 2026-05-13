@@ -38,7 +38,7 @@ import {
 } from "./api";
 import { DataCardList, DataToolbar } from "./components/data";
 import { FormField, fieldDescribedBy } from "./components/forms";
-import { EmptyState, ErrorState, LoadingState, RetryButton, StatusBadge } from "./components/ui";
+import { EmptyState, ErrorState, LoadingState, RetryButton, StatusBadge, useConfirmDialog } from "./components/ui";
 import ModuleInsightsPanel from "./ModuleInsightsPanel";
 import type {
   FitnessDashboardSummary,
@@ -174,6 +174,7 @@ const buttonClass = "inline-flex min-h-10 items-center justify-center gap-2 roun
 const secondaryButtonClass = "inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800 disabled:cursor-not-allowed disabled:opacity-60";
 
 export default function FitnessSection() {
+  const { confirm, confirmationDialog } = useConfirmDialog();
   const [activeTab, setActiveTab] = useState<FitnessView>("dashboard");
   const [dashboard, setDashboard] = useState<FitnessDashboardSummary | null>(null);
   const [plans, setPlans] = useState<FitnessPlan[]>([]);
@@ -269,6 +270,26 @@ export default function FitnessSection() {
     }
   }
 
+  async function handleDisconnectGarmin() {
+    const confirmed = await confirm({
+      title: "Disconnect Garmin?",
+      description: "This stops future Garmin imports until you connect again. Existing imported fitness data stays in Life Assistant.",
+      confirmLabel: "Disconnect",
+      destructive: true,
+    });
+    if (confirmed) void runAction(disconnectGarmin);
+  }
+
+  async function handleClearGarminSession() {
+    const confirmed = await confirm({
+      title: "Clear saved Garmin login?",
+      description: "You will need to enter your Garmin email and password the next time Garmin requires authentication.",
+      confirmLabel: "Clear saved login",
+      destructive: true,
+    });
+    if (confirmed) void runAction(clearGarminSession);
+  }
+
   async function submitRun(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     await runAction(async () => {
@@ -329,6 +350,7 @@ export default function FitnessSection() {
 
   return (
     <section className="grid gap-6">
+      {confirmationDialog}
       {error ? <ErrorState title="Fitness needs attention" message={error} actions={<RetryButton onRetry={() => void loadFitness()} isLoading={isLoading} />} /> : null}
 
       <div className="flex flex-wrap gap-2">
@@ -592,8 +614,8 @@ export default function FitnessSection() {
                 </FormField>
                 <button type="button" className={buttonClass} disabled={isSaving || !garminStatus?.feature_enabled} onClick={() => void runAction(() => connectGarmin({ email: garminEmail || null, password: garminPassword || null, store_session: true }))}>Save & Connect</button>
                 <button type="button" className={buttonClass} disabled={isSaving || !garminStatus?.feature_enabled} onClick={() => void runAction(() => syncGarminAll({ email: garminEmail || null, password: garminPassword || null }))}>Sync Garmin</button>
-                <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => window.confirm("Disconnect Garmin? This stops future Garmin imports until you connect again. Existing imported fitness data stays in Life Assistant.") ? void runAction(disconnectGarmin) : undefined}>Disconnect</button>
-                <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => window.confirm("Clear the saved Garmin login session? You will need to enter your Garmin email and password the next time Garmin requires authentication.") ? void runAction(clearGarminSession) : undefined}>Clear Saved Login</button>
+                <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void handleDisconnectGarmin()}>Disconnect</button>
+                <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void handleClearGarminSession()}>Clear Saved Login</button>
               </div>
             </div>
           </section>

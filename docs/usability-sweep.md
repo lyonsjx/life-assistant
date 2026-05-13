@@ -20,6 +20,10 @@ Scope: app-wide route, tab, drawer, modal, list, form, notice, and action review
 - Renamed broad error-card titles from `Request failed` / `X request failed` to calmer `X needs attention` language.
 - Planner errors now show as guidance with Refresh Calendar and Dismiss actions instead of a generic red request failure.
 - Replaced the Command Palette's native browser prompts for common parameterized commands with an in-app parameter panel.
+- Replaced remaining native browser `window.confirm` / `window.prompt` flows in frontend source with app-native confirmation and reason dialogs.
+- Consolidated the Today page's separate setup/insight warning panels into one calmer `Today Brief` section.
+- Added an `Open Planner` recovery action when a scheduling operation fails because another block already occupies the time.
+- Replaced the placeholder `/search` route with a usable global search page backed by the existing local search API.
 - Tightened a brittle reminder regression test so it verifies the TimeBlock generated from the ScheduleRequest instead of whichever seeded block sorts first.
 
 ## Cross-App Findings
@@ -43,22 +47,17 @@ Scope: app-wide route, tab, drawer, modal, list, form, notice, and action review
 
 ### High Priority UX Problems
 
-- Some native `window.prompt` interactions remain outside the main command parameter flow.
-  - The Command Palette no longer uses browser prompts for Add Action, Add Schedule Request, Add Reminder, or Generate Grocery List.
-  - Remaining work: replace review-item reason prompts with an app-native reason picker.
-
-- Native `window.confirm` appears across Calendar, Planner, Meals, Fitness/Garmin, and System.
-  - Many confirmations are better than nothing, but native dialogs feel disconnected from the app and are easy to misread.
-  - Replace with the existing `ConfirmDialog` component, especially for restore, disconnect, delete/archive, clear session, and calendar filtering.
+- Native browser prompts/confirmations were removed from frontend source.
+  - Calendar, Planner, Meals, Fitness/Garmin, System, Review Queue, and Command Palette now use app-native dialogs.
+  - Remaining work: add stronger object-specific summaries to some confirmation dialogs, especially restore and recipe archive.
 
 - Several section tabs are too broad and too flat.
   - Meals has 8 tabs; Fitness has 9; Settings has 20; Housework has 7; Finance has 8.
   - The user has to know the app architecture to pick the right tab.
   - Add short tab descriptions, group advanced tabs, and place primary next actions at the top of each section.
 
-- `Search` as a route is not a real standalone search page.
-  - `/search` currently redirects the user conceptually to Command Palette.
-  - Either make `/search` a real global search page or hide that route from visible navigation.
+- `Search` as a route was a placeholder.
+  - Fixed in this pass with a standalone search page that groups results by module and links into matching records.
 
 - Long-running imports and syncs still need better progress history.
   - Recipe site imports improved previously, but there are still flows where the user sees a spinner without knowing whether work is queued, blocked, or done.
@@ -110,13 +109,13 @@ Reviewed surfaces:
 Findings:
 - The first viewport can feel like system diagnostics instead of a personal landing page.
 - Multiple alert surfaces can stack: backend banner, global action error, setup warning, insights, review warnings.
+- Fixed partially by replacing separate setup and insights panels with a single `Today Brief`.
 - Schedule/action errors were too red and too generic.
 - Quick capture is useful, but `Capture type` could use visible helper text for `Schedule request` vs `Action`.
 - Header metric cards should be clickable and should explain what `Open` means.
 
 Recommended next fixes:
-- Add a compact `Today Status` strip with one line and expandable details.
-- Move setup warnings below schedule/review unless critical.
+- Expand `Today Brief` into the eventual compact status strip with optional details.
 - Add clearer next/current block hero card.
 - Add one action menu for `Sync`, `Run Insights`, `Process Requests` instead of many scattered alerts.
 
@@ -221,11 +220,11 @@ Findings:
 - Assistant page is understandable.
 - Proposal approval guardrails are good.
 - Command Palette now uses an in-app parameter panel for its common parameterized commands.
-- The `/search` route is a placeholder rather than a real page.
+- The `/search` route now renders a real search page; Command Palette remains available for command-driven search.
 
 Recommended next fixes:
 - Continue replacing remaining native prompts/confirmations with app-native dialogs.
-- Add a true `/search` page or remove it from visible navigation.
+- Keep improving `/search` result ranking and source-specific previews.
 - Add command success/failure toasts.
 
 ### Meals
@@ -438,14 +437,11 @@ Recommended next fixes:
    - `constraint`
    - `system-error`
 2. Add a global status tray so Today does not become a stack of banners.
-3. Replace all `window.prompt` calls with app-native parameter forms.
-4. Replace all `window.confirm` calls with `ConfirmDialog`.
-5. Add a command/action result toast system.
-6. Create a real `/search` page or hide the placeholder route.
-7. Add contextual recovery actions for scheduling overlaps.
-8. Group large tab sets into sidebar or segmented sections.
-9. Move logs/raw JSON/parser details behind Advanced panels.
-10. Add page-specific `What do I do next?` empty states.
+3. Add a command/action result toast system.
+4. Add richer contextual recovery actions for scheduling overlaps.
+5. Group large tab sets into sidebar or segmented sections.
+6. Move logs/raw JSON/parser details behind Advanced panels.
+7. Add page-specific `What do I do next?` empty states.
 
 ## Validation Notes
 

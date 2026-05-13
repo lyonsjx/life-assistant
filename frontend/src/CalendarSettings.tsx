@@ -19,7 +19,7 @@ import {
   syncGoogleCalendar,
   updateGoogleCalendarImportFilter,
 } from "./api";
-import { EmptyState, ErrorState, LoadingState, RetryButton } from "./components/ui";
+import { EmptyState, ErrorState, LoadingState, RetryButton, useConfirmDialog } from "./components/ui";
 import type {
   CalendarSyncMapping,
   GoogleBusyEvent,
@@ -46,6 +46,7 @@ function formatDateTime(value: string | null) {
 }
 
 export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => void | Promise<void> }) {
+  const { confirm, confirmationDialog } = useConfirmDialog();
   const [status, setStatus] = useState<GoogleCalendarStatus | null>(null);
   const [syncLog, setSyncLog] = useState<CalendarSyncMapping[]>([]);
   const [busyEvents, setBusyEvents] = useState<GoogleBusyEvent[]>([]);
@@ -85,7 +86,13 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
   }, []);
 
   async function handleDisconnect() {
-    if (!window.confirm("Disconnect Google Calendar? Life Assistant will stop syncing new calendar changes until you connect again. Existing local Planner data stays intact.")) return;
+    const confirmed = await confirm({
+      title: "Disconnect Google Calendar?",
+      description: "Life Assistant will stop syncing new calendar changes until you connect again. Existing local Planner data stays intact.",
+      confirmLabel: "Disconnect",
+      destructive: true,
+    });
+    if (!confirmed) return;
     setIsSaving(true);
     setError(null);
     try {
@@ -144,7 +151,12 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
   }
 
   async function handleImportBusyEventToPlanner(event: GoogleBusyEvent) {
-    if (!window.confirm(`Add "${event.summary ?? "Google calendar event"}" to Planner as a fixed TimeBlock? It will not be synced back to Google automatically.`)) return;
+    const confirmed = await confirm({
+      title: "Add Google event to Planner?",
+      description: `"${event.summary ?? "Google calendar event"}" will be added as a fixed TimeBlock. It will not be synced back to Google automatically.`,
+      confirmLabel: "Add to Planner",
+    });
+    if (!confirmed) return;
     setIsSaving(true);
     setError(null);
     try {
@@ -204,7 +216,13 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
   }
 
   async function handleDeleteImportFilter(importFilter: GoogleCalendarImportFilter) {
-    if (!window.confirm(`Delete the Google Calendar import filter for "${importFilter.calendar_name ?? importFilter.calendar_id}"? Future pulls will import all events from that calendar again.`)) return;
+    const confirmed = await confirm({
+      title: "Delete import filter?",
+      description: `Future pulls will import all events from "${importFilter.calendar_name ?? importFilter.calendar_id}" again.`,
+      confirmLabel: "Delete filter",
+      destructive: true,
+    });
+    if (!confirmed) return;
     setIsSaving(true);
     setError(null);
     try {
@@ -243,6 +261,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
 
   return (
     <section className="grid gap-6">
+      {confirmationDialog}
       <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>

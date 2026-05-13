@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { friendlyErrorMessage } from "./errorHandling";
-import { AlertTriangle, Bell, Bot, CalendarCheck, CalendarDays, CheckCircle2, Circle, Command, DollarSign, Dumbbell, FileText, Home, Inbox, Lightbulb, ListTodo, Loader2, LockKeyhole, Plus, Send, Settings, ShieldCheck, Utensils, X } from "lucide-react";
+import { AlertTriangle, Bell, Bot, CalendarCheck, CalendarDays, CheckCircle2, Circle, Command, DollarSign, Dumbbell, FileText, Home, Inbox, Lightbulb, ListTodo, Loader2, LockKeyhole, Plus, Search, Send, Settings, ShieldCheck, Utensils, X } from "lucide-react";
 
 import {
   completeCoreAction,
@@ -33,6 +33,7 @@ import {
   importGoogleBusyEvents,
   logHabitCompletion,
   resolveCoreReviewItem,
+  searchGlobal,
   setupNextWeek,
   skipCoreAction,
   syncGoogleCalendar,
@@ -68,6 +69,7 @@ import type {
   Task,
   TimeBlock,
   TodayDashboardSummary,
+  GlobalSearchResult,
   WeeklyReviewSetupSummary,
   WeeklyReviewSummary,
 } from "./types";
@@ -77,7 +79,7 @@ import { AuthProvider, useAuth } from "./AuthContext";
 import CommandPalette from "./CommandPalette";
 import MobileNavigation from "./MobileNavigation";
 import { InstallPrompt, OfflineBanner, UpdateAvailablePrompt } from "./PwaStatus";
-import { EmptyState, LoadingState, ModuleDisabledState } from "./components/ui";
+import { EmptyState, ErrorState, LoadingState, ModuleDisabledState } from "./components/ui";
 import {
   breadcrumbsForPath,
   isModuleRouteEnabled,
@@ -1053,7 +1055,7 @@ function AppContent() {
         ) : null}
 
         {error && activeView !== "today" ? (
-          <ActionNotice message={error} onDismiss={() => setError(null)} onRefresh={() => void loadData()} isRefreshing={isLoading} />
+          <ActionNotice message={error} onDismiss={() => setError(null)} onRefresh={() => void loadData()} isRefreshing={isLoading} onOpenPlanner={() => navigate("planner")} />
         ) : null}
 
         {isLoading && !todayDashboard ? <LoadingState label="Loading Life Assistant workspace" /> : null}
@@ -1062,7 +1064,9 @@ function AppContent() {
           <NotFoundPage onNavigate={navigate} />
         ) : activeRouteDisabled && activeRoute ? (
           <ModuleDisabledPage route={activeRoute} onNavigate={navigate} />
-        ) : activeRoute?.key === "search" || activeRoute?.key === "command-palette" ? (
+        ) : activeRoute?.key === "search" ? (
+          <SearchPage onNavigate={navigate} onOpenCommandPalette={() => setIsCommandPaletteOpen(true)} />
+        ) : activeRoute?.key === "command-palette" ? (
           <ComingSoonPage
             title="Search lives in the Command Palette"
             description="Use Cmd+K or the Search / Cmd K button to search routes, commands, and app data from anywhere."
@@ -1137,7 +1141,7 @@ function AppContent() {
               </div>
             </section>
 
-            {error ? <ActionNotice message={error} onDismiss={() => setError(null)} onRefresh={() => void loadData()} isRefreshing={isLoading} compact /> : null}
+            {error ? <ActionNotice message={error} onDismiss={() => setError(null)} onRefresh={() => void loadData()} isRefreshing={isLoading} compact onOpenPlanner={() => navigate("planner")} /> : null}
 
             <section className="sticky top-2 z-20 rounded-lg border border-cyan-100 bg-white/95 p-3 shadow-sm backdrop-blur md:hidden">
               <div className="grid grid-cols-3 gap-2 text-center text-xs">
@@ -1156,56 +1160,54 @@ function AppContent() {
               </div>
             </section>
 
-            {todayDashboard?.setup_status && todayDashboard.setup_status.onboarding_status !== "completed" ? (
-              <section className="rounded-lg border border-amber-200 bg-amber-50 p-4 shadow-sm">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <h2 className="text-lg font-semibold text-amber-950">Setup is still in progress</h2>
-                    <p className="mt-1 text-sm text-amber-800">
-                      {String(todayDashboard.setup_status.completion_percentage ?? 0)}% complete - current step: {String(todayDashboard.setup_status.current_step ?? "welcome")}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    className="inline-flex min-h-10 items-center justify-center rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white hover:bg-cyan-900"
-                    onClick={() => navigate("settings")}
-                  >
-                    Continue Setup
-                  </button>
+            <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                <div>
+                  <h2 className="text-xl font-semibold">Today Brief</h2>
+                  <p className="mt-1 text-sm text-stone-500">The short version before you start moving through the day.</p>
                 </div>
-              </section>
-            ) : null}
-
-            {todayDashboard?.top_insights.length ? (
-              <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-                <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <h2 className="text-xl font-semibold">Today Insights</h2>
-                    <p className="mt-1 text-sm text-stone-500">Top rule-based signals for schedule, health, modules, and system state.</p>
-                  </div>
-                  <button
-                    type="button"
-                    className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
-                    onClick={() => navigate("insights")}
-                  >
+                <div className="flex flex-wrap gap-2">
+                  {todayDashboard?.setup_status && todayDashboard.setup_status.onboarding_status !== "completed" ? (
+                    <button type="button" className="inline-flex min-h-10 items-center rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950 hover:border-amber-300" onClick={() => navigate("settings")}>
+                      Setup {String(todayDashboard.setup_status.completion_percentage ?? 0)}%
+                    </button>
+                  ) : null}
+                  <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800" onClick={() => navigate("insights")}>
                     <Lightbulb className="h-4 w-4" aria-hidden="true" />
-                    Open Insights
+                    Insights
+                  </button>
+                  <button type="button" className="inline-flex min-h-10 items-center rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800" onClick={() => navigate("review")}>
+                    Review Queue
                   </button>
                 </div>
-                <div className="grid gap-3 md:grid-cols-3">
-                  {todayDashboard.top_insights.slice(0, 3).map((insight) => (
-                    <article key={insight.id} className="rounded-lg border border-stone-200 bg-stone-50 px-4 py-3">
-                      <div className="mb-2 flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold uppercase text-stone-600 ring-1 ring-stone-200">{insight.severity}</span>
-                        <span className="text-xs capitalize text-stone-500">{insight.source_module.replace("_", " ")}</span>
-                      </div>
-                      <p className="font-semibold text-slate-950">{insight.title}</p>
-                      {insight.description ? <p className="mt-1 text-sm leading-6 text-stone-600">{insight.description}</p> : null}
-                    </article>
-                  ))}
+              </div>
+              <div className="mt-4 grid gap-3 md:grid-cols-4">
+                <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                  <p className="text-xs font-semibold uppercase text-stone-500">Next block</p>
+                  <p className="mt-1 font-semibold text-slate-950">{todayDashboard?.today_time_blocks[0]?.title ?? "No scheduled block"}</p>
+                  <p className="mt-1 text-xs text-stone-500">
+                    {todayDashboard?.today_time_blocks[0] ? `${formatTime(todayDashboard.today_time_blocks[0].start_time)}-${formatTime(todayDashboard.today_time_blocks[0].end_time)}` : "Planner is open when you are ready."}
+                  </p>
                 </div>
-              </section>
-            ) : null}
+                <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                  <p className="text-xs font-semibold uppercase text-stone-500">Needs review</p>
+                  <p className="mt-1 font-semibold text-slate-950">{todayDashboard?.open_review_items.length ?? 0} open</p>
+                  <p className="mt-1 text-xs text-stone-500">
+                    {todayDashboard?.review_queue_summary ? `${todayDashboard.review_queue_summary.critical_open} critical, ${todayDashboard.review_queue_summary.important_open} important` : "No review summary loaded."}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                  <p className="text-xs font-semibold uppercase text-stone-500">Reminders</p>
+                  <p className="mt-1 font-semibold text-slate-950">{todayDashboard?.reminders_today.length ?? 0} today</p>
+                  <p className="mt-1 text-xs text-stone-500">{todayDashboard?.overdue_reminders.length ?? 0} overdue</p>
+                </div>
+                <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                  <p className="text-xs font-semibold uppercase text-stone-500">Top signal</p>
+                  <p className="mt-1 line-clamp-2 font-semibold text-slate-950">{todayDashboard?.top_insights[0]?.title ?? "No active insight"}</p>
+                  <p className="mt-1 text-xs capitalize text-stone-500">{todayDashboard?.top_insights[0]?.source_module?.replace("_", " ") ?? "Quiet for now"}</p>
+                </div>
+              </div>
+            </section>
 
             <section className="grid gap-6 lg:grid-cols-[360px_1fr]">
               <form onSubmit={handleDailyCheckInSubmit} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
@@ -2438,6 +2440,124 @@ function AppContent() {
   );
 }
 
+function SearchPage({
+  onNavigate,
+  onOpenCommandPalette,
+}: {
+  onNavigate: (view: string, options?: { mealsView?: MealsInitialView }) => void;
+  onOpenCommandPalette: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<GlobalSearchResult[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setResults([]);
+      setError(null);
+      setIsSearching(false);
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      setIsSearching(true);
+      setError(null);
+      searchGlobal(trimmed)
+        .then((response) => setResults(response.results))
+        .catch((caught) => setError(friendlyErrorMessage(caught, "Unable to search Life Assistant")))
+        .finally(() => setIsSearching(false));
+    }, 180);
+    return () => window.clearTimeout(timeout);
+  }, [query]);
+
+  function openResult(item: GlobalSearchResult) {
+    const next = registryViewForPath(item.route);
+    onNavigate(next.view, next.mealsView ? { mealsView: next.mealsView } : undefined);
+    if (window.location.pathname !== item.route) {
+      window.history.pushState({}, "", item.route);
+    }
+  }
+
+  const groupedResults = results.reduce<Record<string, GlobalSearchResult[]>>((groups, item) => {
+    groups[item.source_module] = groups[item.source_module] ?? [];
+    groups[item.source_module].push(item);
+    return groups;
+  }, {});
+
+  return (
+    <section className="grid gap-6">
+      <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <h2 className="text-2xl font-semibold">Search Life Assistant</h2>
+            <p className="mt-1 text-sm text-stone-500">Search records, modules, settings, and routes without opening every page.</p>
+          </div>
+          <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800" onClick={onOpenCommandPalette}>
+            <Command className="h-4 w-4" aria-hidden="true" />
+            Open Command Palette
+          </button>
+        </div>
+        <label htmlFor="global-search-page-input" className="mt-5 grid gap-2 text-sm font-semibold text-slate-700">
+          Search term
+          <span className="relative">
+            <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-stone-400" aria-hidden="true" />
+            <input
+              id="global-search-page-input"
+              autoFocus
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Try a recipe, merchant, reminder, workout, setting, or review item"
+              className="min-h-12 w-full rounded-md border border-stone-300 pl-10 pr-3 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+            />
+          </span>
+        </label>
+      </section>
+
+      {error ? <ErrorState title="Search needs attention" message={error} /> : null}
+      {isSearching ? <LoadingState label="Searching Life Assistant" /> : null}
+
+      {!query.trim() ? (
+        <EmptyState title="Start with a word or phrase." description="Search uses local app data and leaves secrets, raw tokens, and raw imported files out of results." className="bg-white" />
+      ) : query.trim().length < 2 ? (
+        <EmptyState title="Type at least two characters." description="A slightly longer search keeps the results useful." className="bg-white" />
+      ) : !isSearching && !results.length ? (
+        <EmptyState title="No matching items found." description="Try a broader word, a module name, or use the Command Palette for navigation commands." className="bg-white" />
+      ) : (
+        <section className="grid gap-4">
+          {Object.entries(groupedResults).map(([module, items]) => (
+            <section key={module} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="text-sm font-semibold uppercase text-stone-500">{module.replace("_", " ")}</h3>
+                <span className="text-sm text-stone-500">{items.length}</span>
+              </div>
+              <div className="grid gap-2">
+                {items.map((item) => (
+                  <button
+                    key={`${item.source_module}-${item.source_object_type}-${item.source_object_id ?? item.route}`}
+                    type="button"
+                    className="flex min-h-14 items-start justify-between gap-4 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-left hover:border-cyan-700 hover:bg-cyan-50"
+                    onClick={() => openResult(item)}
+                  >
+                    <span>
+                      <span className="block font-semibold text-slate-950">{item.title}</span>
+                      <span className="mt-1 block text-sm text-stone-600">{item.subtitle ?? item.route}</span>
+                    </span>
+                    <span className="flex shrink-0 flex-col items-end gap-1">
+                      <span className="rounded-full bg-white px-2 py-1 text-xs font-semibold text-stone-700 ring-1 ring-stone-200">{item.source_object_type}</span>
+                      {item.status ? <span className="text-xs text-stone-500">{item.status}</span> : null}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          ))}
+        </section>
+      )}
+    </section>
+  );
+}
+
 function NotFoundPage({ onNavigate }: { onNavigate: (view: string) => void }) {
   return (
     <EmptyState
@@ -2464,13 +2584,16 @@ function ActionNotice({
   onRefresh,
   isRefreshing = false,
   compact = false,
+  onOpenPlanner,
 }: {
   message: string;
   onDismiss: () => void;
   onRefresh?: () => void;
   isRefreshing?: boolean;
   compact?: boolean;
+  onOpenPlanner?: () => void;
 }) {
+  const canRecoverInPlanner = message.toLowerCase().includes("time is already taken");
   return (
     <section className={`rounded-lg border border-amber-200 bg-amber-50 text-amber-950 shadow-sm ${compact ? "px-3 py-2" : "p-4"}`} role="status" aria-live="polite">
       <div className="flex items-start gap-3">
@@ -2478,17 +2601,28 @@ function ActionNotice({
         <div className="min-w-0 flex-1">
           <p className="font-semibold">{compact ? "Action needs a different step" : "This action did not complete"}</p>
           <p className="mt-1 text-sm leading-6">{message}</p>
-          {onRefresh ? (
-            <button
-              type="button"
-              className="mt-2 inline-flex min-h-9 items-center gap-2 rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 hover:border-amber-500 disabled:opacity-60"
-              onClick={onRefresh}
-              disabled={isRefreshing}
-            >
-              {isRefreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
-              Refresh data
-            </button>
-          ) : null}
+          <div className="mt-2 flex flex-wrap gap-2">
+            {canRecoverInPlanner && onOpenPlanner ? (
+              <button
+                type="button"
+                className="inline-flex min-h-9 items-center gap-2 rounded-md bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-950"
+                onClick={onOpenPlanner}
+              >
+                Open Planner
+              </button>
+            ) : null}
+            {onRefresh ? (
+              <button
+                type="button"
+                className="inline-flex min-h-9 items-center gap-2 rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 hover:border-amber-500 disabled:opacity-60"
+                onClick={onRefresh}
+                disabled={isRefreshing}
+              >
+                {isRefreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
+                Refresh data
+              </button>
+            ) : null}
+          </div>
         </div>
         <button type="button" onClick={onDismiss} className="rounded-md p-1 text-amber-900 hover:bg-amber-100" aria-label="Dismiss notice">
           <X className="h-4 w-4" aria-hidden="true" />

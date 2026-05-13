@@ -92,7 +92,7 @@ import {
   updateShoppingTrip,
 } from "./api";
 import { FormField, fieldDescribedBy } from "./components/forms";
-import { ErrorState, LoadingState, RetryButton } from "./components/ui";
+import { ErrorState, LoadingState, RetryButton, useConfirmDialog } from "./components/ui";
 import ModuleInsightsPanel from "./ModuleInsightsPanel";
 import type {
   GroceryList,
@@ -479,6 +479,7 @@ function parseIngredientLine(recipeId: number, line: string): NewRecipeIngredien
 }
 
 export default function MealsSection({ initialView = "dashboard" }: { initialView?: MealsView }) {
+  const { confirm, confirmationDialog } = useConfirmDialog();
   const [view, setView] = useState<MealsView>(initialView);
   const [dashboard, setDashboard] = useState<MealsDashboardSummary | null>(null);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
@@ -831,6 +832,66 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await loadMeals(selectedPlanId, selectedGroceryListId, recipeId);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to add instruction"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function removeRecipeIngredient(ingredientId: number) {
+    if (!selectedRecipe) return;
+    const confirmed = await confirm({
+      title: "Remove recipe ingredient?",
+      description: "Grocery lists generated later will no longer include this ingredient from this recipe.",
+      confirmLabel: "Remove ingredient",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    setIsSaving(true);
+    try {
+      await deleteRecipeIngredient(ingredientId);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id);
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to remove ingredient"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function removeRecipeInstruction(instructionId: number) {
+    if (!selectedRecipe) return;
+    const confirmed = await confirm({
+      title: "Remove instruction step?",
+      description: "This removes the step from the recipe instructions.",
+      confirmLabel: "Remove step",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    setIsSaving(true);
+    try {
+      await deleteRecipeInstruction(instructionId);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id);
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to remove instruction"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function archiveSelectedRecipe() {
+    if (!selectedRecipe) return;
+    const confirmed = await confirm({
+      title: `Archive "${selectedRecipe.recipe.title}"?`,
+      description: "The recipe will stop appearing in normal recipe suggestions, but existing history stays intact.",
+      confirmLabel: "Archive recipe",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    setIsSaving(true);
+    try {
+      await deleteRecipe(selectedRecipe.recipe.id);
+      await loadMeals(selectedPlanId, selectedGroceryListId, null);
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to archive recipe"));
     } finally {
       setIsSaving(false);
     }
@@ -1301,7 +1362,13 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   }
 
   async function removeMealEntry(entryId: number) {
-    if (!window.confirm("Remove this meal from the plan? This only removes the plan entry; the recipe stays in your library.")) return;
+    const confirmed = await confirm({
+      title: "Remove meal from plan?",
+      description: "This only removes the plan entry. The recipe stays in your library.",
+      confirmLabel: "Remove meal",
+      destructive: true,
+    });
+    if (!confirmed) return;
     setIsSaving(true);
     try {
       await deleteMealPlanEntry(entryId);
@@ -1355,7 +1422,13 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   }
 
   async function removeGroceryItem(itemId: number) {
-    if (!window.confirm("Remove this grocery item from the current list? This does not change the source recipe or pantry item.")) return;
+    const confirmed = await confirm({
+      title: "Remove grocery item?",
+      description: "This removes the item from the current list. It does not change the source recipe or pantry item.",
+      confirmLabel: "Remove item",
+      destructive: true,
+    });
+    if (!confirmed) return;
     setIsSaving(true);
     try {
       await deleteGroceryListItem(itemId);
@@ -1421,7 +1494,13 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   }
 
   async function removePantry(pantryId: number) {
-    if (!window.confirm("Remove this pantry item? This can be added again later, but the current pantry record will be deleted.")) return;
+    const confirmed = await confirm({
+      title: "Remove pantry item?",
+      description: "This can be added again later, but the current pantry record will be deleted.",
+      confirmLabel: "Remove item",
+      destructive: true,
+    });
+    if (!confirmed) return;
     setIsSaving(true);
     try {
       await deletePantryItem(pantryId);
@@ -1526,6 +1605,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
 
   return (
     <section className="grid gap-6">
+      {confirmationDialog}
       <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
@@ -1901,10 +1981,10 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 onIngredientDraft={(value) => setIngredientEdit((current) => ({ ...current, [selectedRecipe.recipe.id]: value }))}
                 onInstructionDraft={(value) => setInstructionEdit((current) => ({ ...current, [selectedRecipe.recipe.id]: value }))}
                 onAddIngredient={() => saveIngredient(selectedRecipe.recipe.id)}
-                onDeleteIngredient={(ingredientId) => window.confirm("Remove this ingredient from the recipe? Grocery lists generated later will no longer include it from this recipe.") ? deleteRecipeIngredient(ingredientId).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id)) : undefined}
+                onDeleteIngredient={(ingredientId) => void removeRecipeIngredient(ingredientId)}
                 onUpdateIngredient={(ingredientId, ingredientName) => updateRecipeIngredient(ingredientId, { ingredient_name: ingredientName }).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
                 onAddInstruction={() => saveInstruction(selectedRecipe.recipe.id)}
-                onDeleteInstruction={(instructionId) => window.confirm("Remove this instruction step from the recipe?") ? deleteRecipeInstruction(instructionId).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id)) : undefined}
+                onDeleteInstruction={(instructionId) => void removeRecipeInstruction(instructionId)}
                 onUpdateInstruction={(instructionId, instructionText) => updateRecipeInstruction(instructionId, { instruction_text: instructionText }).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
                 feedback={recipeFeedback[selectedRecipe.recipe.id] ?? []}
                 feedbackDraft={feedbackDrafts[selectedRecipe.recipe.id] ?? { overall_rating: "", would_make_again: "maybe", notes: "" }}
@@ -1913,7 +1993,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 onMarkFavorite={() => markRecipeFavorite(selectedRecipe.recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
                 onDoNotSuggest={() => markRecipeDoNotSuggest(selectedRecipe.recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
                 onNeedsModification={() => markRecipeNeedsModification(selectedRecipe.recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
-                onDeleteRecipe={() => window.confirm(`Archive "${selectedRecipe.recipe.title}"? It will stop appearing in normal recipe suggestions, but existing history stays intact.`) ? deleteRecipe(selectedRecipe.recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, null)) : undefined}
+                onDeleteRecipe={() => void archiveSelectedRecipe()}
               />
             ) : null}
           </section>

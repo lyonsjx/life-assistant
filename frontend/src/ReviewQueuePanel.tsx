@@ -16,7 +16,7 @@ import {
   snoozeCoreReviewItem,
   unpinCoreReviewItem,
 } from "./api";
-import { ActionButtonGroup, Button, CategoryBadge, EmptyState, ErrorState, LoadingState, RetryButton, SectionCard, SeverityBadge } from "./components/ui";
+import { ActionButtonGroup, Button, CategoryBadge, EmptyState, ErrorState, LoadingState, RetryButton, SectionCard, SeverityBadge, useTextPromptDialog } from "./components/ui";
 import type { ReviewItem, ReviewQueueGrouped, ReviewQueueSummary } from "./types";
 
 type Props = {
@@ -87,6 +87,7 @@ function openInternalRoute(route: string) {
 }
 
 export default function ReviewQueuePanel({ onChanged }: Props) {
+  const { prompt, promptDialog } = useTextPromptDialog();
   const [summary, setSummary] = useState<ReviewQueueSummary | null>(null);
   const [grouped, setGrouped] = useState<ReviewQueueGrouped | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -160,8 +161,14 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
     }
   }
 
-  function selectedReason(defaultReason: string) {
-    return window.prompt("Optional reason", defaultReason) || undefined;
+  async function selectedReason(defaultReason: string) {
+    return prompt({
+      title: "Add an optional reason",
+      description: "This note is saved with the review item action so future-you can tell why it was handled.",
+      label: "Reason",
+      defaultValue: defaultReason,
+      confirmLabel: "Continue",
+    });
   }
 
   function toggleSelected(item: ReviewItem) {
@@ -192,7 +199,28 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
   async function bulkSnoozeUntil(when: string) {
     const ids = [...selectedIds];
     if (!ids.length) return;
-    await runAction("Snoozing selected review items", () => bulkSnoozeReviewItems(ids, when, selectedReason("Deferred from Review Queue")));
+    const reason = await selectedReason("Deferred from Review Queue");
+    await runAction("Snoozing selected review items", () => bulkSnoozeReviewItems(ids, when, reason));
+  }
+
+  async function bulkResolveSelected() {
+    const reason = await selectedReason("Handled");
+    await runAction("Resolving selected review items", () => bulkResolveReviewItems([...selectedIds], reason));
+  }
+
+  async function bulkDismissSelected() {
+    const reason = await selectedReason("Not relevant");
+    await runAction("Dismissing selected review items", () => bulkDismissReviewItems([...selectedIds], reason));
+  }
+
+  async function resolveItem(item: ReviewItem) {
+    const reason = await selectedReason("Handled");
+    await runAction("Resolving review item", () => resolveCoreReviewItem(item.id, reason));
+  }
+
+  async function dismissItem(item: ReviewItem) {
+    const reason = await selectedReason("Not relevant");
+    await runAction("Dismissing review item", () => dismissCoreReviewItem(item.id, reason));
   }
 
   return (
@@ -207,6 +235,7 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
       }
       bodyClassName="grid gap-5"
     >
+      {promptDialog}
       {error ? <ErrorState title="Review Queue needs attention" message={error} actions={<RetryButton onRetry={() => void load()} isLoading={isLoading} />} /> : null}
       {busyLabel ? (
         <div className="inline-flex w-fit items-center gap-2 rounded-md border border-cyan-100 bg-cyan-50 px-3 py-2 text-sm text-cyan-900">
@@ -267,10 +296,10 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
           <Button size="sm" onClick={() => setSelectedIds(new Set())} disabled={!selectedIds.size}>
             Clear selection
           </Button>
-          <Button size="sm" variant="success" disabled={!selectedIds.size} onClick={() => void runAction("Resolving selected review items", () => bulkResolveReviewItems([...selectedIds], selectedReason("Handled")))}>
+          <Button size="sm" variant="success" disabled={!selectedIds.size} onClick={() => void bulkResolveSelected()}>
             Bulk resolve
           </Button>
-          <Button size="sm" disabled={!selectedIds.size} onClick={() => void runAction("Dismissing selected review items", () => bulkDismissReviewItems([...selectedIds], selectedReason("Not relevant")))}>
+          <Button size="sm" disabled={!selectedIds.size} onClick={() => void bulkDismissSelected()}>
             Bulk dismiss
           </Button>
           <Button size="sm" disabled={!selectedIds.size} onClick={() => void bulkSnoozeUntil(tomorrowMorning())}>
@@ -330,11 +359,11 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
                             Open Source
                           </Button>
                         ) : null}
-                        <Button variant="success" onClick={() => void runAction("Resolving review item", () => resolveCoreReviewItem(item.id, selectedReason("Handled")))}>
+                        <Button variant="success" onClick={() => void resolveItem(item)}>
                           <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                           Resolve
                         </Button>
-                        <Button onClick={() => void runAction("Dismissing review item", () => dismissCoreReviewItem(item.id, selectedReason("Not relevant")))}>
+                        <Button onClick={() => void dismissItem(item)}>
                           <XCircle className="h-4 w-4" aria-hidden="true" />
                           Dismiss
                         </Button>

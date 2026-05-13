@@ -17,7 +17,7 @@ import {
   resolveScheduleConflict,
   updateTimeBlock,
 } from "./api";
-import { EmptyState, ErrorState, LoadingState, RetryButton } from "./components/ui";
+import { EmptyState, ErrorState, LoadingState, RetryButton, useConfirmDialog } from "./components/ui";
 import {
   blockToEvent,
   dateToTime,
@@ -121,6 +121,7 @@ export default function PlannerCalendarPage({
   onDeleteGoogleEvent,
   onNavigate,
 }: PlannerCalendarPageProps) {
+  const { confirm, confirmationDialog } = useConfirmDialog();
   const calendarRef = useRef<FullCalendar>(null);
   const [view, setView] = useState<PlannerViewName>(mobileDefaultView);
   const [calendarTitle, setCalendarTitle] = useState("Planner");
@@ -256,9 +257,16 @@ export default function PlannerCalendarPage({
       arg.revert();
       return;
     }
-    if ((block.rigidity === "fixed" || block.rigidity === "anchored") && !window.confirm(`${block.title} is ${block.rigidity}. Move it anyway?`)) {
-      arg.revert();
-      return;
+    if (block.rigidity === "fixed" || block.rigidity === "anchored") {
+      const confirmed = await confirm({
+        title: "Move anchored block?",
+        description: `"${block.title}" is ${block.rigidity}. Moving it may affect the plan for that day.`,
+        confirmLabel: "Move block",
+      });
+      if (!confirmed) {
+        arg.revert();
+        return;
+      }
     }
 
     const end = arg.event.end ?? new Date(arg.event.start.getTime() + Math.max(15, block.estimated_minutes) * 60_000);
@@ -368,6 +376,7 @@ export default function PlannerCalendarPage({
 
   return (
     <section className="grid gap-4">
+      {confirmationDialog}
       <PlannerToolbar
         title={calendarTitle}
         view={view}

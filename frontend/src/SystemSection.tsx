@@ -39,7 +39,7 @@ import {
   validateRestore,
 } from "./api";
 import { DataTable, DataToolbar, PaginationControls, paginate } from "./components/data";
-import { Button, EmptyState, ErrorState, LoadingState, RetryButton, StatusBadge } from "./components/ui";
+import { Button, EmptyState, ErrorState, LoadingState, RetryButton, StatusBadge, useConfirmDialog } from "./components/ui";
 import ModuleInsightsPanel from "./ModuleInsightsPanel";
 import type {
   AuditLog,
@@ -106,6 +106,7 @@ function parseValidationSummary(run: RestoreRun | null): BackupValidationSummary
 }
 
 export default function SystemSection() {
+  const { confirm, confirmationDialog } = useConfirmDialog();
   const [reviewItems, setReviewItems] = useState<ReviewItem[]>([]);
   const [systemLogs, setSystemLogs] = useState<SystemLog[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
@@ -338,7 +339,13 @@ export default function SystemSection() {
 
   async function handleRestore() {
     if (!restorePath.trim()) return;
-    if (!window.confirm(`Restore ${restoreType} backup from "${restorePath.trim()}"? This will replace current local data after creating a pre-restore safety backup.`)) return;
+    const confirmed = await confirm({
+      title: "Restore backup?",
+      description: `Restore ${restoreType} backup from "${restorePath.trim()}"? This will replace current local data after creating a pre-restore safety backup.`,
+      confirmLabel: "Restore backup",
+      destructive: true,
+    });
+    if (!confirmed) return;
     setActiveJob("restore");
     setError(null);
     try {
@@ -404,7 +411,12 @@ export default function SystemSection() {
   }
 
   async function handleSeedDemoData() {
-    if (!window.confirm("Seed safe fake demo data? This will not overwrite existing user data, and demo rows are clearly marked.")) return;
+    const confirmed = await confirm({
+      title: "Seed demo data?",
+      description: "This adds safe fake records for testing. It will not overwrite existing user data, and demo rows are clearly marked.",
+      confirmLabel: "Seed demo data",
+    });
+    if (!confirmed) return;
     setActiveJob("seed-demo");
     setError(null);
     try {
@@ -419,7 +431,13 @@ export default function SystemSection() {
   }
 
   async function handleClearDemoData() {
-    if (!window.confirm("Clear demo-marked data only? A database backup will be created before anything is deleted.")) return;
+    const confirmed = await confirm({
+      title: "Clear demo data?",
+      description: "Only demo-marked data will be removed. A database backup will be created before anything is deleted.",
+      confirmLabel: "Clear demo data",
+      destructive: true,
+    });
+    if (!confirmed) return;
     setActiveJob("clear-demo");
     setError(null);
     try {
@@ -435,6 +453,7 @@ export default function SystemSection() {
 
   return (
     <div className="grid gap-6">
+      {confirmationDialog}
       {error ? <ErrorState title="System action needs attention" message={error} actions={<RetryButton onRetry={() => void loadSystem()} isLoading={isLoading} />} /> : null}
       {isLoading ? <LoadingState label="Loading system health, backups, and logs" /> : null}
 
