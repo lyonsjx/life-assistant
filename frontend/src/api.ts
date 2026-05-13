@@ -339,7 +339,7 @@ async function request<T>(path: string, options?: RequestInit, retry = true): Pr
     window.dispatchEvent(new CustomEvent("life-assistant:api-status", { detail: { backendReachable: true } }));
   } catch (caught) {
     window.dispatchEvent(new CustomEvent("life-assistant:api-status", { detail: { backendReachable: false } }));
-    throw new Error("Life Assistant backend is unavailable. Local changes require the backend to be running.");
+    throw new Error("Life Assistant could not reach the backend for this request. Refresh the app, and check the backend service if it keeps happening.");
   }
 
   if (!response.ok) {

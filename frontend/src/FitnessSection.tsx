@@ -161,6 +161,10 @@ function formatDateTime(value: string | null | undefined) {
   return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
 }
 
+function settledValue<T>(result: PromiseSettledResult<T>, fallback: T): T {
+  return result.status === "fulfilled" ? result.value : fallback;
+}
+
 const inputClass = "min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100";
 const buttonClass = "inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:cursor-not-allowed disabled:bg-stone-400";
 const secondaryButtonClass = "inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800 disabled:cursor-not-allowed disabled:opacity-60";
@@ -196,7 +200,7 @@ export default function FitnessSection() {
     setIsLoading(true);
     setError(null);
     try {
-      const [dashboardData, planData, runData, liftData, templateData, runLogData, liftLogData, garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData] = await Promise.all([
+      const [dashboardData, planData, runData, liftData, templateData, runLogData, liftLogData] = await Promise.all([
         getFitnessDashboard(weekStart),
         getFitnessPlans(),
         getRunningWorkouts(),
@@ -204,13 +208,6 @@ export default function FitnessSection() {
         getLiftingTemplates(),
         getRunLogs(),
         getLiftingLogs(),
-        getGarminStatus(),
-        getGarminSummary(),
-        getGarminSyncRuns(),
-        getGarminActivities(),
-        getGarminDailySteps(),
-        getGarminVo2Max(),
-        getGarminSleep(),
       ]);
       setDashboard(dashboardData);
       setPlans(planData);
@@ -219,13 +216,27 @@ export default function FitnessSection() {
       setTemplates(templateData);
       setRunLogs(runLogData);
       setLiftingLogs(liftLogData);
-      setGarminStatus(garminStatusData);
-      setGarminSummary(garminSummaryData);
-      setGarminSyncRuns(syncRunData);
-      setGarminActivities(activitiesData);
-      setGarminSteps(stepsData);
-      setGarminVo2(vo2Data);
-      setGarminSleep(sleepData);
+
+      const [garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData] = await Promise.allSettled([
+        getGarminStatus(),
+        getGarminSummary(),
+        getGarminSyncRuns(),
+        getGarminActivities(),
+        getGarminDailySteps(),
+        getGarminVo2Max(),
+        getGarminSleep(),
+      ]);
+      setGarminStatus(settledValue(garminStatusData, null));
+      setGarminSummary(settledValue(garminSummaryData, null));
+      setGarminSyncRuns(settledValue(syncRunData, []));
+      setGarminActivities(settledValue(activitiesData, []));
+      setGarminSteps(settledValue(stepsData, []));
+      setGarminVo2(settledValue(vo2Data, []));
+      setGarminSleep(settledValue(sleepData, []));
+
+      if ([garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData].some((result) => result.status === "rejected")) {
+        setError("Some Garmin data could not load. Core fitness data is still available; refresh or sync Garmin again in a minute.");
+      }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to load fitness data");
     } finally {
