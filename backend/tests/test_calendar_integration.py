@@ -601,6 +601,52 @@ def test_calendar_import_filter_does_not_affect_other_calendars(session: Session
     assert session.exec(select(GoogleBusyEvent).where(GoogleBusyEvent.google_event_id == "flight-1")).first() is not None
 
 
+def test_calendar_import_filter_retires_existing_non_matching_planner_blocks(session: Session) -> None:
+    payload = {
+        "items": [
+            {
+                "id": "lumps-existing",
+                "summary": "Lumps lane swim",
+                "status": "confirmed",
+                "start": {"dateTime": "2026-05-11T06:00:00-04:00"},
+                "end": {"dateTime": "2026-05-11T07:00:00-04:00"},
+            },
+            {
+                "id": "corey-existing",
+                "summary": "Corey lane swim",
+                "status": "confirmed",
+                "start": {"dateTime": "2026-05-11T07:00:00-04:00"},
+                "end": {"dateTime": "2026-05-11T08:00:00-04:00"},
+            },
+        ],
+        "nextSyncToken": "sync-next",
+    }
+    fake_client = FakeGoogleCalendarClient(
+        calendars=[
+            {"id": "city-pool", "summary": "City Pool Schedule"},
+            {"id": "life-calendar", "summary": "Life Assistant"},
+        ],
+        events_payload=payload,
+    )
+    import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+    first_planner_import = import_all_busy_events_as_time_blocks(session)
+    assert first_planner_import.imported == 2
+
+    session.add(GoogleCalendarImportFilter(calendar_name="City Pool Schedule", title_contains="Lumps"))
+    session.commit()
+    second_busy_import = import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+    second_planner_import = import_all_busy_events_as_time_blocks(session)
+
+    corey_event = session.exec(select(GoogleBusyEvent).where(GoogleBusyEvent.google_event_id == "corey-existing")).one()
+    corey_block = session.exec(select(TimeBlock).where(TimeBlock.source_type == "google_calendar", TimeBlock.source_id == corey_event.id)).one()
+    assert second_busy_import.calendars[0]["filtered"] == 1
+    assert corey_event.status == "filtered"
+    assert corey_block.status == "cancelled"
+    assert corey_block.google_sync_status == "filtered"
+    assert second_planner_import.updated == 1
+    assert all(block.title != "Corey lane swim" for block in second_planner_import.time_blocks)
+
+
 def test_busy_event_can_be_imported_as_fixed_time_block(session: Session) -> None:
     fake_client = FakeGoogleCalendarClient(events_payload=google_event_payload())
     import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)

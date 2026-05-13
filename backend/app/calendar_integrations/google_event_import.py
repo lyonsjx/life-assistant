@@ -163,6 +163,8 @@ def busy_event_to_time_block(
         block.google_sync_status = "imported"
         block.google_calendar_event_id = busy_event.google_event_id
         block.last_google_sync_at = busy_event.last_seen_at
+        if block.status == "cancelled":
+            block.status = "scheduled"
         block.updated_at = now
         session.add(block)
         session.commit()
@@ -228,7 +230,7 @@ def import_all_busy_events_as_time_blocks(session: Session) -> GooglePlannerImpo
     result = GooglePlannerImportResult()
     busy_events = session.exec(
         select(GoogleBusyEvent)
-        .where(GoogleBusyEvent.status != "cancelled")
+        .where(GoogleBusyEvent.status.notin_(["cancelled", "filtered"]))
         .order_by(GoogleBusyEvent.start_time.asc(), GoogleBusyEvent.created_at.asc())
     ).all()
 

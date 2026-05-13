@@ -411,7 +411,7 @@ def list_google_busy_events(session: Session = Depends(get_session)) -> list[Goo
     return list(
         session.exec(
             select(GoogleBusyEvent)
-            .where(GoogleBusyEvent.status != "cancelled")
+            .where(GoogleBusyEvent.status.notin_(["cancelled", "filtered"]))
             .order_by(GoogleBusyEvent.start_time.desc())
             .limit(200)
         ).all()

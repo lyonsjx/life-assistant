@@ -671,7 +671,7 @@ def month_bounds(year: int, month: int) -> tuple[date, date]:
 def get_day_blocks(session: Session, target_date: date) -> list[TimeBlock]:
     statement = (
         select(TimeBlock)
-        .where(TimeBlock.date == target_date)
+        .where(TimeBlock.date == target_date, TimeBlock.status != "cancelled")
         .order_by(TimeBlock.start_time, TimeBlock.end_time, TimeBlock.created_at)
     )
     return list(session.exec(statement).all())

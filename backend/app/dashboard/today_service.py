@@ -282,7 +282,7 @@ def get_today_dashboard(session: Session, target_date: date) -> TodayDashboardSu
             list(
                 session.exec(
                     select(GoogleBusyEvent).where(
-                        GoogleBusyEvent.status != "cancelled",
+                        GoogleBusyEvent.status.notin_(["cancelled", "filtered"]),
                         GoogleBusyEvent.transparency != "transparent",
                         GoogleBusyEvent.start_time <= datetime.combine(target_date, time.max),
                         GoogleBusyEvent.end_time >= datetime.combine(target_date, time.min),

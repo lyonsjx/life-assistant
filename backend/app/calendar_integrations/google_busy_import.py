@@ -9,7 +9,7 @@ from sqlmodel import Session, select
 
 from ..core.feature_flags import is_feature_enabled
 from ..core.system_log import record_system_log
-from ..models import CalendarIntegration, GoogleBusyEvent, GoogleBusyEventRead, GoogleBusyImportResult, utc_now
+from ..models import CalendarIntegration, CalendarSyncMapping, GoogleBusyEvent, GoogleBusyEventRead, GoogleBusyImportResult, TimeBlock, utc_now
 from .calendar_errors import is_not_found_error, is_sync_token_gone_error, record_calendar_error
 from .google_sync import get_access_token_for_integration, get_connected_google_integration
 from .import_filters import google_event_allowed_by_import_filters
@@ -118,6 +118,69 @@ def upsert_busy_event(
     return existing, "updated"
 
 
+def retire_filtered_google_event(
+    session: Session,
+    *,
+    calendar_id: str,
+    event: dict,
+) -> bool:
+    event_id = event.get("id")
+    if not event_id:
+        return False
+    existing = session.exec(
+        select(GoogleBusyEvent).where(
+            GoogleBusyEvent.google_calendar_id == calendar_id,
+            GoogleBusyEvent.google_event_id == str(event_id),
+        )
+    ).first()
+    if existing is None:
+        return False
+
+    now = utc_now()
+    existing.status = "filtered"
+    existing.last_seen_at = now
+    existing.updated_at = now
+    existing.raw_json = json.dumps(event, default=str, sort_keys=True)
+    session.add(existing)
+
+    block: TimeBlock | None = None
+    if existing.id is not None:
+        block = session.exec(
+            select(TimeBlock).where(
+                TimeBlock.source_type == "google_calendar",
+                TimeBlock.source_id == existing.id,
+            )
+        ).first()
+
+    mapping = session.exec(
+        select(CalendarSyncMapping).where(
+            CalendarSyncMapping.provider == "google",
+            CalendarSyncMapping.google_calendar_id == calendar_id,
+            CalendarSyncMapping.google_event_id == str(event_id),
+            CalendarSyncMapping.sync_direction == "google_to_app",
+            CalendarSyncMapping.local_object_type == "time_block",
+            CalendarSyncMapping.status.in_(["imported", "active", "filtered"]),
+        )
+    ).first()
+    if block is None and mapping is not None:
+        block = session.get(TimeBlock, mapping.local_object_id)
+
+    if block is not None:
+        block.status = "cancelled"
+        block.google_sync_status = "filtered"
+        block.google_sync_error = "Filtered by Google Calendar import filter"
+        block.updated_at = now
+        session.add(block)
+
+    if mapping is not None:
+        mapping.status = "filtered"
+        mapping.error_message = "Filtered by Google Calendar import filter"
+        mapping.updated_at = now
+        session.add(mapping)
+
+    return True
+
+
 def import_google_busy_events(
     session: Session,
     *,
@@ -186,6 +249,7 @@ def import_google_busy_events(
                             summary=summary,
                         )
                         if not allowed:
+                            retire_filtered_google_event(session, calendar_id=calendar_id, event=event)
                             result.skipped += 1
                             calendar_summary["skipped"] += 1
                             calendar_summary["filtered"] += 1
@@ -231,6 +295,7 @@ def import_google_busy_events(
                                 summary=summary,
                             )
                             if not allowed:
+                                retire_filtered_google_event(session, calendar_id=calendar_id, event=event)
                                 result.skipped += 1
                                 calendar_summary["skipped"] += 1
                                 calendar_summary["filtered"] += 1
