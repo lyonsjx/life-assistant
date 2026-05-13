@@ -640,3 +640,12 @@ Changes applied:
 
 Remaining friction:
 - Settings still has many tabs. The grouped navigation helps, but future work should split advanced security/developer controls into a less prominent advanced area.
+
+## Follow-Up Sweep Notes - Reminder Wording
+
+Changes applied:
+- Reminder snooze buttons now say `Snooze 15 min` and `Snooze 1 hour` instead of terse time-only labels.
+- Manual reminder source helper text now matches the actual default `core` source module instead of saying `general`.
+
+Remaining friction:
+- Reminder creation still exposes source module/category fields. Later work could tuck those under advanced options for casual manual reminders.

@@ -98,11 +98,11 @@ function ReminderCard({ reminder, onAction }: { reminder: Reminder; onAction: (r
         <div className="flex flex-wrap gap-2">
           <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800" onClick={() => onAction(reminder, "snooze", 15)}>
             <Moon className="h-4 w-4" aria-hidden="true" />
-            15 min
+            Snooze 15 min
           </button>
           <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800" onClick={() => onAction(reminder, "snooze", 60)}>
             <Clock3 className="h-4 w-4" aria-hidden="true" />
-            1 hour
+            Snooze 1 hour
           </button>
           <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800" onClick={() => onAction(reminder, "complete")}>
             <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
@@ -453,8 +453,8 @@ export default function RemindersSection() {
                 <textarea id="reminder-description" className="min-h-20 rounded-md border border-stone-300 px-3 py-2" placeholder="Example: Bring the bins back in after pickup" value={reminderForm.description ?? ""} onChange={(event) => setReminderForm((current) => ({ ...current, description: event.target.value }))} />
               </FormField>
               <div className="grid gap-3 sm:grid-cols-2">
-                <FormField id="reminder-source-module" label="Source module" helperText="Use general for manual reminders.">
-                  <input id="reminder-source-module" aria-describedby={fieldDescribedBy("reminder-source-module", "Use general for manual reminders.")} className="rounded-md border border-stone-300 px-3 py-2" placeholder="general" value={reminderForm.source_module} onChange={(event) => setReminderForm((current) => ({ ...current, source_module: event.target.value }))} />
+                <FormField id="reminder-source-module" label="Source module" helperText="Use core for manual reminders. Modules set this automatically when they create reminders.">
+                  <input id="reminder-source-module" aria-describedby={fieldDescribedBy("reminder-source-module", "Use core for manual reminders. Modules set this automatically when they create reminders.")} className="rounded-md border border-stone-300 px-3 py-2" placeholder="core" value={reminderForm.source_module} onChange={(event) => setReminderForm((current) => ({ ...current, source_module: event.target.value }))} />
                 </FormField>
                 <FormField id="reminder-priority" label="Priority">
                   <select id="reminder-priority" className="rounded-md border border-stone-300 px-3 py-2" value={reminderForm.priority} onChange={(event) => setReminderForm((current) => ({ ...current, priority: event.target.value }))}>
