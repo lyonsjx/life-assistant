@@ -563,3 +563,12 @@ Changes applied:
 
 Remaining friction:
 - Today still contains a lot of sections. A later layout pass should prioritize a true landing hierarchy with collapsible system/module sections.
+
+## Follow-Up Sweep Notes - Review Queue Guards
+
+Changes applied:
+- Bulk resolving or dismissing selected critical/important ReviewItems now requires an explicit confirmation.
+- The confirmation explains whether source records are changed and clarifies that dismissing does not fix the source issue.
+
+Remaining friction:
+- Individual item actions are clearer than before, but the Review Queue still needs source-specific recommended actions for common issue types.

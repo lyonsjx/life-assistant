@@ -16,7 +16,7 @@ import {
   snoozeCoreReviewItem,
   unpinCoreReviewItem,
 } from "./api";
-import { ActionButtonGroup, Button, CategoryBadge, EmptyState, ErrorState, LoadingState, RetryButton, SectionCard, SeverityBadge, useTextPromptDialog } from "./components/ui";
+import { ActionButtonGroup, Button, CategoryBadge, EmptyState, ErrorState, LoadingState, RetryButton, SectionCard, SeverityBadge, useConfirmDialog, useTextPromptDialog } from "./components/ui";
 import type { ReviewItem, ReviewQueueGrouped, ReviewQueueSummary } from "./types";
 
 type Props = {
@@ -94,6 +94,7 @@ function completedLabel(label: string) {
 
 export default function ReviewQueuePanel({ onChanged }: Props) {
   const { prompt, promptDialog } = useTextPromptDialog();
+  const { confirm, confirmationDialog } = useConfirmDialog();
   const [summary, setSummary] = useState<ReviewQueueSummary | null>(null);
   const [grouped, setGrouped] = useState<ReviewQueueGrouped | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -214,13 +215,29 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
   }
 
   async function bulkResolveSelected() {
+    if (!(await confirmBulkImportantItems("resolve"))) return;
     const reason = await selectedReason("Handled");
     await runAction("Resolving selected review items", () => bulkResolveReviewItems([...selectedIds], reason));
   }
 
   async function bulkDismissSelected() {
+    if (!(await confirmBulkImportantItems("dismiss"))) return;
     const reason = await selectedReason("Not relevant");
     await runAction("Dismissing selected review items", () => bulkDismissReviewItems([...selectedIds], reason));
+  }
+
+  async function confirmBulkImportantItems(action: "resolve" | "dismiss") {
+    const importantCount = selectedItems.filter((item) => ["critical", "important"].includes(item.severity)).length;
+    if (!importantCount) return true;
+    return confirm({
+      title: `${action === "resolve" ? "Resolve" : "Dismiss"} ${importantCount} important review item${importantCount === 1 ? "" : "s"}?`,
+      description:
+        action === "resolve"
+          ? "These items will leave the open queue as handled. Source records are not changed unless you use their source action."
+          : "These items will leave the open queue as dismissed. This does not fix the underlying source issue.",
+      confirmLabel: action === "resolve" ? "Resolve selected" : "Dismiss selected",
+      destructive: action === "dismiss",
+    });
   }
 
   async function resolveItem(item: ReviewItem) {
@@ -246,6 +263,7 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
       bodyClassName="grid gap-5"
     >
       {promptDialog}
+      {confirmationDialog}
       {error ? <ErrorState title="Review Queue needs attention" message={error} actions={<RetryButton onRetry={() => void load()} isLoading={isLoading} />} /> : null}
       {feedback && !error ? (
         <div className="inline-flex w-fit items-center gap-2 rounded-md border border-emerald-100 bg-emerald-50 px-3 py-2 text-sm text-emerald-900" role="status" aria-live="polite">
