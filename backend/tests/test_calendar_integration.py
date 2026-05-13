@@ -11,7 +11,7 @@ from app.calendar_integrations.event_mapping import time_block_to_google_event
 from app.calendar_integrations.google_busy_import import import_google_busy_events
 from app.calendar_integrations.google_client import GoogleCalendarClient
 from app.calendar_integrations.google_event_import import import_all_busy_events_as_time_blocks, import_busy_event_as_time_block
-from app.calendar_integrations.google_oauth import decrypt_token, encrypt_token
+from app.calendar_integrations.google_oauth import decrypt_token, encrypt_token, get_google_oauth_config
 from app.calendar_integrations.google_sync import delete_google_event_for_time_block, sync_selected_time_blocks, sync_time_block_to_google
 from app.models import CalendarIntegration, CalendarSyncMapping, GoogleBusyEvent, ReviewItem, ScheduleConflict, SystemLog, TimeBlock
 from app.scheduling.conflict_detection import detect_schedule_conflicts
@@ -158,6 +158,22 @@ def test_google_client_url_encodes_calendar_ids(session: Session) -> None:
     assert "%23" in url
     assert "%40" in url
     assert "#holiday" not in url
+
+
+def test_google_token_decrypts_legacy_client_secret_after_stable_key_added(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "client-id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "legacy-client-secret")
+    monkeypatch.setenv("CALENDAR_TOKEN_ENCRYPTION_KEY", "")
+    monkeypatch.setenv("LIFE_ASSISTANT_TOKEN_KEY", "")
+    monkeypatch.setenv("ENCRYPTION_KEY", "")
+    legacy_config = get_google_oauth_config()
+    encrypted = encrypt_token("refresh-token", legacy_config)
+
+    monkeypatch.setenv("ENCRYPTION_KEY", "stable-production-key")
+    new_config = get_google_oauth_config()
+
+    assert new_config.encryption_secret == "stable-production-key"
+    assert decrypt_token(encrypted, new_config) == "refresh-token"
 
 
 def test_sync_avoids_duplicate_events(session: Session) -> None:

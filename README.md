@@ -759,7 +759,7 @@ Optional but recommended:
 export CALENDAR_TOKEN_ENCRYPTION_KEY="a-long-random-local-secret"
 ```
 
-If `CALENDAR_TOKEN_ENCRYPTION_KEY` is not set, the backend derives its token encryption key from `GOOGLE_CLIENT_SECRET`. Changing that secret later will make previously encrypted tokens unreadable and you will need to reconnect Google Calendar.
+Use a stable token encryption key and do not rotate it after connecting Google Calendar. If `CALENDAR_TOKEN_ENCRYPTION_KEY` is not set, the backend uses `ENCRYPTION_KEY`, then legacy fallbacks for existing installs. Changing or removing every key that was used to encrypt stored Google tokens will make those tokens unreadable and require reconnecting Google Calendar.
 
 Usage:
 
@@ -1331,7 +1331,7 @@ RECIPE_IMPORT_DIR=/data/life-assistant/recipe-imports
 
 AUTH_TOKEN_SECRET=generate-a-long-random-secret
 ENCRYPTION_KEY=generate-a-long-random-secret
-CALENDAR_TOKEN_ENCRYPTION_KEY=generate-a-long-random-secret
+CALENDAR_TOKEN_ENCRYPTION_KEY=generate-a-long-random-secret # optional if ENCRYPTION_KEY is stable, recommended for calendar tokens
 AUTH_REQUIRED=true
 LOCAL_FILE_WATCHER_ENABLED=false
 FINANCE_FILE_WATCHER_ENABLED=false

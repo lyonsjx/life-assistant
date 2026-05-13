@@ -100,7 +100,7 @@ def production_warnings(session: Session) -> list[str]:
             description="Create the first admin password before using the deployed app.",
         )
 
-    for secret_key in ["AUTH_TOKEN_SECRET", "ENCRYPTION_KEY", "CALENDAR_TOKEN_ENCRYPTION_KEY"]:
+    for secret_key in ["AUTH_TOKEN_SECRET", "ENCRYPTION_KEY"]:
         if not env(secret_key):
             warnings.append(f"{secret_key} is missing.")
             _review_once(
@@ -110,6 +110,16 @@ def production_warnings(session: Session) -> list[str]:
                 description=f"Set {secret_key} to a long random value in Railway environment variables.",
                 severity="important",
             )
+
+    if not env("CALENDAR_TOKEN_ENCRYPTION_KEY") and not env("ENCRYPTION_KEY"):
+        warnings.append("Google Calendar token encryption key is missing.")
+        _review_once(
+            session,
+            object_type="missing_calendar_token_encryption_key",
+            title="Google Calendar token encryption key is missing",
+            description="Set CALENDAR_TOKEN_ENCRYPTION_KEY or ENCRYPTION_KEY to a stable long random value in Railway. Do not rotate it after connecting Google Calendar.",
+            severity="important",
+        )
 
     paths = storage_paths()
     if str(paths.data_dir) != "/data/life-assistant":

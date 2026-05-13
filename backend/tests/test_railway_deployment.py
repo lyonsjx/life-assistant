@@ -184,6 +184,21 @@ def test_production_health_excludes_secrets(session: Session, monkeypatch: pytes
     assert "database_status" in health
 
 
+def test_production_uses_encryption_key_for_calendar_tokens_without_extra_warning(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("DATABASE_URL", "postgres://user:pass@example:5432/app")
+    monkeypatch.setenv("FRONTEND_PUBLIC_URL", "https://frontend.up.railway.app")
+    monkeypatch.setenv("CORS_ALLOWED_ORIGINS", "https://frontend.up.railway.app")
+    monkeypatch.setenv("AUTH_TOKEN_SECRET", "auth-token-secret")
+    monkeypatch.setenv("ENCRYPTION_KEY", "stable-encryption-key")
+    monkeypatch.delenv("CALENDAR_TOKEN_ENCRYPTION_KEY", raising=False)
+
+    warnings = validate_production_configuration(session)
+
+    assert "CALENDAR_TOKEN_ENCRYPTION_KEY is missing." not in warnings
+    assert "Google Calendar token encryption key is missing." not in warnings
+
+
 def test_google_redirect_mismatch_creates_warning(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("DATABASE_URL", "postgres://user:pass@example:5432/app")

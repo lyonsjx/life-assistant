@@ -12,7 +12,7 @@ import secrets
 from urllib.parse import urlencode
 
 import httpx
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 
 from ..config import backend_public_url
 
@@ -47,10 +47,12 @@ def _local_env() -> dict[str, str]:
 
 
 def _env(name: str, default: str = "") -> str:
+    if name in os.environ:
+        return os.getenv(name) or default
     values = _local_env()
     if name in values:
         return values[name]
-    return os.getenv(name, default)
+    return default
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,7 @@ class GoogleOAuthConfig:
     redirect_uri: str
     scopes: list[str]
     encryption_secret: str
+    encryption_secret_candidates: tuple[str, ...]
     calendar_name: str
 
     @property
@@ -74,25 +77,33 @@ def get_google_oauth_config() -> GoogleOAuthConfig:
     redirect_uri = _env("GOOGLE_REDIRECT_URI", default_redirect)
     scopes = _env("GOOGLE_CALENDAR_SCOPES", DEFAULT_GOOGLE_CALENDAR_SCOPES).split()
     calendar_name = _env("GOOGLE_CALENDAR_NAME", DEFAULT_GOOGLE_CALENDAR_NAME)
-    encryption_secret = (
-        _env("CALENDAR_TOKEN_ENCRYPTION_KEY")
-        or _env("LIFE_ASSISTANT_TOKEN_KEY")
-        or client_secret
-        or "life-assistant-local-calendar-token-key"
-    )
+    raw_encryption_candidates = [
+        _env("CALENDAR_TOKEN_ENCRYPTION_KEY"),
+        _env("LIFE_ASSISTANT_TOKEN_KEY"),
+        _env("ENCRYPTION_KEY"),
+        client_secret,
+        "life-assistant-local-calendar-token-key",
+    ]
+    encryption_candidates = tuple(dict.fromkeys(secret for secret in raw_encryption_candidates if secret))
+    encryption_secret = encryption_candidates[0]
     return GoogleOAuthConfig(
         client_id=client_id,
         client_secret=client_secret,
         redirect_uri=redirect_uri,
         scopes=scopes,
         encryption_secret=encryption_secret,
+        encryption_secret_candidates=encryption_candidates,
         calendar_name=calendar_name,
     )
 
 
-def _fernet(config: GoogleOAuthConfig) -> Fernet:
-    digest = hashlib.sha256(config.encryption_secret.encode("utf-8")).digest()
+def _fernet_from_secret(secret: str) -> Fernet:
+    digest = hashlib.sha256(secret.encode("utf-8")).digest()
     return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def _fernet(config: GoogleOAuthConfig) -> Fernet:
+    return _fernet_from_secret(config.encryption_secret)
 
 
 def encrypt_token(value: str | None, config: GoogleOAuthConfig | None = None) -> str | None:
@@ -104,7 +115,16 @@ def encrypt_token(value: str | None, config: GoogleOAuthConfig | None = None) ->
 def decrypt_token(value: str | None, config: GoogleOAuthConfig | None = None) -> str | None:
     if not value:
         return None
-    return _fernet(config or get_google_oauth_config()).decrypt(value.encode("utf-8")).decode("utf-8")
+    oauth_config = config or get_google_oauth_config()
+    candidates = tuple(dict.fromkeys((oauth_config.encryption_secret, *oauth_config.encryption_secret_candidates)))
+    last_error: InvalidToken | None = None
+    for secret in candidates:
+        try:
+            return _fernet_from_secret(secret).decrypt(value.encode("utf-8")).decode("utf-8")
+        except InvalidToken as exc:
+            last_error = exc
+            continue
+    raise RuntimeError("Stored Google Calendar token could not be decrypted. Check CALENDAR_TOKEN_ENCRYPTION_KEY/ENCRYPTION_KEY and do not rotate it after connecting Google Calendar.") from last_error
 
 
 def build_oauth_state(config: GoogleOAuthConfig | None = None) -> str:
