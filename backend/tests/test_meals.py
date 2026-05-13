@@ -12,6 +12,7 @@ from sqlmodel import Session, SQLModel, create_engine
 from app.database import get_session
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
 from app.meals.robots_checker import RobotsResult, block_private_target, normalize_source_url
+from app.meals.recipe_discovery import sitemap_is_likely_recipe_catalog
 from app.meals.sitemap_parser import parse_sitemap_xml
 from app.meals.seed import seed_default_meals_data
 
@@ -343,6 +344,13 @@ def test_sitemap_index_is_parsed() -> None:
     assert result.sitemap_indexes == ["https://example.com/recipe-sitemap.xml"]
 
 
+def test_post_sitemap_is_treated_as_recipe_catalog() -> None:
+    assert sitemap_is_likely_recipe_catalog("https://example.com/post-sitemap.xml")
+    assert sitemap_is_likely_recipe_catalog("https://example.com/post-sitemap2.xml")
+    assert sitemap_is_likely_recipe_catalog("https://example.com/recipe-sitemap.xml")
+    assert not sitemap_is_likely_recipe_catalog("https://example.com/page-sitemap.xml")
+
+
 def test_site_import_respects_robots_disallow(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     run = client.post("/meals/site-imports", json={"source_url": "https://example.com/recipes", "crawl_delay_seconds": 0}).json()
 
@@ -382,6 +390,40 @@ def test_sitemap_discovers_recipe_candidates(client: TestClient, monkeypatch: py
     assert response.status_code == 200
     assert response.json()["candidate_urls_found"] == 1
     assert candidates[0]["normalized_url"] == "https://example.com/recipes/test-quinoa-bowl"
+
+
+def test_post_sitemap_discovers_plain_recipe_slugs(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = client.post("/meals/site-imports", json={"source_url": "https://example.com/recipes", "crawl_delay_seconds": 0}).json()
+
+    def fake_robots(url: str) -> RobotsResult:
+        return RobotsResult(robots_url="https://example.com/robots.txt", checked=True, allowed=True, sitemaps=["https://example.com/sitemap.xml"])
+
+    def fake_fetch(url: str, timeout: float = 15) -> tuple[str, str, str]:
+        if url == "https://example.com/sitemap.xml":
+            return (
+                """<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+                <sitemap><loc>https://example.com/post-sitemap.xml</loc></sitemap>
+                <sitemap><loc>https://example.com/page-sitemap.xml</loc></sitemap>
+                </sitemapindex>""",
+                url,
+                "application/xml",
+            )
+        return (
+            """<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+            <url><loc>https://example.com/egg-roll-in-a-bowl/</loc></url>
+            <url><loc>https://example.com/about</loc></url>
+            </urlset>""",
+            url,
+            "application/xml",
+        )
+
+    monkeypatch.setattr("app.meals.recipe_discovery.fetch_robots", fake_robots)
+    monkeypatch.setattr("app.meals.recipe_discovery.fetch_text", fake_fetch)
+    response = client.post(f"/meals/site-imports/{run['id']}/discover", params={"sitemap_only": True})
+    candidates = client.get(f"/meals/site-imports/{run['id']}/candidates").json()
+
+    assert response.status_code == 200
+    assert any(candidate["normalized_url"] == "https://example.com/egg-roll-in-a-bowl" for candidate in candidates)
 
 
 def create_discovered_site_import(client: TestClient) -> dict:

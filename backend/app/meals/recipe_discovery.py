@@ -129,12 +129,32 @@ def discover_from_sitemaps(run: RecipeSiteImportRun, sitemap_urls: list[str], ro
         except Exception:
             continue
         queue.extend([url for url in parsed.sitemap_indexes if same_domain(url, run.normalized_domain)])
+        trust_content_urls = sitemap_is_likely_recipe_catalog(sitemap_url)
         for url in parsed.urls:
             if len(found) >= run.max_pages:
                 break
-            if same_domain(url, run.normalized_domain) and looks_like_recipe_url(url) and path_is_allowed(url, robots):
+            if same_domain(url, run.normalized_domain) and (trust_content_urls or looks_like_recipe_url(url)) and path_is_allowed(url, robots):
                 found.append((normalized_url(url), "sitemap"))
     return found
+
+
+def sitemap_is_likely_recipe_catalog(sitemap_url: str) -> bool:
+    """Return true for sitemap files that usually contain content posts.
+
+    Many recipe sites are WordPress sites whose actual recipe URLs are plain post
+    slugs like /egg-roll-in-a-bowl/. Those do not look recipe-specific until the
+    page is fetched and its Recipe JSON-LD is parsed, so we accept post/recipe
+    sitemap entries as candidates and let preview parsing validate them.
+    """
+    path = urlparse(sitemap_url).path.lower()
+    filename = path.rsplit("/", 1)[-1]
+    return (
+        filename.startswith("post-sitemap")
+        or filename.startswith("recipe-sitemap")
+        or filename.startswith("recipes-sitemap")
+        or "/recipe-sitemap" in path
+        or "/recipes-sitemap" in path
+    )
 
 
 def discover_from_shallow_links(run: RecipeSiteImportRun, robots) -> list[tuple[str, str]]:

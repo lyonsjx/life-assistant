@@ -252,6 +252,35 @@ function summarizeSiteImport(run: RecipeSiteImportRun, candidates: RecipeSiteCan
   };
 }
 
+function recipeImportItemTitle(item: RecipeBulkImportItem, candidate?: RecipeSiteCandidateUrl) {
+  return item.parsed_title ?? candidate?.recipe_title ?? candidate?.title ?? candidate?.url ?? `Import item ${item.id}`;
+}
+
+function recipeImportItemMeta(item: RecipeBulkImportItem, candidate?: RecipeSiteCandidateUrl) {
+  const source = candidate?.discovery_source ? `from ${candidate.discovery_source.replace("_", " ")}` : null;
+  if (item.status === "failed") {
+    const reason = item.error_message || candidate?.error_message || "This page did not preview as a recipe.";
+    return [`Not importable`, source, reason].filter(Boolean).join(" - ");
+  }
+  return [
+    item.status,
+    `${item.parsed_servings ?? "?"} servings`,
+    `${item.parsed_time_minutes ?? "?"} min`,
+    source,
+    item.error_message,
+  ]
+    .filter(Boolean)
+    .join(" - ");
+}
+
+function recipeImportItemSortRank(status: string) {
+  if (status === "previewed" || status === "selected") return 0;
+  if (status === "duplicate" || status === "imported") return 1;
+  if (status === "needs_review") return 2;
+  if (status === "failed") return 3;
+  return 4;
+}
+
 const initialRecipe: NewRecipe = {
   title: "",
   description: "",
@@ -565,6 +594,13 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const recipeName = (recipeId: number) => recipes.find((recipe) => recipe.id === recipeId)?.title ?? `Recipe ${recipeId}`;
   const groceryListName = (listId: number | null) => groceryLists.find((list) => list.id === listId)?.name ?? "No grocery list";
   const storeName = (storeId: number | null) => stores.find((store) => store.id === storeId)?.name ?? "No store";
+  const siteCandidateById = useMemo(() => new Map(siteCandidates.map((candidate) => [candidate.id, candidate])), [siteCandidates]);
+  const sortedBulkItems = useMemo(() => {
+    return [...bulkItems].sort((first, second) => {
+      const rankDiff = recipeImportItemSortRank(first.status) - recipeImportItemSortRank(second.status);
+      return rankDiff || first.id - second.id;
+    });
+  }, [bulkItems]);
 
   const filteredRecipes = useMemo(() => {
     return recipes.filter((recipe) => {
@@ -2242,26 +2278,27 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 />
               ) : (
                 <div className="grid gap-3">
-                  {bulkItems.map((item) => (
-                    <label key={item.id} className="flex gap-3 rounded-lg border border-stone-200 bg-stone-50 p-3">
-                      <input
-                        type="checkbox"
-                        className="mt-1 h-5 w-5"
-                        checked={selectedBulkItemIds.includes(item.id)}
-                        disabled={item.status === "duplicate" || item.status === "imported" || item.status === "failed"}
-                        onChange={(event) =>
-                          setSelectedBulkItemIds((current) => (event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id)))
-                        }
-                      />
-                      <span>
-                        <span className="block font-semibold text-slate-900">{item.parsed_title ?? `Import item ${item.id}`}</span>
-                        <span className="mt-1 block text-sm text-stone-500">
-                          {item.status} - {item.parsed_servings ?? "?"} servings - {item.parsed_time_minutes ?? "?"} min
-                          {item.error_message ? ` - ${item.error_message}` : ""}
+                  {sortedBulkItems.map((item) => {
+                    const candidate = item.candidate_url_id ? siteCandidateById.get(item.candidate_url_id) : undefined;
+                    return (
+                      <label key={item.id} className="flex gap-3 rounded-lg border border-stone-200 bg-stone-50 p-3">
+                        <input
+                          type="checkbox"
+                          className="mt-1 h-5 w-5"
+                          checked={selectedBulkItemIds.includes(item.id)}
+                          disabled={item.status === "duplicate" || item.status === "imported" || item.status === "failed"}
+                          onChange={(event) =>
+                            setSelectedBulkItemIds((current) => (event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id)))
+                          }
+                        />
+                        <span className="min-w-0">
+                          <span className="block break-words font-semibold text-slate-900">{recipeImportItemTitle(item, candidate)}</span>
+                          <span className="mt-1 block text-sm text-stone-500">{recipeImportItemMeta(item, candidate)}</span>
+                          {item.status === "failed" && candidate?.url ? <span className="mt-1 block break-all text-xs text-stone-400">{candidate.url}</span> : null}
                         </span>
-                      </span>
-                    </label>
-                  ))}
+                      </label>
+                    );
+                  })}
                 </div>
               )}
             </Panel>
