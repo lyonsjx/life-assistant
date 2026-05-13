@@ -64,7 +64,7 @@ import type {
   UserProfile,
 } from "./types";
 
-type SettingsView =
+export type SettingsView =
   | "dashboard"
   | "onboarding"
   | "profile"
@@ -90,6 +90,7 @@ type Props = {
   onModulesChange?: (modules: ModuleSetting[]) => void;
   openSystem?: () => void;
   openCalendar?: () => void;
+  initialTab?: SettingsView;
 };
 
 const tabs: { key: SettingsView; label: string }[] = [
@@ -143,8 +144,8 @@ function timeValue(value: string) {
   return value.length >= 5 ? value.slice(0, 5) : value;
 }
 
-export default function SettingsSection({ onModulesChange, openSystem, openCalendar }: Props) {
-  const [activeTab, setActiveTab] = useState<SettingsView>("dashboard");
+export default function SettingsSection({ onModulesChange, openSystem, openCalendar, initialTab = "dashboard" }: Props) {
+  const [activeTab, setActiveTab] = useState<SettingsView>(initialTab);
   const [setup, setSetup] = useState<SetupStatusSummary | null>(null);
   const [onboarding, setOnboarding] = useState<OnboardingPayload | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -168,6 +169,10 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
   const [isLoading, setIsLoading] = useState(true);
   const [activeJob, setActiveJob] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
   const [error, setError] = useState<string | null>(null);
 
   const currentStep = useMemo(() => onboarding?.steps.find((step) => step.step_key === onboarding.state.current_step) ?? onboarding?.steps.find((step) => step.status === "pending") ?? null, [onboarding]);

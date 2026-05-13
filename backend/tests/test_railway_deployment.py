@@ -91,6 +91,20 @@ def test_production_rejects_wildcard_cors(session: Session, monkeypatch: pytest.
     assert review is not None
 
 
+def test_local_dev_allows_loopback_frontend_ports(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "local")
+
+    assert origin_is_allowed(session, "http://127.0.0.1:5174", auth_enabled=True) is True
+    assert origin_is_allowed(session, "http://localhost:5179", auth_enabled=True) is True
+
+
+def test_production_rejects_unconfigured_loopback_origin(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("CORS_ALLOWED_ORIGINS", raising=False)
+
+    assert origin_is_allowed(session, "http://127.0.0.1:5174", auth_enabled=True) is False
+
+
 def test_storage_path_creation_and_writable_health(tmp_path: Path, session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     data_dir = tmp_path / "life-assistant"
     monkeypatch.setenv("APP_ENV", "production")

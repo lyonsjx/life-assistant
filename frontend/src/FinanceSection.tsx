@@ -1749,8 +1749,8 @@ function DataRows({ empty, rows }: { empty: string; rows: Array<{ key: string; c
     <div className="grid gap-2">
       {rows.map((row) => (
         <div key={row.key} className="grid gap-2 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm md:grid-cols-4">
-          {row.cells.map((cell) => (
-            <span key={cell}>{cell}</span>
+          {row.cells.map((cell, index) => (
+            <span key={`${row.key}-${index}`}>{cell}</span>
           ))}
         </div>
       ))}

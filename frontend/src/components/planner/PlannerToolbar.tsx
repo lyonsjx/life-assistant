@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronLeft, ChevronRight, Clock3, Loader2, Plus, RefreshCw, Settings2, TriangleAlert } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Clock3, Loader2, Plus, RefreshCw, SearchCheck, Settings2, TriangleAlert } from "lucide-react";
 
 import { Button } from "../ui";
 import { PlannerMoreMenu } from "./PlannerMoreMenu";
@@ -96,6 +96,12 @@ export function PlannerToolbar({
           </Button>
           <Button variant="primary" icon={<Plus className="h-4 w-4" aria-hidden="true" />} onClick={onNewRequest}>
             New
+          </Button>
+          <Button icon={<SearchCheck className="h-4 w-4" aria-hidden="true" />} onClick={onOpenRequests}>
+            Requests{pendingRequestCount ? ` (${pendingRequestCount})` : ""}
+          </Button>
+          <Button icon={<TriangleAlert className="h-4 w-4" aria-hidden="true" />} onClick={onOpenConflicts}>
+            Conflicts{conflictCount ? ` (${conflictCount})` : ""}
           </Button>
           <Button icon={isRunningScheduler ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />} disabled={isRunningScheduler} onClick={onProcessPending}>
             Process Pending

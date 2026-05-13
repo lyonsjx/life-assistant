@@ -16,6 +16,8 @@ DEFAULT_ALLOWED_ORIGINS = {
     "http://127.0.0.1:5173",
 }
 
+LOCAL_DEV_ORIGIN_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
 
 def detected_lan_ip() -> str | None:
     try:
@@ -57,6 +59,16 @@ def origin_host(origin: str) -> str | None:
         return None
 
 
+def origin_is_local_dev(origin: str) -> bool:
+    if is_production():
+        return False
+    try:
+        parsed = urlparse(origin)
+    except Exception:
+        return False
+    return parsed.scheme == "http" and (parsed.hostname or "") in LOCAL_DEV_ORIGIN_HOSTS
+
+
 def origin_is_in_trusted_network(origin: str, networks: list[TrustedNetwork]) -> bool:
     host = origin_host(origin)
     if not host:
@@ -80,6 +92,8 @@ def origin_is_allowed(session: Session, origin: str | None, *, auth_enabled: boo
     clean = origin.rstrip("/")
     if is_production() and clean == "*":
         return False
+    if origin_is_local_dev(clean):
+        return True
     if clean in DEFAULT_ALLOWED_ORIGINS or clean in configured_allowed_origins(session):
         return True
     if clean == "*":

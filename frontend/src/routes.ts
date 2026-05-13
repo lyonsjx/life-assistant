@@ -39,6 +39,7 @@ export type AppView =
 
 export type NavGroupKey = "home" | "life" | "intelligence" | "system";
 export type MealsRouteView = "dashboard" | "recipes" | "plan" | "grocery" | "pantry" | "shopping" | "imports" | "prep";
+export type SettingsRouteView = "dashboard" | "security" | "backups" | "calendar";
 
 export type RouteMeta = {
   key: string;
@@ -56,6 +57,7 @@ export type RouteMeta = {
   showInCommandPalette?: boolean;
   aliases?: string[];
   mealsView?: MealsRouteView;
+  settingsView?: SettingsRouteView;
 };
 
 export const NAV_GROUPS: Array<{ key: NavGroupKey; label: string }> = [
@@ -69,7 +71,7 @@ export const ROUTES: RouteMeta[] = [
   { key: "today", path: "/today", label: "Today", view: "today", module: "core", icon: ListTodo, group: "home", breadcrumbLabel: "Today", showInDesktopNav: true, showInCommandPalette: true, aliases: ["/"] },
   { key: "planner", path: "/planner", label: "Planner", view: "planner", module: "planner", icon: CalendarDays, group: "home", breadcrumbLabel: "Planner", showInDesktopNav: true, showInCommandPalette: true },
   { key: "weekly-review", path: "/weekly-review", label: "Weekly Review", view: "review", module: "review", icon: FileText, group: "home", breadcrumbLabel: "Weekly Review", showInDesktopNav: true, showInCommandPalette: true, aliases: ["/review"] },
-  { key: "review-queue", path: "/review/queue", label: "Review Queue", view: "review", module: "review", icon: ShieldCheck, group: "home", breadcrumbLabel: "Review Queue", showInCommandPalette: true },
+  { key: "review-queue", path: "/review/queue", label: "Review Queue", view: "review", module: "review", icon: ShieldCheck, group: "home", breadcrumbLabel: "Review Queue", showInCommandPalette: true, aliases: ["/core/review"] },
   { key: "inbox", path: "/inbox", label: "Inbox", view: "inbox", module: "core", icon: Inbox, group: "home", breadcrumbLabel: "Inbox", showInDesktopNav: true, showInCommandPalette: true },
   { key: "habits", path: "/habits", label: "Habits", view: "habits", module: "core", icon: ShieldCheck, group: "home", breadcrumbLabel: "Habits", showInDesktopNav: true, showInCommandPalette: true },
 
@@ -88,7 +90,8 @@ export const ROUTES: RouteMeta[] = [
   { key: "reminders", path: "/reminders", label: "Reminders", view: "reminders", module: "reminders", moduleKey: "reminders", icon: Bell, group: "system", breadcrumbLabel: "Reminders", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true },
   { key: "calendar", path: "/calendar", label: "Calendar", view: "calendar", module: "calendar", moduleKey: "calendar", icon: CalendarCheck, group: "system", breadcrumbLabel: "Calendar", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true, aliases: ["/settings/calendar"] },
   { key: "settings", path: "/settings", label: "Settings", view: "settings", module: "settings", icon: Settings, group: "system", breadcrumbLabel: "Settings", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true },
-  { key: "backup-restore", path: "/system/backups", label: "Backup/Restore", view: "system", module: "system", moduleKey: "backups", icon: ShieldCheck, group: "system", breadcrumbLabel: "Backup/Restore", showInMobileMore: true, showInCommandPalette: true },
+  { key: "security-settings", path: "/security/settings", label: "Security Settings", view: "settings", module: "settings", icon: ShieldCheck, group: "system", breadcrumbLabel: "Security Settings", showInCommandPalette: true, settingsView: "security", aliases: ["/settings/security"] },
+  { key: "backup-restore", path: "/system/backups", label: "Backup/Restore", view: "system", module: "system", moduleKey: "backups", icon: ShieldCheck, group: "system", breadcrumbLabel: "Backup/Restore", showInMobileMore: true, showInCommandPalette: true, aliases: ["/backups"] },
   { key: "system", path: "/system", label: "System", view: "system", module: "system", icon: ShieldCheck, group: "system", breadcrumbLabel: "System", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true },
 ];
 

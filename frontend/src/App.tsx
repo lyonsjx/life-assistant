@@ -2407,6 +2407,7 @@ function AppContent() {
           <CalendarSettings onAfterSync={loadData} />
         ) : activeView === "settings" ? (
           <SettingsSection
+            initialTab={activeRoute?.settingsView ?? "dashboard"}
             onModulesChange={(modules) => {
               setModuleSettings(modules);
             }}
