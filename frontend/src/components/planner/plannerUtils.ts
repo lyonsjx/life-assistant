@@ -99,6 +99,7 @@ export function categoryClass(category: string | null | undefined) {
   if (value === "reminders" || value === "reminder") return "planner-event-reminders";
   if (value === "review") return "planner-event-review";
   if (value === "sleep") return "planner-event-sleep";
+  if (value === "calendar" || value === "google_calendar") return "planner-event-calendar";
   return "planner-event-other";
 }
 

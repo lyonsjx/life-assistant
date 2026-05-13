@@ -25,6 +25,7 @@ from ..models import (
 )
 from .google_busy_import import import_google_busy_events
 from .google_client import GoogleCalendarClient
+from .google_event_import import import_busy_event_as_time_block
 from .google_oauth import (
     build_authorization_url,
     decrypt_token,
@@ -284,3 +285,13 @@ def list_google_busy_events(session: Session = Depends(get_session)) -> list[Goo
             .limit(200)
         ).all()
     )
+
+
+@router.post("/busy-events/{busy_event_id}/import-time-block", response_model=TimeBlockRead)
+def import_google_busy_event_to_planner(busy_event_id: int, session: Session = Depends(get_session)) -> TimeBlock:
+    try:
+        return import_busy_event_as_time_block(session, busy_event_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

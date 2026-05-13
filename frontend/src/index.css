@@ -242,6 +242,13 @@ textarea {
   color: #ffffff;
 }
 
+.planner-event-calendar,
+.planner-legend-calendar {
+  background: #0891b2;
+  border-color: #0e7490;
+  color: #ffffff;
+}
+
 .planner-event-other {
   background: #64748b;
   border-color: #475569;

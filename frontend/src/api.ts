@@ -1040,6 +1040,12 @@ export function getGoogleBusyEvents(): Promise<GoogleBusyEvent[]> {
   return request<GoogleBusyEvent[]>("/calendar/google/busy-events");
 }
 
+export function importGoogleBusyEventAsTimeBlock(busyEventId: number): Promise<TimeBlock> {
+  return request<TimeBlock>(`/calendar/google/busy-events/${busyEventId}/import-time-block`, {
+    method: "POST",
+  });
+}
+
 export function fixGoogleLifeAssistantCalendar(): Promise<CalendarIntegration> {
   return request<CalendarIntegration>("/calendar/google/fix-calendar", {
     method: "POST",

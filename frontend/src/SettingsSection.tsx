@@ -120,7 +120,7 @@ const moduleDescriptions: Record<string, string> = {
   planner: "Schedule generation, time blocks, conflicts, and schedule requests.",
   tasks: "Tasks, inbox, habits, actions, and review queue basics.",
   reminders: "Local in-app reminders, snooze, digests, and reminder rules.",
-  calendar: "One-way Google Calendar sync for selected Planner blocks.",
+  calendar: "Google Calendar display sync plus optional import of external events into Planner.",
   meals: "Recipes, meal plans, grocery lists, pantry, shopping, and meal prep.",
   housework: "Rooms, cleaning jobs, supplies, and local photo storage.",
   finance: "Manual finance tracking, bills, budgets, and local file imports.",
@@ -548,7 +548,7 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
           ) : activeTab === "load" ? (
             <SimpleList title="Category Load Limits" rows={loadLimits.map((item) => ({ title: item.category, meta: `${item.max_minutes_per_day ?? "-"} min/day, ${item.max_minutes_per_week ?? "-"} min/week` }))} />
           ) : activeTab === "calendar" ? (
-            <SettingsLanding title="Calendar Settings" copy="Google Calendar remains optional. Life Assistant stays the source of truth and syncs selected Planner TimeBlocks to the dedicated Life Assistant calendar." action="Open Calendar Settings" onAction={openCalendar} />
+            <SettingsLanding title="Calendar Settings" copy="Google Calendar remains optional. Life Assistant stays the source of truth, syncs selected Planner TimeBlocks to a dedicated calendar, and can import selected external events into Planner." action="Open Calendar Settings" onAction={openCalendar} />
           ) : activeTab === "finance" ? (
             <SettingsLanding title="Finance Settings" copy={`Finance inbox: ${dataSummary?.finance_import_folder ?? "not configured"}. Imports stay local and only process files you manually download.`} />
           ) : activeTab === "meals" ? (

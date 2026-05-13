@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { CalendarCheck, ExternalLink, Loader2, RefreshCw, Unplug } from "lucide-react";
+import { CalendarCheck, CalendarPlus, ExternalLink, Loader2, RefreshCw, Unplug } from "lucide-react";
 
 import {
   disconnectGoogleCalendar,
@@ -9,6 +9,7 @@ import {
   getGoogleCalendarConnectUrl,
   getGoogleCalendarStatus,
   getGoogleCalendarSyncLog,
+  importGoogleBusyEventAsTimeBlock,
   importGoogleBusyEvents,
   syncGoogleCalendar,
 } from "./api";
@@ -103,6 +104,21 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
     }
   }
 
+  async function handleImportBusyEventToPlanner(event: GoogleBusyEvent) {
+    if (!window.confirm(`Add "${event.summary ?? "Google calendar event"}" to Planner as a fixed TimeBlock? It will not be synced back to Google automatically.`)) return;
+    setIsSaving(true);
+    setError(null);
+    try {
+      await importGoogleBusyEventAsTimeBlock(event.id);
+      await loadCalendar();
+      await onAfterSync?.();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to add Google event to Planner");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
   async function handleFixCalendar() {
     setIsSaving(true);
     setError(null);
@@ -130,6 +146,15 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
 
   const integration = status?.integration ?? null;
   const connected = integration?.status === "connected";
+  const importedBusyEventBlocks = useMemo(() => {
+    const imported = new Map<string, number>();
+    syncLog.forEach((row) => {
+      if (row.sync_direction === "google_to_app" && ["imported", "active"].includes(row.status)) {
+        imported.set(`${row.google_calendar_id}:${row.google_event_id}`, row.local_object_id);
+      }
+    });
+    return imported;
+  }, [syncLog]);
 
   return (
     <section className="grid gap-6">
@@ -137,7 +162,9 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 className="text-xl font-semibold">Google Calendar</h2>
-            <p className="mt-1 text-sm text-stone-500">One-way sync from Life Assistant to a dedicated Google Calendar.</p>
+            <p className="mt-1 text-sm text-stone-500">
+              Life Assistant can push selected Planner blocks to its own Google Calendar, import external events as busy time, and add selected external events to Planner.
+            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button type="button" className={buttonClass} onClick={handleConnect} disabled={isSaving}>
@@ -183,7 +210,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
         <Metric label="Life Assistant calendar ID" value={integration?.life_assistant_calendar_id ?? "Not created"} />
         <Metric label="Busy events" value={String(busyEvents.length)} />
         <Metric label="Token expiry" value={formatDateTime(integration?.token_expiry ?? null)} />
-        <Metric label="App sync target" value="Life Assistant only" />
+        <Metric label="App sync target" value="Life Assistant calendar only" />
       </section>
 
       {integration?.last_error ? (
@@ -255,18 +282,37 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
 
       <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
         <h3 className="mb-4 text-lg font-semibold">Imported Busy Events</h3>
+        <p className="mb-4 text-sm text-stone-600">
+          Busy events are read-only until you choose one to add to Planner. Imported events become fixed TimeBlocks and are not pushed back to Google automatically.
+        </p>
         {busyEvents.length === 0 ? (
           <EmptyState title="No external Google busy events imported yet." description="Use Import Busy Events after connecting Google Calendar." className="py-5" />
         ) : (
           <div className="grid gap-3">
-            {busyEvents.slice(0, 8).map((event) => (
-              <div key={event.id} className="rounded-md border border-stone-200 bg-stone-50 px-3 py-2">
-                <p className="font-medium text-slate-900">{event.summary ?? "Busy"}</p>
-                <p className="mt-1 text-sm text-stone-500">
-                  {event.calendar_name ?? event.google_calendar_id} - {formatDateTime(event.start_time)} - {event.transparency}
-                </p>
-              </div>
-            ))}
+            {busyEvents.slice(0, 8).map((event) => {
+              const importedBlockId = importedBusyEventBlocks.get(`${event.google_calendar_id}:${event.google_event_id}`);
+              const cannotImport = event.transparency === "transparent" || event.status === "cancelled";
+              return (
+                <div key={event.id} className="flex flex-col gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="font-medium text-slate-900">{event.summary ?? "Busy"}</p>
+                    <p className="mt-1 text-sm text-stone-500">
+                      {event.calendar_name ?? event.google_calendar_id} - {formatDateTime(event.start_time)} - {event.transparency}
+                    </p>
+                    {importedBlockId ? <p className="mt-1 text-sm font-semibold text-cyan-800">Added to Planner as TimeBlock #{importedBlockId}</p> : null}
+                  </div>
+                  <button
+                    type="button"
+                    className={secondaryButtonClass}
+                    disabled={isSaving || Boolean(importedBlockId) || cannotImport}
+                    onClick={() => void handleImportBusyEventToPlanner(event)}
+                  >
+                    <CalendarPlus className="h-4 w-4" aria-hidden="true" />
+                    {importedBlockId ? "Added" : "Add to Planner"}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

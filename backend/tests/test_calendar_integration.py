@@ -9,6 +9,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.calendar_integrations.event_mapping import time_block_to_google_event
 from app.calendar_integrations.google_busy_import import import_google_busy_events
+from app.calendar_integrations.google_event_import import import_busy_event_as_time_block
 from app.calendar_integrations.google_oauth import decrypt_token, encrypt_token
 from app.calendar_integrations.google_sync import delete_google_event_for_time_block, sync_selected_time_blocks, sync_time_block_to_google
 from app.models import CalendarIntegration, CalendarSyncMapping, GoogleBusyEvent, ReviewItem, ScheduleConflict, SystemLog, TimeBlock
@@ -304,6 +305,59 @@ def test_busy_event_import_stores_google_busy_event(session: Session) -> None:
     assert result.imported == 1
     assert saved is not None
     assert saved.summary == "External appointment"
+
+
+def test_busy_event_can_be_imported_as_fixed_time_block(session: Session) -> None:
+    fake_client = FakeGoogleCalendarClient(events_payload=google_event_payload())
+    import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+    saved = session.exec(select(GoogleBusyEvent).where(GoogleBusyEvent.google_event_id == "busy-1")).one()
+
+    block = import_busy_event_as_time_block(session, saved.id or 0)
+
+    assert block.title == "External appointment"
+    assert block.category == "calendar"
+    assert block.date == date(2026, 5, 11)
+    assert block.start_time == time(18, 30)
+    assert block.end_time == time(19, 30)
+    assert block.rigidity == "fixed"
+    assert block.source_type == "google_calendar"
+    assert block.source_id == saved.id
+    assert block.sync_to_google_calendar is False
+    assert block.google_sync_status == "imported"
+    mapping = session.exec(select(CalendarSyncMapping).where(CalendarSyncMapping.local_object_id == block.id)).one()
+    assert mapping.sync_direction == "google_to_app"
+    assert mapping.status == "imported"
+    assert mapping.google_event_id == "busy-1"
+
+
+def test_busy_event_import_to_time_block_is_idempotent(session: Session) -> None:
+    fake_client = FakeGoogleCalendarClient(events_payload=google_event_payload())
+    import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+    saved = session.exec(select(GoogleBusyEvent).where(GoogleBusyEvent.google_event_id == "busy-1")).one()
+
+    first = import_busy_event_as_time_block(session, saved.id or 0)
+    second = import_busy_event_as_time_block(session, saved.id or 0)
+
+    assert first.id == second.id
+    blocks = session.exec(select(TimeBlock).where(TimeBlock.source_type == "google_calendar")).all()
+    assert len(blocks) == 1
+
+
+def test_life_assistant_google_calendar_event_cannot_import_back_to_planner(session: Session) -> None:
+    busy_event = GoogleBusyEvent(
+        google_calendar_id="life-calendar",
+        google_event_id="app-event-1",
+        calendar_name="Life Assistant",
+        summary="Already local",
+        start_time=datetime(2026, 5, 11, 18, 0, tzinfo=timezone.utc),
+        end_time=datetime(2026, 5, 11, 19, 0, tzinfo=timezone.utc),
+    )
+    session.add(busy_event)
+    session.commit()
+    session.refresh(busy_event)
+
+    with pytest.raises(ValueError, match="cannot be imported back"):
+        import_busy_event_as_time_block(session, busy_event.id or 0)
 
 
 def test_busy_event_overlap_creates_schedule_conflict(session: Session) -> None:
