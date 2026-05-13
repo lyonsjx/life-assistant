@@ -572,3 +572,12 @@ Changes applied:
 
 Remaining friction:
 - Individual item actions are clearer than before, but the Review Queue still needs source-specific recommended actions for common issue types.
+
+## Follow-Up Sweep Notes - Meal Scheduling Feedback
+
+Changes applied:
+- Shopping and meal prep schedule-request buttons now show a success message explaining that a Schedule Request was created.
+- The success message tells the user to open Planner and run Process Pending when they want the request placed.
+
+Remaining friction:
+- Meal scheduling still depends on the Planner queue, so future UI should link directly to the relevant pending request after creation.

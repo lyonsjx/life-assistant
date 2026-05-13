@@ -558,6 +558,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
 
   async function loadRecipeImportData(options: { showError?: boolean } = {}) {
@@ -1555,9 +1556,12 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
 
   async function requestShoppingSchedule(tripId: number) {
     setIsSaving(true);
+    setError(null);
+    setMessage(null);
     try {
       await requestShoppingTripSchedule(tripId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+      setMessage("Shopping schedule request created. Open Planner and run Process Pending when you want it placed.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to request shopping schedule"));
     } finally {
@@ -1593,9 +1597,12 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
 
   async function requestPrepSchedule(sessionId: number) {
     setIsSaving(true);
+    setError(null);
+    setMessage(null);
     try {
       await requestMealPrepSchedule(sessionId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+      setMessage("Meal prep schedule request created. Open Planner and run Process Pending when you want it placed.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to request meal prep schedule"));
     } finally {
@@ -1668,6 +1675,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
             </>
           }
         />
+      ) : null}
+      {message && !error ? (
+        <div className="inline-flex w-fit rounded-md border border-emerald-100 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900" role="status" aria-live="polite">
+          {message}
+        </div>
       ) : null}
 
       {view === "dashboard" ? (
