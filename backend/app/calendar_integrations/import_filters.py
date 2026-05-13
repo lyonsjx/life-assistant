@@ -45,11 +45,14 @@ def google_event_allowed_by_import_filters(
     Calendars without matching filters are unrestricted. Once a calendar has one
     or more filters, an event title must match at least one filter.
     """
+    normalized_summary = _normalize(summary)
+    if normalized_summary == "private event" or normalized_summary.startswith("private event:"):
+        return False, "Private Google Calendar placeholder events are not imported as Planner blocks."
+
     filters = matching_calendar_filters(session, calendar_id=calendar_id, calendar_name=calendar_name)
     if not filters:
         return True, None
 
-    normalized_summary = _normalize(summary)
     for import_filter in filters:
         needle = _normalize(import_filter.title_contains)
         if needle and needle in normalized_summary:

@@ -311,6 +311,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
           <h3 className="text-lg font-semibold">Calendar Import Filters</h3>
           <p className="text-sm text-stone-600">
             Limit noisy shared calendars before they become Planner blocks. Calendars without filters still import normally. If a calendar has a filter, only matching event titles are pulled in.
+            Google private placeholder events are filtered automatically.
           </p>
         </div>
         <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_1fr_auto] lg:items-end">
