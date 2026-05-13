@@ -45,7 +45,7 @@ import {
   updateUserProfile,
 } from "./api";
 import { FormField, fieldDescribedBy } from "./components/forms";
-import { Button, ErrorState, LoadingState, PageHeader, RetryButton } from "./components/ui";
+import { Button, ErrorState, LoadingState, PageHeader, RetryButton, useConfirmDialog } from "./components/ui";
 import type {
   BackupSettings,
   AllowedOrigin,
@@ -155,6 +155,7 @@ function timeValue(value: string) {
 }
 
 export default function SettingsSection({ onModulesChange, openSystem, openCalendar, initialTab = "dashboard" }: Props) {
+  const { confirm, confirmationDialog } = useConfirmDialog();
   const [activeTab, setActiveTab] = useState<SettingsView>(initialTab);
   const [setup, setSetup] = useState<SetupStatusSummary | null>(null);
   const [onboarding, setOnboarding] = useState<OnboardingPayload | null>(null);
@@ -297,6 +298,7 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
       const next = modules.map((item) => (item.id === updated.id ? updated : item));
       setModules(next);
       onModulesChange?.(next);
+      setMessage(`${updated.module_key.replace("_", " ")} is now ${updated.enabled ? "enabled" : "hidden from navigation"}. Existing data was not deleted.`);
       await loadSettings();
     });
   }
@@ -305,6 +307,7 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
     await withJob(`flag-${flag.id}`, async () => {
       const updated = await updateFeatureFlag(flag.id, { enabled: !flag.enabled });
       setFlags((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      setMessage(`${updated.key} is now ${updated.enabled ? "enabled" : "disabled"}.`);
     });
   }
 
@@ -329,6 +332,14 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
   }
 
   async function handleToggleLocalNetwork(enabled: boolean) {
+    if (enabled) {
+      const confirmed = await confirm({
+        title: "Enable local network access?",
+        description: "Only enable this on a trusted network. This does not open firewall ports or make the app public, but it does allow other devices on the network to reach the backend when it is bound to the LAN.",
+        confirmLabel: "Enable LAN access",
+      });
+      if (!confirmed) return;
+    }
     await withJob("local-network", async () => {
       const updated = await updateLocalNetworkSettings({ local_network_access_enabled: enabled });
       setLocalNetwork(updated);
@@ -367,6 +378,15 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
   }
 
   async function handleOnboardingAction(action: "start" | "complete-step" | "skip-step" | "complete" | "reset") {
+    if (action === "reset") {
+      const confirmed = await confirm({
+        title: "Reset onboarding progress?",
+        description: "This resets setup progress and step statuses only. It does not delete module data, settings, recipes, finance data, calendar data, or backups.",
+        confirmLabel: "Reset progress",
+        destructive: true,
+      });
+      if (!confirmed) return;
+    }
     await withJob(`onboarding-${action}`, async () => {
       if (action === "start") await startOnboarding();
       if (action === "complete-step" && currentStep) await completeOnboardingStep({ step_key: currentStep.step_key });
@@ -375,11 +395,23 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
       if (action === "reset") await resetOnboarding();
       setOnboarding(await getOnboarding());
       setSetup(await getSetupChecks());
+      setMessage(
+        action === "reset"
+          ? "Onboarding progress reset. Your app data was not deleted."
+          : action === "complete"
+            ? "Onboarding marked complete."
+            : action === "skip-step"
+              ? "Optional setup step skipped."
+              : action === "complete-step"
+                ? "Setup step marked complete."
+                : "Onboarding started.",
+      );
     });
   }
 
   return (
     <div className="grid gap-6">
+      {confirmationDialog}
       {error ? <ErrorState title="Settings need attention" message={error} actions={<RetryButton onRetry={() => void loadSettings()} isLoading={isLoading} />} /> : null}
       {message ? <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{message}</div> : null}
       {isLoading ? <LoadingState label="Loading settings and setup status" /> : null}
@@ -664,7 +696,26 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
                     {allowedOrigins.map((origin) => (
                       <div key={origin.id} className="flex items-center justify-between gap-2 rounded-md border border-stone-200 bg-white px-3 py-2 text-sm">
                         <span className="break-all">{origin.origin}</span>
-                        <button type="button" className="font-semibold text-rose-700" onClick={() => void withJob(`origin-${origin.id}`, async () => { await deleteAllowedOrigin(origin.id); setAllowedOrigins(await getAllowedOrigins()); })}>Remove</button>
+                        <button
+                          type="button"
+                          className="font-semibold text-rose-700"
+                          onClick={() => void (async () => {
+                            const confirmed = await confirm({
+                              title: "Remove allowed origin?",
+                              description: `${origin.origin} will no longer be allowed to call the backend. This can sign out or break access for that frontend URL.`,
+                              confirmLabel: "Remove origin",
+                              destructive: true,
+                            });
+                            if (!confirmed) return;
+                            await withJob(`origin-${origin.id}`, async () => {
+                              await deleteAllowedOrigin(origin.id);
+                              setAllowedOrigins(await getAllowedOrigins());
+                              setMessage("Allowed origin removed.");
+                            });
+                          })()}
+                        >
+                          Remove
+                        </button>
                       </div>
                     ))}
                   </div>
@@ -676,13 +727,53 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
                       <div key={session.id} className="rounded-md border border-stone-200 bg-white px-3 py-2 text-sm">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold">{session.device_name ?? "Unknown device"}{session.current ? " (current)" : ""}</span>
-                          {!session.revoked_at ? <button type="button" className="text-rose-700" onClick={() => void withJob(`session-${session.id}`, async () => { await revokeAuthSession(session.id); setAuthSessions(await getAuthSessions()); })}>Revoke</button> : <span className="text-stone-400">revoked</span>}
+                          {!session.revoked_at ? (
+                            <button
+                              type="button"
+                              className="text-rose-700"
+                              onClick={() => void (async () => {
+                                const confirmed = await confirm({
+                                  title: "Revoke this session?",
+                                  description: `${session.device_name ?? "This device"} will need to log in again. Current app data is not deleted.`,
+                                  confirmLabel: "Revoke session",
+                                  destructive: true,
+                                });
+                                if (!confirmed) return;
+                                await withJob(`session-${session.id}`, async () => {
+                                  await revokeAuthSession(session.id);
+                                  setAuthSessions(await getAuthSessions());
+                                  setMessage("Session revoked.");
+                                });
+                              })()}
+                            >
+                              Revoke
+                            </button>
+                          ) : <span className="text-stone-400">revoked</span>}
                         </div>
                         <p className="mt-1 text-xs text-stone-500">{session.ip_address ?? "unknown IP"} - expires {formatDateTime(session.expires_at)}</p>
                       </div>
                     ))}
                   </div>
-                  <button type="button" className="mt-3 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void withJob("revoke-others", async () => { await revokeOtherAuthSessions(); setAuthSessions(await getAuthSessions()); })}>Revoke Other Sessions</button>
+                  <button
+                    type="button"
+                    className="mt-3 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700"
+                    onClick={() => void (async () => {
+                      const confirmed = await confirm({
+                        title: "Revoke other sessions?",
+                        description: "Every other logged-in device will need to log in again. Your current session stays active.",
+                        confirmLabel: "Revoke other sessions",
+                        destructive: true,
+                      });
+                      if (!confirmed) return;
+                      await withJob("revoke-others", async () => {
+                        await revokeOtherAuthSessions();
+                        setAuthSessions(await getAuthSessions());
+                        setMessage("Other sessions revoked.");
+                      });
+                    })()}
+                  >
+                    Revoke Other Sessions
+                  </button>
                   <div className="mt-4 grid gap-2">
                     {loginAttempts.filter((attempt) => !attempt.success).slice(0, 3).map((attempt) => (
                       <p key={attempt.id} className="rounded-md border border-rose-100 bg-rose-50 px-3 py-2 text-xs text-rose-800">{attempt.username} failed from {attempt.ip_address ?? "unknown IP"} at {formatDateTime(attempt.created_at)}</p>

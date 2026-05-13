@@ -629,3 +629,14 @@ Changes applied:
 
 Remaining friction:
 - Command parameter forms are intentionally minimal. Some commands still need richer parameter pickers later, such as choosing a meal plan by name instead of ID.
+
+## Follow-Up Sweep Notes - Settings Safety
+
+Changes applied:
+- Enabling local network access now requires an explicit confirmation with the trusted-network warning.
+- Resetting onboarding now confirms that only setup progress changes and app data is not deleted.
+- Removing allowed origins and revoking sessions now use confirmation dialogs and success feedback.
+- Module toggles and feature flag changes now show clear success messages, including that disabling a module hides it from navigation without deleting data.
+
+Remaining friction:
+- Settings still has many tabs. The grouped navigation helps, but future work should split advanced security/developer controls into a less prominent advanced area.
