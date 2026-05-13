@@ -529,7 +529,21 @@ export type GoogleBusyImportResult = {
   full_sync: boolean;
   errors: string[];
   busy_events: GoogleBusyEvent[];
+  calendars: {
+    calendar_id: string;
+    calendar_name: string;
+    access_role?: string | null;
+    hidden?: boolean;
+    selected?: boolean | null;
+    imported: number;
+    updated: number;
+    cancelled: number;
+    skipped: number;
+    errors: string[];
+  }[];
 };
+
+export type GoogleCalendarImportSummary = GoogleBusyImportResult["calendars"][number];
 
 export type GooglePlannerImportResult = {
   imported: number;
@@ -537,6 +551,7 @@ export type GooglePlannerImportResult = {
   skipped: number;
   errors: string[];
   time_blocks: TimeBlock[];
+  calendars: GoogleCalendarImportSummary[];
 };
 
 export type DailyPlan = {

@@ -24,6 +24,7 @@ class FakeGoogleCalendarClient:
         missing_update: bool = False,
         missing_delete: bool = False,
         events_payload: dict | None = None,
+        events_pages: dict[str | None, dict] | None = None,
         sync_token_error_once: bool = False,
         calendars: list[dict] | None = None,
         fail_event_calendar_ids: set[str] | None = None,
@@ -32,10 +33,12 @@ class FakeGoogleCalendarClient:
         self.missing_update = missing_update
         self.missing_delete = missing_delete
         self.events_payload = events_payload or {"items": [], "nextSyncToken": "sync-next"}
+        self.events_pages = events_pages
         self.sync_token_error_once = sync_token_error_once
         self.calendars = calendars
         self.fail_event_calendar_ids = fail_event_calendar_ids or set()
         self.list_event_calls: list[tuple[str, str | None]] = []
+        self.list_event_page_calls: list[tuple[str, str | None, str | None]] = []
         self.created: list[dict] = []
         self.updated: list[tuple[str, str, dict]] = []
         self.deleted: list[tuple[str, str]] = []
@@ -80,13 +83,17 @@ class FakeGoogleCalendarClient:
         time_min: datetime | None = None,
         time_max: datetime | None = None,
         sync_token: str | None = None,
+        page_token: str | None = None,
     ) -> dict:
         self.list_event_calls.append((calendar_id, sync_token))
+        self.list_event_page_calls.append((calendar_id, sync_token, page_token))
         if calendar_id in self.fail_event_calendar_ids:
             raise RuntimeError('{"error": {"code": 404, "message": "Not Found"}}')
         if sync_token and self.sync_token_error_once:
             self.sync_token_error_once = False
             raise RuntimeError("410 Gone")
+        if self.events_pages is not None:
+            return self.events_pages[page_token]
         return self.events_payload
 
 
@@ -158,6 +165,25 @@ def test_google_client_url_encodes_calendar_ids(session: Session) -> None:
     assert "%23" in url
     assert "%40" in url
     assert "#holiday" not in url
+
+
+def test_google_client_lists_hidden_paginated_calendars() -> None:
+    client = GoogleCalendarClient("access-token")
+    calls: list[dict] = []
+
+    def fake_request(method: str, url: str, **kwargs: object) -> dict:
+        calls.append(kwargs.get("params") or {})
+        if len(calls) == 1:
+            return {"items": [{"id": "primary"}], "nextPageToken": "page-2"}
+        return {"items": [{"id": "hidden", "hidden": True}]}
+
+    client._request = fake_request  # type: ignore[method-assign]
+
+    calendars = client.list_calendars()
+
+    assert [calendar["id"] for calendar in calendars] == ["primary", "hidden"]
+    assert calls[0]["showHidden"] == "true"
+    assert calls[1]["pageToken"] == "page-2"
 
 
 def test_google_token_decrypts_legacy_client_secret_after_stable_key_added(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -332,6 +358,21 @@ def google_event_payload(*, transparency: str = "opaque", event_id: str = "busy-
     }
 
 
+def google_all_day_event_payload() -> dict:
+    return {
+        "items": [
+            {
+                "id": "all-day-1",
+                "summary": "All-day thing",
+                "status": "confirmed",
+                "start": {"date": "2026-05-11"},
+                "end": {"date": "2026-05-12"},
+            }
+        ],
+        "nextSyncToken": "sync-next",
+    }
+
+
 def test_busy_event_import_stores_google_busy_event(session: Session) -> None:
     fake_client = FakeGoogleCalendarClient(events_payload=google_event_payload())
 
@@ -341,6 +382,82 @@ def test_busy_event_import_stores_google_busy_event(session: Session) -> None:
     assert result.imported == 1
     assert saved is not None
     assert saved.summary == "External appointment"
+
+
+def test_busy_import_paginates_calendar_events(session: Session) -> None:
+    pages = {
+        None: {
+            "items": [
+                {
+                    "id": "page-1-event",
+                    "summary": "First page",
+                    "status": "confirmed",
+                    "start": {"dateTime": "2026-05-11T10:00:00-04:00"},
+                    "end": {"dateTime": "2026-05-11T11:00:00-04:00"},
+                }
+            ],
+            "nextPageToken": "page-2",
+        },
+        "page-2": {
+            "items": [
+                {
+                    "id": "page-2-event",
+                    "summary": "Second page",
+                    "status": "confirmed",
+                    "start": {"dateTime": "2026-05-11T12:00:00-04:00"},
+                    "end": {"dateTime": "2026-05-11T13:00:00-04:00"},
+                }
+            ],
+            "nextSyncToken": "sync-next",
+        },
+    }
+    fake_client = FakeGoogleCalendarClient(events_pages=pages)
+
+    result = import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+
+    assert result.imported == 2
+    assert fake_client.list_event_page_calls == [("primary", None, None), ("primary", None, "page-2")]
+    assert result.calendars[0]["imported"] == 2
+
+
+def test_all_day_google_event_keeps_calendar_date(session: Session) -> None:
+    fake_client = FakeGoogleCalendarClient(events_payload=google_all_day_event_payload())
+    import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+    saved = session.exec(select(GoogleBusyEvent).where(GoogleBusyEvent.google_event_id == "all-day-1")).one()
+
+    block = import_busy_event_as_time_block(session, saved.id or 0)
+
+    assert block.date == date(2026, 5, 11)
+    assert block.start_time == time(0, 0)
+    assert block.end_time == time(23, 59)
+
+
+def test_missing_google_summary_uses_calendar_name_fallback(session: Session) -> None:
+    fake_client = FakeGoogleCalendarClient(
+        calendars=[
+            {"id": "primary", "summary": "Personal"},
+            {"id": "life-calendar", "summary": "Life Assistant"},
+        ],
+        events_payload={
+            "items": [
+                {
+                    "id": "private-1",
+                    "status": "confirmed",
+                    "visibility": "private",
+                    "start": {"dateTime": "2026-05-11T15:00:00-04:00"},
+                    "end": {"dateTime": "2026-05-11T16:00:00-04:00"},
+                }
+            ],
+            "nextSyncToken": "sync-next",
+        },
+    )
+
+    import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+    saved = session.exec(select(GoogleBusyEvent).where(GoogleBusyEvent.google_event_id == "private-1")).one()
+    block = import_busy_event_as_time_block(session, saved.id or 0)
+
+    assert saved.summary == "Private event: Personal"
+    assert block.title == "Private event: Personal"
 
 
 def test_busy_event_can_be_imported_as_fixed_time_block(session: Session) -> None:

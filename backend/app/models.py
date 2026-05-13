@@ -586,6 +586,7 @@ class GoogleBusyImportResult(SQLModel):
     full_sync: bool = False
     errors: list[str] = Field(default_factory=list)
     busy_events: list[GoogleBusyEventRead] = Field(default_factory=list)
+    calendars: list[dict] = Field(default_factory=list)
 
 
 class GooglePlannerImportResult(SQLModel):
@@ -594,6 +595,7 @@ class GooglePlannerImportResult(SQLModel):
     skipped: int = 0
     errors: list[str] = Field(default_factory=list)
     time_blocks: list[TimeBlockRead] = Field(default_factory=list)
+    calendars: list[dict] = Field(default_factory=list)
 
 
 class AvailabilityRule(ScheduleItemBase, table=True):

@@ -51,8 +51,17 @@ class GoogleCalendarClient:
         return self._request("GET", GOOGLE_USERINFO_URL)
 
     def list_calendars(self) -> list[dict]:
-        payload = self._request("GET", f"{GOOGLE_CALENDAR_API_BASE}/users/me/calendarList")
-        return list(payload.get("items", []))
+        calendars: list[dict] = []
+        page_token: str | None = None
+        while True:
+            params = {"showHidden": "true"}
+            if page_token:
+                params["pageToken"] = page_token
+            payload = self._request("GET", f"{GOOGLE_CALENDAR_API_BASE}/users/me/calendarList", params=params)
+            calendars.extend(payload.get("items", []))
+            page_token = payload.get("nextPageToken")
+            if not page_token:
+                return calendars
 
     def create_calendar(self, summary: str) -> dict:
         return self._request("POST", f"{GOOGLE_CALENDAR_API_BASE}/calendars", json={"summary": summary})
@@ -91,14 +100,19 @@ class GoogleCalendarClient:
         time_min: datetime | None = None,
         time_max: datetime | None = None,
         sync_token: str | None = None,
+        page_token: str | None = None,
     ) -> dict:
         params: dict[str, str] = {
+            "maxResults": "2500",
             "singleEvents": "true",
             "showDeleted": "true",
         }
+        if page_token:
+            params["pageToken"] = page_token
         if sync_token:
             params["syncToken"] = sync_token
         else:
+            params["orderBy"] = "startTime"
             if time_min is not None:
                 params["timeMin"] = time_min.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
             if time_max is not None:

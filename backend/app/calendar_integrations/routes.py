@@ -290,6 +290,7 @@ def import_google_external_events_to_planner(
     )
     planner_result = import_all_busy_events_as_time_blocks(session)
     planner_result.errors = [*busy_result.errors, *planner_result.errors]
+    planner_result.calendars = busy_result.calendars
     return planner_result
 
 

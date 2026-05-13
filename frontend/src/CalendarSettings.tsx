@@ -289,6 +289,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
               ))}
             </div>
           ) : null}
+          {plannerImportResult.calendars.length ? <CalendarImportSummaries calendars={plannerImportResult.calendars} /> : null}
         </section>
       ) : null}
 
@@ -304,6 +305,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
             {busyImportResult.full_sync ? <Pill>Full sync</Pill> : null}
             <Pill>Errors {busyImportResult.errors.length}</Pill>
           </div>
+          {busyImportResult.calendars.length ? <CalendarImportSummaries calendars={busyImportResult.calendars} /> : null}
         </section>
       ) : null}
 
@@ -369,6 +371,24 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
         )}
       </section>
     </section>
+  );
+}
+
+function CalendarImportSummaries({ calendars }: { calendars: GooglePlannerImportResult["calendars"] }) {
+  return (
+    <div className="mt-4 grid gap-2">
+      {calendars.map((calendar) => (
+        <div key={calendar.calendar_id} className="rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm">
+          <p className="font-semibold text-slate-900">{calendar.calendar_name}</p>
+          <p className="mt-1 text-stone-600">
+            Added {calendar.imported}, updated {calendar.updated}, cancelled {calendar.cancelled}, skipped {calendar.skipped}
+            {calendar.access_role ? ` - ${calendar.access_role}` : ""}
+            {calendar.hidden ? " - hidden" : ""}
+          </p>
+          {calendar.errors.length ? <p className="mt-1 text-rose-700">{calendar.errors[0]}</p> : null}
+        </div>
+      ))}
+    </div>
   );
 }
 
