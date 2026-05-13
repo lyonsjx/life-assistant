@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 from html.parser import HTMLParser
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from sqlmodel import Session, select
@@ -313,7 +313,11 @@ def parse_recipe_json(recipe_json: dict, source_url: str) -> dict:
     if isinstance(image, list):
         image = image[0] if image else None
     if isinstance(image, dict):
-        image = image.get("url")
+        image = image.get("url") or image.get("@id")
+    if isinstance(image, str):
+        image = urljoin(source_url, image)
+    else:
+        image = None
 
     return {
         "title": title or "Imported recipe",

@@ -285,6 +285,26 @@ function recipeImportItemSortRank(status: string) {
   return 4;
 }
 
+function RecipeThumbnail({ src, title, className = "" }: { src: string | null | undefined; title: string; className?: string }) {
+  if (!src) {
+    return (
+      <div className={`flex items-center justify-center rounded-md border border-stone-200 bg-stone-100 text-xs font-semibold text-stone-400 ${className}`}>
+        No image
+      </div>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt=""
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      className={`rounded-md bg-stone-100 object-cover ${className}`}
+      title={title}
+    />
+  );
+}
+
 function estimateRecipeYield(maxPages: number, run: RecipeSiteImportRun | null, items: RecipeBulkImportItem[]) {
   const validated = run?.recipe_urls_found ?? 0;
   const checked = items.filter((item) => ["previewed", "duplicate", "failed", "needs_review", "imported"].includes(item.status)).length;
@@ -1700,6 +1720,9 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
               <FormField id="meal-recipe-source-url" label="Source URL" optional helperText="Stored for attribution and duplicate detection.">
                 <input id="meal-recipe-source-url" aria-describedby={fieldDescribedBy("meal-recipe-source-url", "Stored for attribution and duplicate detection.")} className={inputClass} placeholder="https://example.com/recipe" value={recipeForm.source_url ?? ""} onChange={(event) => setRecipeForm({ ...recipeForm, source_url: event.target.value })} />
               </FormField>
+              <FormField id="meal-recipe-image-url" label="Image URL" optional helperText="Imported automatically from recipe metadata when the source provides one.">
+                <input id="meal-recipe-image-url" aria-describedby={fieldDescribedBy("meal-recipe-image-url", "Imported automatically from recipe metadata when the source provides one.")} className={inputClass} placeholder="https://example.com/recipe-photo.jpg" value={recipeForm.image_url ?? ""} onChange={(event) => setRecipeForm({ ...recipeForm, image_url: event.target.value })} />
+              </FormField>
               {!editingRecipeId ? (
                 <>
                   <FormField id="meal-recipe-ingredients" label="Ingredients" helperText="Enter one ingredient per line so grocery lists can use them.">
@@ -1771,49 +1794,52 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
               ) : (
                 <div className="grid gap-3 md:grid-cols-2">
                   {filteredRecipes.map((recipe) => (
-                    <article key={recipe.id} className="rounded-lg border border-stone-200 bg-stone-50 p-4">
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <h3 className="font-semibold text-slate-900">{recipe.title}</h3>
-                          <p className="mt-1 text-sm capitalize text-stone-500">
-                            {recipe.meal_type.replace("_", " ")} - {recipe.total_minutes ?? "?"} min - {recipe.servings} servings
-                          </p>
+                    <article key={recipe.id} className="overflow-hidden rounded-lg border border-stone-200 bg-stone-50">
+                      <RecipeThumbnail src={recipe.image_url} title={recipe.title} className="h-40 w-full rounded-none" />
+                      <div className="p-4">
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <h3 className="font-semibold text-slate-900">{recipe.title}</h3>
+                            <p className="mt-1 text-sm capitalize text-stone-500">
+                              {recipe.meal_type.replace("_", " ")} - {recipe.total_minutes ?? "?"} min - {recipe.servings} servings
+                            </p>
+                          </div>
+                          <button type="button" className={secondaryButtonClass} aria-label={recipe.favorite ? `Remove ${recipe.title} from favorites` : `Mark ${recipe.title} as favorite`} onClick={() => void toggleRecipeFavorite(recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, recipe.id))}>
+                            <Heart className={`h-4 w-4 ${recipe.favorite ? "fill-rose-500 text-rose-500" : ""}`} aria-hidden="true" />
+                          </button>
                         </div>
-                        <button type="button" className={secondaryButtonClass} aria-label={recipe.favorite ? `Remove ${recipe.title} from favorites` : `Mark ${recipe.title} as favorite`} onClick={() => void toggleRecipeFavorite(recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, recipe.id))}>
-                          <Heart className={`h-4 w-4 ${recipe.favorite ? "fill-rose-500 text-rose-500" : ""}`} aria-hidden="true" />
-                        </button>
-                      </div>
-                      <div className="mt-3 flex flex-wrap gap-2 text-xs">
-                        <Pill>{recipe.protein_grams ?? 0}g protein</Pill>
-                        <Pill>{recipe.fiber_grams ?? 0}g fiber</Pill>
-                        <Pill>{recipe.calories_per_serving ?? "?"} cal</Pill>
-                        <Pill>{recipe.user_status}</Pill>
-                        {recipe.average_overall_rating ? <Pill>{recipe.average_overall_rating}/5</Pill> : null}
-                        {recipe.do_not_suggest ? <Pill>do not suggest</Pill> : null}
-                        {(recipeDetails[recipe.id]?.tags ?? []).slice(0, 3).map((tag) => (
-                          <Pill key={tag.id}>{tag.name}</Pill>
-                        ))}
-                      </div>
-                      <div className="mt-4 flex flex-wrap gap-2">
-                        <button type="button" className={secondaryButtonClass} onClick={() => void selectRecipe(recipe.id)}>
-                          Open
-                        </button>
-                        <button type="button" className={secondaryButtonClass} onClick={() => beginRecipeEdit(recipe)}>
-                          Edit
-                        </button>
-                        <button type="button" className={secondaryButtonClass} onClick={() => markRecipeDoNotSuggest(recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, recipe.id))}>
-                          Do not suggest
-                        </button>
-                        <button
-                          type="button"
-                          className={secondaryButtonClass}
-                          onClick={() => {
-                            setEntryForm({ ...entryForm, recipe_id: recipe.id });
-                            setView("plan");
-                          }}
-                        >
-                          Add to plan
-                        </button>
+                        <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                          <Pill>{recipe.protein_grams ?? 0}g protein</Pill>
+                          <Pill>{recipe.fiber_grams ?? 0}g fiber</Pill>
+                          <Pill>{recipe.calories_per_serving ?? "?"} cal</Pill>
+                          <Pill>{recipe.user_status}</Pill>
+                          {recipe.average_overall_rating ? <Pill>{recipe.average_overall_rating}/5</Pill> : null}
+                          {recipe.do_not_suggest ? <Pill>do not suggest</Pill> : null}
+                          {(recipeDetails[recipe.id]?.tags ?? []).slice(0, 3).map((tag) => (
+                            <Pill key={tag.id}>{tag.name}</Pill>
+                          ))}
+                        </div>
+                        <div className="mt-4 flex flex-wrap gap-2">
+                          <button type="button" className={secondaryButtonClass} onClick={() => void selectRecipe(recipe.id)}>
+                            Open
+                          </button>
+                          <button type="button" className={secondaryButtonClass} onClick={() => beginRecipeEdit(recipe)}>
+                            Edit
+                          </button>
+                          <button type="button" className={secondaryButtonClass} onClick={() => markRecipeDoNotSuggest(recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, recipe.id))}>
+                            Do not suggest
+                          </button>
+                          <button
+                            type="button"
+                            className={secondaryButtonClass}
+                            onClick={() => {
+                              setEntryForm({ ...entryForm, recipe_id: recipe.id });
+                              setView("plan");
+                            }}
+                          >
+                            Add to plan
+                          </button>
+                        </div>
                       </div>
                     </article>
                   ))}
@@ -2364,6 +2390,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                             setSelectedBulkItemIds((current) => (event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id)))
                           }
                         />
+                        <RecipeThumbnail src={item.parsed_image_url} title={recipeImportItemTitle(item, candidate)} className="h-20 w-24 shrink-0" />
                         <span className="min-w-0">
                           <span className="block break-words font-semibold text-slate-900">{recipeImportItemTitle(item, candidate)}</span>
                           <span className="mt-1 block text-sm text-stone-500">{recipeImportItemMeta(item, candidate)}</span>
@@ -2535,7 +2562,7 @@ function RecipeDetailPanel({
           </div>
         </div>
 
-        {recipe.image_url ? <img src={recipe.image_url} alt="" className="max-h-80 w-full rounded-lg object-cover" /> : null}
+        {recipe.image_url ? <RecipeThumbnail src={recipe.image_url} title={recipe.title} className="max-h-80 w-full" /> : null}
 
         <div className="flex flex-wrap gap-2">
           {detail.tags.map((tag) => (

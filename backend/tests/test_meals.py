@@ -98,6 +98,8 @@ def test_import_recipe_from_mocked_json_ld(client: TestClient, monkeypatch: pyte
     assert import_run["status"] == "imported"
     assert import_run["extracted_title"] == "Test Quinoa Bowl"
     assert import_run["recipe_id"] is not None
+    recipe = client.get(f"/meals/recipes/{import_run['recipe_id']}").json()["recipe"]
+    assert recipe["image_url"] == "https://example.com/quinoa.jpg"
 
 
 def test_failed_url_import_is_recorded(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -496,7 +498,9 @@ def test_site_import_parses_jsonld_preview_and_imports_candidate(client: TestCli
 
     assert preview.status_code == 200
     assert items[0]["status"] == "previewed"
+    assert items[0]["parsed_image_url"] == "https://example.com/quinoa.jpg"
     assert recipe["title"] == "Test Quinoa Bowl"
+    assert recipe["image_url"] == "https://example.com/quinoa.jpg"
     assert recipe["source_type"] == "site_import"
     assert recipe["user_status"] == "candidate"
 
