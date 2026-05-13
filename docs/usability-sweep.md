@@ -600,3 +600,13 @@ Changes applied:
 
 Remaining friction:
 - File upload screens could still benefit from per-file progress if uploads become large.
+
+## Follow-Up Sweep Notes - System Action Feedback
+
+Changes applied:
+- System maintenance actions now show quiet success feedback after they complete, including backups, exports, restore validation, pre-migration backups, smoke checks, demo data tools, calendar sync, reminder checks, feature flag changes, and ReviewItem actions.
+- Restore success copy now reminds the user that a pre-restore backup was created and that a restart may be needed.
+- Cleanup success copy clarifies that retention rules decide what gets deleted.
+
+Remaining friction:
+- The System page still mixes everyday status, production deployment, developer tooling, backups, and logs in one long page. A later information architecture pass should split it into focused sections or tabs.

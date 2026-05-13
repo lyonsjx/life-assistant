@@ -148,6 +148,7 @@ export default function SystemSection() {
   const [restoreConfirmed, setRestoreConfirmed] = useState(false);
   const [restoreValidation, setRestoreValidation] = useState<RestoreRun | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const [showAdvancedDemoTools, setShowAdvancedDemoTools] = useState(false);
   const [backupStatusFilter, setBackupStatusFilter] = useState("");
   const [backupTypeFilter, setBackupTypeFilter] = useState("");
@@ -266,9 +267,11 @@ export default function SystemSection() {
 
   async function handleResolve(reviewId: number) {
     setError(null);
+    setMessage(null);
     try {
       const updated = await resolveCoreReviewItem(reviewId);
       setReviewItems((items) => items.filter((item) => item.id !== updated.id));
+      setMessage("Review item resolved. Source records were not changed automatically.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to resolve review item"));
     }
@@ -276,9 +279,11 @@ export default function SystemSection() {
 
   async function handleDismiss(reviewId: number) {
     setError(null);
+    setMessage(null);
     try {
       const updated = await dismissCoreReviewItem(reviewId);
       setReviewItems((items) => items.filter((item) => item.id !== updated.id));
+      setMessage("Review item dismissed. The underlying source item is still available if you need it later.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to dismiss review item"));
     }
@@ -286,9 +291,11 @@ export default function SystemSection() {
 
   async function handleToggleFlag(flag: FeatureFlag) {
     setError(null);
+    setMessage(null);
     try {
       const updated = await updateFeatureFlag(flag.id, { enabled: !flag.enabled });
       setFeatureFlags((flags) => flags.map((current) => (current.id === updated.id ? updated : current)));
+      setMessage(`${updated.key} is now ${updated.enabled ? "enabled" : "disabled"}.`);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to update feature flag"));
     }
@@ -297,11 +304,13 @@ export default function SystemSection() {
   async function handleRunBackup(backupType: "database" | "files" | "full") {
     setActiveJob(`backup-${backupType}`);
     setError(null);
+    setMessage(null);
     try {
       const runner = backupType === "database" ? runDatabaseBackup : backupType === "files" ? runFilesBackup : runFullBackup;
       const created = await runner({ backup_type: backupType });
       setBackups((current) => [created, ...current]);
       await loadSystem();
+      setMessage(`${backupType === "database" ? "Database" : backupType === "files" ? "Files" : "Full"} backup finished and was added to backup history.`);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to run backup"));
     } finally {
@@ -312,9 +321,11 @@ export default function SystemSection() {
   async function handleCleanupBackups() {
     setActiveJob("cleanup");
     setError(null);
+    setMessage(null);
     try {
       await cleanupBackups({});
       await loadSystem();
+      setMessage("Backup cleanup finished. Old backups were removed only if they matched retention rules.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to clean up backups"));
     } finally {
@@ -325,10 +336,12 @@ export default function SystemSection() {
   async function handleCreateExport() {
     setActiveJob("export");
     setError(null);
+    setMessage(null);
     try {
       const created = await createJsonExport();
       setExportRuns((current) => [created, ...current]);
       await loadSystem();
+      setMessage("JSON export created. Secrets, tokens, and raw keys are excluded.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to create export"));
     } finally {
@@ -340,10 +353,12 @@ export default function SystemSection() {
     if (!restorePath.trim()) return;
     setActiveJob("validate-restore");
     setError(null);
+    setMessage(null);
     try {
       const validated = await validateRestore({ file_path: restorePath.trim() });
       setRestoreValidation(validated);
       setRestoreRuns((current) => [validated, ...current]);
+      setMessage("Backup validation finished. Review the validation result before restoring.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to validate backup"));
     } finally {
@@ -362,6 +377,7 @@ export default function SystemSection() {
     if (!confirmed) return;
     setActiveJob("restore");
     setError(null);
+    setMessage(null);
     try {
       const restored = await restoreBackup({
         file_path: restorePath.trim(),
@@ -371,6 +387,7 @@ export default function SystemSection() {
       });
       setRestoreRuns((current) => [restored, ...current]);
       await loadSystem();
+      setMessage("Restore was recorded. A pre-restore backup was created first; restart the app if the restored data does not appear immediately.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to restore backup"));
     } finally {
@@ -381,10 +398,12 @@ export default function SystemSection() {
   async function handlePreMigrationBackup() {
     setActiveJob("migration-backup");
     setError(null);
+    setMessage(null);
     try {
       const created = await createPreMigrationBackup();
       setMigrationRuns((current) => [created, ...current]);
       await loadSystem();
+      setMessage("Pre-migration backup created. You can now run the migration with a safety backup in place.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to create migration backup"));
     } finally {
@@ -394,9 +413,11 @@ export default function SystemSection() {
 
   async function handleCalendarSync() {
     setError(null);
+    setMessage(null);
     try {
       await syncGoogleCalendar();
       await loadSystem();
+      setMessage("Planner blocks synced to Google Calendar.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to sync Google Calendar"));
     }
@@ -404,9 +425,11 @@ export default function SystemSection() {
 
   async function handleTriggerReminders() {
     setError(null);
+    setMessage(null);
     try {
       await triggerDueReminders();
       await loadSystem();
+      setMessage("Due reminder check finished. Any due in-app reminders are now reflected in Reminders and Review.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to check due reminders"));
     }
@@ -415,8 +438,10 @@ export default function SystemSection() {
   async function handleRunSmokeCheck() {
     setActiveJob("smoke");
     setError(null);
+    setMessage(null);
     try {
       setSmokeResult(await runSmokeCheck());
+      setMessage("Smoke checks finished. Review any warning or error rows below.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to run smoke checks"));
     } finally {
@@ -433,10 +458,12 @@ export default function SystemSection() {
     if (!confirmed) return;
     setActiveJob("seed-demo");
     setError(null);
+    setMessage(null);
     try {
       const result = await seedDemoData(true);
       setDemoResult(result);
       await loadSystem();
+      setMessage(result.message || "Demo data seeded.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to seed demo data"));
     } finally {
@@ -454,10 +481,12 @@ export default function SystemSection() {
     if (!confirmed) return;
     setActiveJob("clear-demo");
     setError(null);
+    setMessage(null);
     try {
       const result = await clearDemoData(true);
       setDemoResult(result);
       await loadSystem();
+      setMessage(result.message || "Demo data cleared.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to clear demo data"));
     } finally {
@@ -469,6 +498,12 @@ export default function SystemSection() {
     <div className="grid gap-6">
       {confirmationDialog}
       {error ? <ErrorState title="System action needs attention" message={error} actions={<RetryButton onRetry={() => void loadSystem()} isLoading={isLoading} />} /> : null}
+      {message && !error ? (
+        <div className="inline-flex w-fit items-start gap-2 rounded-md border border-emerald-100 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900" role="status" aria-live="polite">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{message}</span>
+        </div>
+      ) : null}
       {isLoading ? <LoadingState label="Loading system health, backups, and logs" /> : null}
 
       <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
