@@ -319,7 +319,7 @@ function likelyCorsOrNetworkMessage() {
 async function probeBackendHealth(): Promise<boolean> {
   if (typeof window === "undefined" || getApiConfigurationIssue()) return false;
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 5_000);
+  const timeoutId = window.setTimeout(() => controller.abort(), 12_000);
   try {
     const response = await fetch(`${API_BASE_URL}/core/health/mobile-summary`, {
       method: "GET",
@@ -341,7 +341,7 @@ async function publicJsonRequest<T>(path: string): Promise<T> {
     throw new Error(configurationIssue);
   }
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 5_000);
+  const timeoutId = window.setTimeout(() => controller.abort(), 12_000);
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
@@ -1763,7 +1763,7 @@ export function createRecipeSiteImport(payload: RecipeSiteImportCreateRequest): 
   return request<RecipeSiteImportRun>("/meals/site-imports", {
     method: "POST",
     body: JSON.stringify(payload),
-    timeoutMs: 15_000,
+    timeoutMs: 60_000,
     timeoutMessage: "Creating the recipe site import run timed out. The backend health check will stay visible if the app cannot reach the API.",
   });
 }

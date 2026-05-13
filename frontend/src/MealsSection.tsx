@@ -556,6 +556,25 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [error, setError] = useState<string | null>(null);
   const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
 
+  async function loadRecipeImportData(options: { showError?: boolean } = {}) {
+    setIsLoading(true);
+    if (options.showError !== false) {
+      setError(null);
+    }
+    try {
+      const [importList, siteImportList] = await Promise.all([getRecipeImports(), getRecipeSiteImports()]);
+      setImports(importList);
+      setSiteImports(siteImportList);
+    } catch (caught) {
+      if (options.showError !== false) {
+        const message = readableError(caught, "Unable to load recipe imports");
+        setError(isBackendReachabilityMessage(message) ? null : message);
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
   async function loadMeals(preferredPlanId = selectedPlanId, preferredListId = selectedGroceryListId, preferredRecipeId = selectedRecipeId, options: { showError?: boolean } = {}) {
     setIsLoading(true);
     if (options.showError !== false) {
@@ -628,7 +647,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   }
 
   useEffect(() => {
-    void loadMeals();
+    if (initialView === "imports") {
+      void loadRecipeImportData();
+    } else {
+      void loadMeals();
+    }
   }, []);
 
   const recipeName = (recipeId: number) => recipes.find((recipe) => recipe.id === recipeId)?.title ?? `Recipe ${recipeId}`;
@@ -882,7 +905,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         title: run.status === "failed" ? "Recipe import needs attention" : "Recipe URL import complete",
         detail: run.error_message || `${run.extracted_title ?? "Recipe"} was ${run.recipe_id ? "saved to your recipe library" : "sent to review"}.`,
       });
-      void loadMeals(selectedPlanId, selectedGroceryListId, run.recipe_id ?? selectedRecipeId, { showError: false });
+      void loadRecipeImportData({ showError: false });
     } catch (caught) {
       const message = readableError(caught, "Unable to import recipe");
       setError(isBackendReachabilityMessage(message) ? null : message);
@@ -993,7 +1016,6 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         steps: siteStepProgress("load"),
       });
       failedStep = "load";
-      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId, { showError: false });
       const { candidates, items } = await refreshSiteImport(run.id);
       const stopped = run.status === "failed" || run.status === "cancelled" || run.status === "needs_review";
       setImportProgress({
@@ -1064,7 +1086,6 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         checkedCount = latestItems.filter((item) => ["previewed", "duplicate", "failed", "needs_review", "imported"].includes(item.status)).length;
       }
 
-      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId, { showError: false });
       const failedItems = latestItems.filter((item) => item.status === "failed").length;
       const readyItems = latestItems.filter((item) => item.status === "previewed").length;
       setImportProgress({
@@ -1118,7 +1139,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     try {
       const importedItems = await importSelectedSiteRecipes(runId, { item_ids: selectedBulkItemIds });
       const { items } = await refreshSiteImport(runId);
-      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId, { showError: false });
+      await loadRecipeImportData({ showError: false });
       const importedCount = importedItems.filter((item) => item.status === "imported").length;
       const duplicateCount = items.filter((item) => item.status === "duplicate").length;
       setImportProgress({
@@ -2489,7 +2510,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       {isLoading ? (
         <div className="inline-flex items-center gap-2 text-sm text-stone-500">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          Loading meals data
+          {view === "imports" ? "Loading recipe import data" : "Loading meals data"}
         </div>
       ) : null}
     </section>

@@ -87,7 +87,7 @@ export function OfflineBanner() {
         <span className="hidden sm:inline">
           {configurationError ||
             (online
-              ? `The browser could not reach the API. Frontend: ${window.location.origin}. API: ${getApiBaseUrl()}. If the API opens directly, update backend CORS_ALLOWED_ORIGINS.`
+              ? `The browser did not get a health response from the API. Frontend: ${window.location.origin}. API: ${getApiBaseUrl()}.`
               : "The app shell can stay open, but changes need a connection to the backend.")}
           {summary ? ` Last known: review ${summary.open_review_count}, reminders today ${summary.today_reminder_count}.` : ""}
           {lastCheckedAt ? ` Checked ${lastCheckedAt}.` : ""}
