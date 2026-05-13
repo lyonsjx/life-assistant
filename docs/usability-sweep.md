@@ -29,6 +29,7 @@ Scope: app-wide route, tab, drawer, modal, list, form, notice, and action review
 - Added transient success feedback for common Today, Weekly Review, Planner, Google Calendar, task, habit, review, and time-block actions.
 - Added Review Queue completion feedback after resolve, dismiss, snooze, pin, and create-action/request operations.
 - Added Finance completion feedback for accounts, categories, transactions, budgets, bills, debts, goals, uploads, account mapping, import rules, import-row review, statement review, cleanup, and scanner actions.
+- Added visible labels and helper text to the high-use Finance account and transaction forms, including currency/account-mapping guidance.
 - Added Fitness/Garmin completion feedback for plan generation, metric recalculation, workout scheduling, complete/skip actions, manual logs, Garmin connect/sync/disconnect, and saved-login clearing.
 - Tightened a brittle reminder regression test so it verifies the TimeBlock generated from the ScheduleRequest instead of whichever seeded block sorts first.
 
@@ -287,6 +288,7 @@ Reviewed surfaces:
 
 Findings:
 - Finance imports are functionally rich but visually the densest area of the app.
+- Account and transaction forms are clearer now, but the remaining budget/bill/debt/goal forms still need the same full label/helper sweep.
 - Account-aware upload is good, but the next step after upload is not always obvious.
 - Fixed partially in this pass: upload success now says which run was created and reminds the user to review the import before approving rows.
 - Raw parsed rows use aria labels but still look like a spreadsheet with controls.

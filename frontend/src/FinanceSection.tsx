@@ -1038,12 +1038,26 @@ export default function FinanceSection() {
         <section className="grid gap-6 lg:grid-cols-[360px_1fr]">
           <Panel title={editingAccountId ? "Edit Account" : "Create Account"}>
             <form onSubmit={saveAccount} className="grid gap-3">
-              <input className={inputClass} placeholder="Name" value={accountForm.name} onChange={(event) => setAccountForm({ ...accountForm, name: event.target.value })} />
-              <input className={inputClass} placeholder="Type" value={accountForm.account_type} onChange={(event) => setAccountForm({ ...accountForm, account_type: event.target.value })} />
-              <input className={inputClass} placeholder="Institution" value={accountForm.institution ?? ""} onChange={(event) => setAccountForm({ ...accountForm, institution: event.target.value })} />
-              <input className={inputClass} type="number" step="0.01" value={accountForm.balance} onChange={(event) => setAccountForm({ ...accountForm, balance: Number(event.target.value) })} />
-              <input className={inputClass} placeholder="Currency" value={accountForm.currency} onChange={(event) => setAccountForm({ ...accountForm, currency: event.target.value })} />
-              <input className={inputClass} placeholder="Source" value={accountForm.source} onChange={(event) => setAccountForm({ ...accountForm, source: event.target.value })} />
+              <FormField id="finance-account-name" label="Account name" required helperText="Use the name you expect to see in imports and reports.">
+                <input id="finance-account-name" aria-describedby={fieldDescribedBy("finance-account-name", "Use the name you expect to see in imports and reports.")} className={inputClass} placeholder="Example: TD Chequing" value={accountForm.name} onChange={(event) => setAccountForm({ ...accountForm, name: event.target.value })} />
+              </FormField>
+              <FormField id="finance-account-type" label="Account type" helperText="Used for grouping balances and finance summaries.">
+                <select id="finance-account-type" aria-describedby={fieldDescribedBy("finance-account-type", "Used for grouping balances and finance summaries.")} className={inputClass} value={accountForm.account_type} onChange={(event) => setAccountForm({ ...accountForm, account_type: event.target.value })}>
+                  {["checking", "savings", "credit_card", "cash", "investment", "loan", "other"].map((type) => <option key={type} value={type}>{type.replace("_", " ")}</option>)}
+                </select>
+              </FormField>
+              <FormField id="finance-account-institution" label="Institution" optional helperText="Bank or issuer name. This also helps imports and aliases make sense later.">
+                <input id="finance-account-institution" aria-describedby={fieldDescribedBy("finance-account-institution", "Bank or issuer name. This also helps imports and aliases make sense later.")} className={inputClass} placeholder="Example: TD" value={accountForm.institution ?? ""} onChange={(event) => setAccountForm({ ...accountForm, institution: event.target.value })} />
+              </FormField>
+              <FormField id="finance-account-balance" label="Current balance" helperText="Optional manual balance used in overview totals.">
+                <input id="finance-account-balance" aria-describedby={fieldDescribedBy("finance-account-balance", "Optional manual balance used in overview totals.")} className={inputClass} type="number" step="0.01" value={accountForm.balance} onChange={(event) => setAccountForm({ ...accountForm, balance: Number(event.target.value) })} />
+              </FormField>
+              <FormField id="finance-account-currency" label="Currency" helperText="Keep TD USD Visa as USD. The app does not silently convert currencies.">
+                <input id="finance-account-currency" aria-describedby={fieldDescribedBy("finance-account-currency", "Keep TD USD Visa as USD. The app does not silently convert currencies.")} className={inputClass} placeholder="USD" value={accountForm.currency} onChange={(event) => setAccountForm({ ...accountForm, currency: event.target.value })} />
+              </FormField>
+              <FormField id="finance-account-source" label="Source" helperText="Use manual unless this account comes from a specific import source.">
+                <input id="finance-account-source" aria-describedby={fieldDescribedBy("finance-account-source", "Use manual unless this account comes from a specific import source.")} className={inputClass} placeholder="manual" value={accountForm.source} onChange={(event) => setAccountForm({ ...accountForm, source: event.target.value })} />
+              </FormField>
               <Checkbox label="Include in net worth" checked={accountForm.include_in_net_worth} onChange={(checked) => setAccountForm({ ...accountForm, include_in_net_worth: checked })} />
               <Checkbox label="Active" checked={accountForm.active} onChange={(checked) => setAccountForm({ ...accountForm, active: checked })} />
               <SaveButton isSaving={isSaving} label={editingAccountId ? "Save account" : "Create account"} />
@@ -1070,25 +1084,51 @@ export default function FinanceSection() {
         <section className="grid gap-6 lg:grid-cols-[420px_1fr]">
           <Panel title={editingTransactionId ? "Edit Transaction" : "Create Transaction"}>
             <form onSubmit={saveTransaction} className="grid gap-3">
-              <input className={inputClass} type="date" value={transactionForm.date} onChange={(event) => setTransactionForm({ ...transactionForm, date: event.target.value })} />
-              <input className={inputClass} type="date" value={transactionForm.posted_date ?? ""} onChange={(event) => setTransactionForm({ ...transactionForm, posted_date: event.target.value || null })} />
-              <input className={inputClass} placeholder="Description" value={transactionForm.description} onChange={(event) => setTransactionForm({ ...transactionForm, description: event.target.value })} />
-              <input className={inputClass} placeholder="Merchant" value={transactionForm.merchant ?? ""} onChange={(event) => setTransactionForm({ ...transactionForm, merchant: event.target.value })} />
-              <input className={inputClass} type="number" step="0.01" value={transactionForm.amount} onChange={(event) => setTransactionForm({ ...transactionForm, amount: Number(event.target.value) })} />
-              <input className={inputClass} placeholder="Currency" value={transactionForm.currency} onChange={(event) => setTransactionForm({ ...transactionForm, currency: event.target.value })} />
-              <Select value={transactionForm.transaction_type} onChange={(value) => setTransactionForm({ ...transactionForm, transaction_type: value })} options={["expense", "income", "transfer", "payment", "refund", "fee", "interest", "unknown"]} />
-              <select className={inputClass} value={transactionForm.account_id ?? ""} onChange={(event) => setTransactionForm({ ...transactionForm, account_id: asNullableNumber(event.target.value) })}>
-                <option value="">No account</option>
-                {accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
-              </select>
-              <select className={inputClass} value={transactionForm.category_id ?? ""} onChange={(event) => setTransactionForm({ ...transactionForm, category_id: asNullableNumber(event.target.value) })}>
-                <option value="">Uncategorized</option>
-                {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
-              </select>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <FormField id="finance-transaction-date" label="Transaction date" required helperText="The date shown in reports and budgets.">
+                  <input id="finance-transaction-date" aria-describedby={fieldDescribedBy("finance-transaction-date", "The date shown in reports and budgets.")} className={inputClass} type="date" value={transactionForm.date} onChange={(event) => setTransactionForm({ ...transactionForm, date: event.target.value })} />
+                </FormField>
+                <FormField id="finance-transaction-posted-date" label="Posted date" optional helperText="Use this when your bank posts the transaction later than the purchase date.">
+                  <input id="finance-transaction-posted-date" aria-describedby={fieldDescribedBy("finance-transaction-posted-date", "Use this when your bank posts the transaction later than the purchase date.")} className={inputClass} type="date" value={transactionForm.posted_date ?? ""} onChange={(event) => setTransactionForm({ ...transactionForm, posted_date: event.target.value || null })} />
+                </FormField>
+              </div>
+              <FormField id="finance-transaction-description" label="Description" required helperText="What appears on the statement or what you want to remember.">
+                <input id="finance-transaction-description" aria-describedby={fieldDescribedBy("finance-transaction-description", "What appears on the statement or what you want to remember.")} className={inputClass} placeholder="Example: Grocery run" value={transactionForm.description} onChange={(event) => setTransactionForm({ ...transactionForm, description: event.target.value })} />
+              </FormField>
+              <FormField id="finance-transaction-merchant" label="Merchant" optional helperText="Useful for search, recurring rules, and category rules.">
+                <input id="finance-transaction-merchant" aria-describedby={fieldDescribedBy("finance-transaction-merchant", "Useful for search, recurring rules, and category rules.")} className={inputClass} placeholder="Example: Loblaws" value={transactionForm.merchant ?? ""} onChange={(event) => setTransactionForm({ ...transactionForm, merchant: event.target.value })} />
+              </FormField>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <FormField id="finance-transaction-amount" label="Amount" required helperText="Enter the statement amount. Do not convert currencies here.">
+                  <input id="finance-transaction-amount" aria-describedby={fieldDescribedBy("finance-transaction-amount", "Enter the statement amount. Do not convert currencies here.")} className={inputClass} type="number" step="0.01" value={transactionForm.amount} onChange={(event) => setTransactionForm({ ...transactionForm, amount: Number(event.target.value) })} />
+                </FormField>
+                <FormField id="finance-transaction-currency" label="Currency" helperText="Use the account currency, for example USD for TD USD Visa.">
+                  <input id="finance-transaction-currency" aria-describedby={fieldDescribedBy("finance-transaction-currency", "Use the account currency, for example USD for TD USD Visa.")} className={inputClass} placeholder="USD" value={transactionForm.currency} onChange={(event) => setTransactionForm({ ...transactionForm, currency: event.target.value })} />
+                </FormField>
+              </div>
+              <FormField id="finance-transaction-type" label="Transaction type" helperText="Controls how the transaction appears in summaries.">
+                <select id="finance-transaction-type" aria-describedby={fieldDescribedBy("finance-transaction-type", "Controls how the transaction appears in summaries.")} className={inputClass} value={transactionForm.transaction_type} onChange={(event) => setTransactionForm({ ...transactionForm, transaction_type: event.target.value })}>
+                  {["expense", "income", "transfer", "payment", "refund", "fee", "interest", "unknown"].map((type) => <option key={type} value={type}>{type}</option>)}
+                </select>
+              </FormField>
+              <FormField id="finance-transaction-account" label="Finance account" helperText="Rows imported from files should use the final resolved account.">
+                <select id="finance-transaction-account" aria-describedby={fieldDescribedBy("finance-transaction-account", "Rows imported from files should use the final resolved account.")} className={inputClass} value={transactionForm.account_id ?? ""} onChange={(event) => setTransactionForm({ ...transactionForm, account_id: asNullableNumber(event.target.value) })}>
+                  <option value="">No account</option>
+                  {accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+                </select>
+              </FormField>
+              <FormField id="finance-transaction-category" label="Category" optional helperText="Uncategorized transactions stay searchable and can be reviewed later.">
+                <select id="finance-transaction-category" aria-describedby={fieldDescribedBy("finance-transaction-category", "Uncategorized transactions stay searchable and can be reviewed later.")} className={inputClass} value={transactionForm.category_id ?? ""} onChange={(event) => setTransactionForm({ ...transactionForm, category_id: asNullableNumber(event.target.value) })}>
+                  <option value="">Uncategorized</option>
+                  {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+                </select>
+              </FormField>
               <Checkbox label="Recurring" checked={transactionForm.is_recurring} onChange={(checked) => setTransactionForm({ ...transactionForm, is_recurring: checked })} />
               <Checkbox label="Pending" checked={transactionForm.pending} onChange={(checked) => setTransactionForm({ ...transactionForm, pending: checked })} />
               <Checkbox label="Reviewed" checked={transactionForm.reviewed} onChange={(checked) => setTransactionForm({ ...transactionForm, reviewed: checked })} />
-              <textarea className={inputClass} placeholder="Notes" value={transactionForm.notes ?? ""} onChange={(event) => setTransactionForm({ ...transactionForm, notes: event.target.value })} />
+              <FormField id="finance-transaction-notes" label="Notes" optional helperText="Private local notes for your own review.">
+                <textarea id="finance-transaction-notes" aria-describedby={fieldDescribedBy("finance-transaction-notes", "Private local notes for your own review.")} className={inputClass} placeholder="Example: split with groceries" value={transactionForm.notes ?? ""} onChange={(event) => setTransactionForm({ ...transactionForm, notes: event.target.value })} />
+              </FormField>
               <SaveButton isSaving={isSaving} label={editingTransactionId ? "Save transaction" : "Create transaction"} />
             </form>
           </Panel>
