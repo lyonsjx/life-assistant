@@ -59,6 +59,30 @@ export type NewHabit = {
   is_active?: boolean;
 };
 
+export type SmokeStatus = "ok" | "warning" | "error";
+
+export type SmokeCheck = {
+  key: string;
+  label: string;
+  status: SmokeStatus;
+  details: string | null;
+  action_url: string | null;
+};
+
+export type SmokeCheckResult = {
+  status: SmokeStatus;
+  checks: SmokeCheck[];
+  created_at: string;
+};
+
+export type DemoDataResult = {
+  status: string;
+  created: Record<string, number>;
+  deleted: Record<string, number>;
+  backup_path: string | null;
+  message: string;
+};
+
 export type HabitLog = {
   id: number;
   habit_id: number;
@@ -177,6 +201,24 @@ export type CommandRunResult = {
   status: string;
   message: string;
   result_json: Record<string, unknown>;
+};
+
+export type GlobalSearchResult = {
+  source_module: string;
+  source_object_type: string;
+  source_object_id: number | null;
+  title: string;
+  subtitle: string | null;
+  status: string | null;
+  date_value: string | null;
+  route: string;
+  matched_fields: string[];
+};
+
+export type GlobalSearchResponse = {
+  query: string;
+  results: GlobalSearchResult[];
+  grouped_counts: Record<string, number>;
 };
 
 export type AuthUser = {
@@ -737,6 +779,7 @@ export type TodayDashboardSummary = {
   today_time_blocks: TimeBlock[];
   top_priority_action_items: ActionItem[];
   open_review_items: ReviewItem[];
+  review_queue_summary: ReviewQueueSummary | null;
   conflicts_for_today: ScheduleConflict[];
   pending_schedule_requests_due_soon: ScheduleRequest[];
   overdue_action_items: ActionItem[];
@@ -801,6 +844,7 @@ export type DashboardWeeklyReviewSummary = {
   completed_blocks: TimeBlock[];
   skipped_blocks: TimeBlock[];
   open_review_items: ReviewItem[];
+  review_queue_summary: ReviewQueueSummary | null;
   schedule_conflicts: ScheduleConflict[];
   stale_schedule_requests: ScheduleRequest[];
   action_items_completed: ActionItem[];
@@ -1041,12 +1085,40 @@ export type ReviewItem = {
   severity: string;
   status: string;
   action_url: string | null;
+  snoozed_until: string | null;
+  dismissed_reason: string | null;
+  resolved_reason: string | null;
+  last_seen_at: string | null;
+  pinned: boolean;
+  priority_score: number;
+  action_taken_at: string | null;
   created_at: string;
   resolved_at: string | null;
 };
 
 export type NewReviewItem = Omit<ReviewItem, "id" | "created_at" | "resolved_at">;
-export type ReviewItemUpdate = Partial<NewReviewItem>;
+export type ReviewItemUpdate = Partial<Omit<NewReviewItem, "priority_score">> & { priority_score?: number };
+
+export type ReviewQueueSummary = {
+  total_open: number;
+  critical_open: number;
+  important_open: number;
+  snoozed_count: number;
+  pinned_count: number;
+  by_source_module: Record<string, number>;
+  by_severity: Record<string, number>;
+  oldest_open_item: ReviewItem | null;
+  suggested_next_item: ReviewItem | null;
+  resolved_this_week: number;
+  dismissed_this_week: number;
+  stale_open_count: number;
+};
+
+export type ReviewQueueGrouped = {
+  group_by: string;
+  groups: Record<string, ReviewItem[]>;
+  total: number;
+};
 
 export type AuditLog = {
   id: number;

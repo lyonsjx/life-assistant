@@ -35,7 +35,9 @@ import {
   skipRunningWorkout,
   syncGarminAll,
 } from "./api";
+import { DataCardList, DataToolbar } from "./components/data";
 import { FormField, fieldDescribedBy } from "./components/forms";
+import { EmptyState, ErrorState, LoadingState, RetryButton, StatusBadge } from "./components/ui";
 import ModuleInsightsPanel from "./ModuleInsightsPanel";
 import type {
   FitnessDashboardSummary,
@@ -188,6 +190,10 @@ export default function FitnessSection() {
   const [garminSleep, setGarminSleep] = useState<GarminSleepMetric[]>([]);
   const [garminEmail, setGarminEmail] = useState("");
   const [garminPassword, setGarminPassword] = useState("");
+  const [garminActivityQuery, setGarminActivityQuery] = useState("");
+  const [garminActivityTypeFilter, setGarminActivityTypeFilter] = useState("");
+  const [garminActivitySort, setGarminActivitySort] = useState("newest");
+  const [garminSyncStatusFilter, setGarminSyncStatusFilter] = useState("");
   const [runForm, setRunForm] = useState<NewRunningWorkout>(initialRun);
   const [liftForm, setLiftForm] = useState<NewLiftingWorkout>(initialLift);
   const [runLogForm, setRunLogForm] = useState<NewRunLog>(initialRunLog);
@@ -298,10 +304,31 @@ export default function FitnessSection() {
   const effectiveGarminSummary = garminSummary ?? dashboard?.garmin_summary ?? null;
   const latestGarminSteps = effectiveGarminSummary?.latest_steps ?? null;
   const latestGarminStepsDetail = latestGarminSteps ? `Latest imported day: ${formatDate(latestGarminSteps.date)}` : undefined;
+  const garminActivityTypes = useMemo(() => Array.from(new Set(garminActivities.map((activity) => activity.activity_type).filter(Boolean) as string[])).sort(), [garminActivities]);
+  const filteredGarminActivities = useMemo(() => {
+    const query = garminActivityQuery.toLowerCase();
+    const filtered = garminActivities.filter((activity) => {
+      const queryMatches = query
+        ? [activity.activity_name, activity.activity_type, activity.garmin_activity_id].some((value) => (value ?? "").toLowerCase().includes(query))
+        : true;
+      const typeMatches = garminActivityTypeFilter ? activity.activity_type === garminActivityTypeFilter : true;
+      return queryMatches && typeMatches;
+    });
+    return [...filtered].sort((left, right) => {
+      if (garminActivitySort === "oldest") return (left.start_time ?? "").localeCompare(right.start_time ?? "");
+      if (garminActivitySort === "distance-desc") return (right.distance ?? 0) - (left.distance ?? 0);
+      if (garminActivitySort === "type") return (left.activity_type ?? "").localeCompare(right.activity_type ?? "");
+      return (right.start_time ?? "").localeCompare(left.start_time ?? "");
+    });
+  }, [garminActivities, garminActivityQuery, garminActivityTypeFilter, garminActivitySort]);
+  const filteredGarminSyncRuns = useMemo(() => {
+    const filtered = garminSyncRuns.filter((run) => (garminSyncStatusFilter ? run.status === garminSyncStatusFilter : true));
+    return [...filtered].sort((left, right) => (right.started_at ?? "").localeCompare(left.started_at ?? ""));
+  }, [garminSyncRuns, garminSyncStatusFilter]);
 
   return (
     <section className="grid gap-6">
-      {error ? <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div> : null}
+      {error ? <ErrorState title="Fitness request failed" message={error} actions={<RetryButton onRetry={() => void loadFitness()} isLoading={isLoading} />} /> : null}
 
       <div className="flex flex-wrap gap-2">
         {tabs.map((tab) => (
@@ -576,18 +603,73 @@ export default function FitnessSection() {
             <MetricCard label="Step goal days" value={`${effectiveGarminSummary?.step_goal_days_hit ?? 0}`} />
           </section>
           <section className="grid gap-4 lg:grid-cols-2">
-            <ListPanel title="Recent Sync Runs" empty="No Garmin syncs yet." items={garminSyncRuns.slice(0, 8)} render={(run) => (
-              <div>
-                <p className="font-semibold text-slate-950">{run.sync_type} - {run.status}</p>
-                <p className="text-sm text-stone-600">{run.records_imported} imported - {formatDateTime(run.finished_at ?? run.started_at)}</p>
-              </div>
-            )} />
-            <ListPanel title="Imported Activities" empty="No Garmin activities imported." items={garminActivities.slice(0, 8)} render={(activity) => (
-              <div>
-                <p className="font-semibold text-slate-950">{activity.activity_name ?? activity.activity_type ?? "Activity"}</p>
-                <p className="text-sm text-stone-600">{formatDateTime(activity.start_time)} - {activity.distance ?? 0} {activity.distance_unit}</p>
-              </div>
-            )} />
+            <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+              <h2 className="text-lg font-semibold">Recent Sync Runs</h2>
+              <DataToolbar
+                filters={[
+                  {
+                    key: "status",
+                    label: "Status",
+                    value: garminSyncStatusFilter,
+                    onChange: setGarminSyncStatusFilter,
+                    options: [{ value: "", label: "All statuses" }, ...Array.from(new Set(garminSyncRuns.map((run) => run.status))).sort().map((status) => ({ value: status, label: status }))],
+                  },
+                ]}
+                resultCount={filteredGarminSyncRuns.length}
+                totalCount={garminSyncRuns.length}
+              />
+              <DataCardList
+                emptyTitle="No Garmin syncs yet."
+                emptyDescription="Connect Garmin and run Sync Garmin to create a sync history."
+                rows={filteredGarminSyncRuns.slice(0, 12).map((run) => ({
+                  id: run.id,
+                  title: run.sync_type,
+                  subtitle: `${run.records_imported} imported · ${formatDateTime(run.finished_at ?? run.started_at)}`,
+                  meta: `${run.activities_imported} activities · ${run.step_days_imported} step days · ${run.vo2max_records_imported} VO2 max records`,
+                  description: run.error_message,
+                  badges: <StatusBadge status={run.status} />,
+                }))}
+              />
+            </section>
+            <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+              <h2 className="text-lg font-semibold">Imported Activities</h2>
+              <DataToolbar
+                searchValue={garminActivityQuery}
+                onSearchChange={setGarminActivityQuery}
+                searchLabel="Search activities"
+                searchPlaceholder="Activity name, type, or Garmin ID"
+                filters={[
+                  {
+                    key: "type",
+                    label: "Activity type",
+                    value: garminActivityTypeFilter,
+                    onChange: setGarminActivityTypeFilter,
+                    options: [{ value: "", label: "All types" }, ...garminActivityTypes.map((type) => ({ value: type, label: type }))],
+                  },
+                ]}
+                sortValue={garminActivitySort}
+                onSortChange={setGarminActivitySort}
+                sortOptions={[
+                  { value: "newest", label: "Newest" },
+                  { value: "oldest", label: "Oldest" },
+                  { value: "distance-desc", label: "Longest distance" },
+                  { value: "type", label: "Type" },
+                ]}
+                resultCount={filteredGarminActivities.length}
+                totalCount={garminActivities.length}
+              />
+              <DataCardList
+                emptyTitle="No Garmin activities match these filters."
+                emptyDescription="Run a Garmin sync or clear filters to see imported activities."
+                rows={filteredGarminActivities.slice(0, 12).map((activity) => ({
+                  id: activity.id,
+                  title: activity.activity_name ?? activity.activity_type ?? "Activity",
+                  subtitle: `${formatDateTime(activity.start_time)} · ${activity.distance ?? 0} ${activity.distance_unit}`,
+                  meta: `${activity.duration_seconds ? Math.round(activity.duration_seconds / 60) : 0} min · avg HR ${activity.average_heart_rate ?? "n/a"} · calories ${activity.calories ?? "n/a"}`,
+                  badges: activity.activity_type ? <StatusBadge status={activity.activity_type} /> : null,
+                }))}
+              />
+            </section>
           </section>
         </section>
       ) : null}
@@ -609,7 +691,7 @@ export default function FitnessSection() {
         </section>
       ) : null}
 
-      {isLoading ? <div className="rounded-lg border border-stone-200 bg-white p-5 text-sm text-stone-600">Loading fitness data...</div> : null}
+      {isLoading ? <LoadingState label="Loading fitness and Garmin data" /> : null}
     </section>
   );
 }
@@ -629,7 +711,7 @@ function ListPanel<T>({ title, items, empty, render }: { title: string; items: T
     <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
       <h2 className="mb-4 text-lg font-semibold">{title}</h2>
       {!items.length ? (
-        <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-sm text-stone-600">{empty}</p>
+        <EmptyState title={empty} className="py-5" />
       ) : (
         <div className="grid gap-3">
           {items.map((item, index) => (
@@ -656,7 +738,7 @@ function WorkoutList({ title, workouts, type, onSchedule, onComplete, onSkip }: 
     <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
       <h2 className="mb-4 text-lg font-semibold">{title}</h2>
       {!workouts.length ? (
-        <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-sm text-stone-600">No workouts yet.</p>
+        <EmptyState title="No workouts yet." description="Create a workout or generate the default hybrid plan, then schedule it through Planner." className="py-5" />
       ) : (
         <div className="grid gap-3">
           {workouts.slice(0, 12).map((workout) => (

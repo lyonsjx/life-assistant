@@ -1,0 +1,519 @@
+import type FullCalendar from "@fullcalendar/react";
+import type { DateSelectArg, DatesSetArg, EventClickArg, EventDropArg, EventInput } from "@fullcalendar/core";
+import type { EventResizeDoneArg } from "@fullcalendar/interaction";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Dispatch, FormEvent, SetStateAction } from "react";
+
+import {
+  createScheduleRequest,
+  detectScheduleConflicts,
+  dismissScheduleConflict,
+  generateScheduleWeek,
+  getOpenScheduleConflicts,
+  getScheduleRequests,
+  getScheduleWeek,
+  processPendingScheduleRequests,
+  resolveScheduleConflict,
+  updateTimeBlock,
+} from "./api";
+import { EmptyState, ErrorState, LoadingState, RetryButton } from "./components/ui";
+import {
+  blockToEvent,
+  dateToTime,
+  formatDateKey,
+  scheduleWeekToBlocks,
+  startOfWeekKey,
+  weekStartsForRange,
+  type PlannerViewName,
+} from "./components/planner/plannerUtils";
+import { ConflictsDrawer } from "./components/planner/ConflictsDrawer";
+import { PlannerCalendar } from "./components/planner/PlannerCalendar";
+import { PlannerLegend } from "./components/planner/PlannerLegend";
+import { PlannerSettingsDrawer } from "./components/planner/PlannerSettingsDrawer";
+import { PlannerToolbar } from "./components/planner/PlannerToolbar";
+import { RequestsDrawer } from "./components/planner/RequestsDrawer";
+import { buildScheduleRequestPayload, ScheduleRequestDrawer, type ScheduleRequestForm } from "./components/planner/ScheduleRequestDrawer";
+import { TimeBlockDetailDrawer } from "./components/planner/TimeBlockDetailDrawer";
+import { TimeBlockEditDrawer, type TimeBlockEditForm } from "./components/planner/TimeBlockEditDrawer";
+import type { ScheduleConflict, ScheduleRequest, ScheduleWeek, TimeBlock } from "./types";
+
+type WeekDay = {
+  key: string;
+  label: string;
+  day: string;
+};
+
+type PlannerCalendarPageProps = {
+  scheduleWeek: ScheduleWeek | null;
+  weekDays: WeekDay[];
+  isLoadingSchedule: boolean;
+  isGeneratingWeek: boolean;
+  isGeneratingDay: boolean;
+  isSavingBlock: boolean;
+  editingBlock: TimeBlock | null;
+  blockEditForm: TimeBlockEditForm;
+  onPreviousWeek: () => void;
+  onNextWeek: () => void;
+  onTodayWeek: () => void;
+  onGenerateWeek: () => Promise<void>;
+  onGenerateDay: () => Promise<void>;
+  onRefreshSchedule: () => Promise<void>;
+  onBeginEditBlock: (block: TimeBlock) => void;
+  onCloseEditBlock: () => void;
+  onBlockEditFormChange: Dispatch<SetStateAction<TimeBlockEditForm>>;
+  onBlockEditSubmit: (event: FormEvent<HTMLFormElement>) => void | Promise<void>;
+  onBlockStatus: (block: TimeBlock, nextStatus: string) => Promise<void>;
+  onBlockSyncToggle: (block: TimeBlock, syncToGoogle: boolean) => Promise<void>;
+  onSyncTimeBlock: (block: TimeBlock) => Promise<void>;
+  onDeleteGoogleEvent: (block: TimeBlock) => Promise<void>;
+  onNavigate: (view: string) => void;
+};
+
+function mobileDefaultView(): PlannerViewName {
+  return typeof window !== "undefined" && window.matchMedia("(max-width: 640px)").matches ? "timeGridDay" : "timeGridWeek";
+}
+
+function initialRequestForm(date = formatDateKey(), time = "09:00"): ScheduleRequestForm {
+  return {
+    title: "",
+    requested_category: "admin",
+    priority: "medium",
+    rigidity: "flexible",
+    estimated_minutes: "30",
+    earliest_date: date,
+    latest_date: date,
+    preferred_days: "",
+    preferred_time_of_day: time,
+    notes: "",
+  };
+}
+
+function rangeEndKey(end: Date | null) {
+  if (!end) return formatDateKey();
+  const copy = new Date(end);
+  copy.setDate(copy.getDate() - 1);
+  return formatDateKey(copy);
+}
+
+export default function PlannerCalendarPage({
+  scheduleWeek,
+  weekDays,
+  isLoadingSchedule,
+  isGeneratingWeek,
+  isGeneratingDay,
+  isSavingBlock,
+  editingBlock,
+  blockEditForm,
+  onPreviousWeek,
+  onNextWeek,
+  onTodayWeek,
+  onGenerateDay,
+  onRefreshSchedule,
+  onBeginEditBlock,
+  onCloseEditBlock,
+  onBlockEditFormChange,
+  onBlockEditSubmit,
+  onBlockStatus,
+  onBlockSyncToggle,
+  onSyncTimeBlock,
+  onDeleteGoogleEvent,
+  onNavigate,
+}: PlannerCalendarPageProps) {
+  const calendarRef = useRef<FullCalendar>(null);
+  const [view, setView] = useState<PlannerViewName>(mobileDefaultView);
+  const [calendarTitle, setCalendarTitle] = useState("Planner");
+  const [rangeStart, setRangeStart] = useState<Date | null>(null);
+  const [rangeEnd, setRangeEnd] = useState<Date | null>(null);
+  const [loadedWeeks, setLoadedWeeks] = useState<Record<string, ScheduleWeek>>({});
+  const [requests, setRequests] = useState<ScheduleRequest[]>([]);
+  const [conflicts, setConflicts] = useState<ScheduleConflict[]>([]);
+  const [selectedBlock, setSelectedBlock] = useState<TimeBlock | null>(null);
+  const [requestForm, setRequestForm] = useState<ScheduleRequestForm>(() => initialRequestForm(weekDays[0]?.key));
+  const [showRequestDrawer, setShowRequestDrawer] = useState(false);
+  const [showRequestsDrawer, setShowRequestsDrawer] = useState(false);
+  const [showConflictsDrawer, setShowConflictsDrawer] = useState(false);
+  const [showSettingsDrawer, setShowSettingsDrawer] = useState(false);
+  const [requestStatusFilter, setRequestStatusFilter] = useState("");
+  const [conflictSeverityFilter, setConflictSeverityFilter] = useState("");
+  const [calendarLoading, setCalendarLoading] = useState(false);
+  const [drawerLoading, setDrawerLoading] = useState(false);
+  const [localGeneratingWeek, setLocalGeneratingWeek] = useState(false);
+  const [schedulerRunning, setSchedulerRunning] = useState(false);
+  const [calendarError, setCalendarError] = useState<string | null>(null);
+  const [defaultView, setDefaultView] = useState<PlannerViewName>(mobileDefaultView);
+  const [dayStart, setDayStart] = useState("06:00");
+  const [dayEnd, setDayEnd] = useState("23:59");
+  const [slotDuration, setSlotDuration] = useState("00:30:00");
+  const [showWeekends, setShowWeekends] = useState(true);
+
+  useEffect(() => {
+    if (!scheduleWeek) return;
+    setLoadedWeeks((current) => ({ ...current, [scheduleWeek.week_start]: scheduleWeek }));
+  }, [scheduleWeek]);
+
+  const visibleWeeks = useMemo(() => Object.values(loadedWeeks), [loadedWeeks]);
+  const allBlocks = useMemo(() => scheduleWeekToBlocks(visibleWeeks), [visibleWeeks]);
+  const calendarEvents = useMemo<EventInput[]>(() => allBlocks.map((block) => blockToEvent(block, conflicts)), [allBlocks, conflicts]);
+  const openConflicts = useMemo(() => conflicts.filter((conflict) => conflict.status === "open"), [conflicts]);
+  const pendingRequestCount = requests.filter((request) => request.status === "pending").length;
+  const currentWeekStart = startOfWeekKey(rangeStart ?? new Date(`${weekDays[0]?.key ?? formatDateKey()}T00:00:00`));
+
+  async function loadPlannerDrawers() {
+    setDrawerLoading(true);
+    setCalendarError(null);
+    try {
+      const [requestRows, conflictRows] = await Promise.all([getScheduleRequests(), getOpenScheduleConflicts()]);
+      setRequests(requestRows);
+      setConflicts(conflictRows);
+    } catch (caught) {
+      setCalendarError(caught instanceof Error ? caught.message : "Unable to load planner requests or conflicts.");
+    } finally {
+      setDrawerLoading(false);
+    }
+  }
+
+  async function loadVisibleRange(start = rangeStart, end = rangeEnd) {
+    if (!start || !end) return;
+    setCalendarLoading(true);
+    setCalendarError(null);
+    try {
+      const weekKeys = weekStartsForRange(start, end);
+      const weeks = await Promise.all(weekKeys.map((weekStart) => getScheduleWeek(weekStart)));
+      setLoadedWeeks((current) => {
+        const next = { ...current };
+        weeks.forEach((week) => {
+          next[week.week_start] = week;
+        });
+        return next;
+      });
+      await loadPlannerDrawers();
+    } catch (caught) {
+      setCalendarError(caught instanceof Error ? caught.message : "Unable to load planner calendar.");
+    } finally {
+      setCalendarLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadPlannerDrawers();
+  }, []);
+
+  function handleDatesSet(arg: DatesSetArg) {
+    setCalendarTitle(arg.view.title);
+    setRangeStart(arg.start);
+    setRangeEnd(arg.end);
+    void loadVisibleRange(arg.start, arg.end);
+  }
+
+  function calendarApi() {
+    return calendarRef.current?.getApi() ?? null;
+  }
+
+  function handlePrevious() {
+    calendarApi()?.prev();
+    onPreviousWeek();
+  }
+
+  function handleNext() {
+    calendarApi()?.next();
+    onNextWeek();
+  }
+
+  function handleToday() {
+    calendarApi()?.today();
+    onTodayWeek();
+  }
+
+  function handleViewChange(nextView: PlannerViewName) {
+    setView(nextView);
+    calendarApi()?.changeView(nextView);
+  }
+
+  function openNewRequest(date = formatDateKey(), time = "09:00") {
+    setRequestForm(initialRequestForm(date, time));
+    setShowRequestDrawer(true);
+  }
+
+  function handleSelect(arg: DateSelectArg) {
+    const date = formatDateKey(arg.start);
+    const minutes = Math.max(15, Math.round(((arg.end.getTime() - arg.start.getTime()) / 60_000) / 5) * 5);
+    setRequestForm({ ...initialRequestForm(date, dateToTime(arg.start)), estimated_minutes: String(minutes) });
+    setShowRequestDrawer(true);
+    calendarApi()?.unselect();
+  }
+
+  function handleEventClick(arg: EventClickArg) {
+    const block = arg.event.extendedProps.block as TimeBlock | undefined;
+    if (block) setSelectedBlock(block);
+  }
+
+  async function handleEventMove(arg: EventDropArg | EventResizeDoneArg) {
+    const block = arg.event.extendedProps.block as TimeBlock | undefined;
+    if (!block || !arg.event.start) {
+      arg.revert();
+      return;
+    }
+    if ((block.rigidity === "fixed" || block.rigidity === "anchored") && !window.confirm(`${block.title} is ${block.rigidity}. Move it anyway?`)) {
+      arg.revert();
+      return;
+    }
+
+    const end = arg.event.end ?? new Date(arg.event.start.getTime() + Math.max(15, block.estimated_minutes) * 60_000);
+    try {
+      await updateTimeBlock(block.id, {
+        date: formatDateKey(arg.event.start),
+        start_time: dateToTime(arg.event.start),
+        end_time: dateToTime(end),
+      });
+      await loadVisibleRange();
+      await onRefreshSchedule();
+    } catch (caught) {
+      setCalendarError(caught instanceof Error ? caught.message : "Unable to move time block.");
+      arg.revert();
+    }
+  }
+
+  async function handleGenerateVisibleWeek() {
+    setLocalGeneratingWeek(true);
+    setCalendarError(null);
+    try {
+      const week = await generateScheduleWeek({ week_start: currentWeekStart });
+      setLoadedWeeks((current) => ({ ...current, [week.week_start]: week }));
+      await Promise.all([loadVisibleRange(), loadPlannerDrawers()]);
+    } catch (caught) {
+      setCalendarError(caught instanceof Error ? caught.message : "Unable to generate week.");
+    } finally {
+      setLocalGeneratingWeek(false);
+    }
+  }
+
+  async function handlePlanToday() {
+    await onGenerateDay();
+    calendarApi()?.today();
+    await loadVisibleRange();
+  }
+
+  async function handleCreateRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSchedulerRunning(true);
+    setCalendarError(null);
+    try {
+      await createScheduleRequest(buildScheduleRequestPayload(requestForm));
+      setShowRequestDrawer(false);
+      await loadPlannerDrawers();
+    } catch (caught) {
+      setCalendarError(caught instanceof Error ? caught.message : "Unable to create schedule request.");
+    } finally {
+      setSchedulerRunning(false);
+    }
+  }
+
+  async function handleProcessPending() {
+    setSchedulerRunning(true);
+    setCalendarError(null);
+    try {
+      await processPendingScheduleRequests();
+      await Promise.all([loadVisibleRange(), loadPlannerDrawers(), onRefreshSchedule()]);
+    } catch (caught) {
+      setCalendarError(caught instanceof Error ? caught.message : "Unable to process pending requests.");
+    } finally {
+      setSchedulerRunning(false);
+    }
+  }
+
+  async function handleDetectConflicts() {
+    setSchedulerRunning(true);
+    setCalendarError(null);
+    try {
+      const detected = await detectScheduleConflicts({ start_date: rangeStart ? formatDateKey(rangeStart) : currentWeekStart, end_date: rangeEndKey(rangeEnd) });
+      setConflicts(detected);
+      setShowConflictsDrawer(true);
+    } catch (caught) {
+      setCalendarError(caught instanceof Error ? caught.message : "Unable to detect schedule conflicts.");
+    } finally {
+      setSchedulerRunning(false);
+    }
+  }
+
+  async function handleResolveConflict(conflict: ScheduleConflict) {
+    try {
+      await resolveScheduleConflict(conflict.id);
+      await loadPlannerDrawers();
+    } catch (caught) {
+      setCalendarError(caught instanceof Error ? caught.message : "Unable to resolve conflict.");
+    }
+  }
+
+  async function handleDismissConflict(conflict: ScheduleConflict) {
+    try {
+      await dismissScheduleConflict(conflict.id);
+      await loadPlannerDrawers();
+    } catch (caught) {
+      setCalendarError(caught instanceof Error ? caught.message : "Unable to dismiss conflict.");
+    }
+  }
+
+  async function refreshAfterBlockAction(action: () => Promise<void>) {
+    await action();
+    await loadVisibleRange();
+  }
+
+  async function handleEditSubmit(event: FormEvent<HTMLFormElement>) {
+    await onBlockEditSubmit(event);
+    await loadVisibleRange();
+  }
+
+  return (
+    <section className="grid gap-4">
+      <PlannerToolbar
+        title={calendarTitle}
+        view={view}
+        conflictCount={openConflicts.length}
+        pendingRequestCount={pendingRequestCount}
+        isGeneratingWeek={isGeneratingWeek || localGeneratingWeek}
+        isGeneratingDay={isGeneratingDay}
+        isRunningScheduler={schedulerRunning}
+        onPrevious={handlePrevious}
+        onToday={handleToday}
+        onNext={handleNext}
+        onViewChange={handleViewChange}
+        onGenerateWeek={() => void handleGenerateVisibleWeek()}
+        onPlanToday={() => void handlePlanToday()}
+        onNewRequest={() => openNewRequest(rangeStart ? formatDateKey(rangeStart) : formatDateKey(), "09:00")}
+        onOpenRequests={() => setShowRequestsDrawer(true)}
+        onOpenConflicts={() => setShowConflictsDrawer(true)}
+        onOpenSettings={() => setShowSettingsDrawer(true)}
+        onProcessPending={() => void handleProcessPending()}
+        onDetectConflicts={() => void handleDetectConflicts()}
+      />
+
+      {calendarError ? <ErrorState title="Planner request failed" message={calendarError} actions={<RetryButton onRetry={() => void loadVisibleRange()} isLoading={calendarLoading} />} /> : null}
+      {calendarLoading || isLoadingSchedule ? <LoadingState label="Loading planner calendar" /> : null}
+
+      <div className="relative">
+        <PlannerCalendar
+          calendarRef={calendarRef}
+          events={calendarEvents}
+          initialView={defaultView}
+          dayStart={dayStart}
+          dayEnd={dayEnd}
+          slotDuration={slotDuration}
+          showWeekends={showWeekends}
+          onDatesSet={handleDatesSet}
+          onEventClick={handleEventClick}
+          onSelect={handleSelect}
+          onEventDrop={(arg) => void handleEventMove(arg)}
+          onEventResize={(arg) => void handleEventMove(arg)}
+        />
+        <div className="pointer-events-none absolute bottom-3 left-3 z-10 hidden max-w-3xl lg:block">
+          <div className="pointer-events-auto rounded-lg border border-stone-200 bg-white/95 p-2 shadow-sm backdrop-blur">
+            <PlannerLegend />
+          </div>
+        </div>
+        {!calendarLoading && calendarEvents.length === 0 ? (
+          <div className="absolute right-3 top-3 z-10 max-w-sm">
+            <EmptyState
+              title="No scheduled blocks in this view."
+              description="The calendar grid is still ready for schedule requests."
+              actions={
+                <>
+                  <button type="button" className="rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white hover:bg-cyan-900" onClick={() => void handleGenerateVisibleWeek()}>
+                    Generate My Week
+                  </button>
+                  <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800" onClick={() => openNewRequest(rangeStart ? formatDateKey(rangeStart) : formatDateKey(), "09:00")}>
+                    New Schedule Request
+                  </button>
+                </>
+              }
+              className="bg-white/95 py-3 text-left shadow-sm backdrop-blur"
+            />
+          </div>
+        ) : null}
+      </div>
+
+      {selectedBlock ? (
+        <TimeBlockDetailDrawer
+          block={selectedBlock}
+          conflicts={openConflicts.filter((conflict) => conflict.related_time_block_id === selectedBlock.id || conflict.date === selectedBlock.date)}
+          onClose={() => setSelectedBlock(null)}
+          onEdit={() => {
+            onBeginEditBlock(selectedBlock);
+            setSelectedBlock(null);
+          }}
+          onBlockStatus={(block, status) => refreshAfterBlockAction(() => onBlockStatus(block, status))}
+          onBlockSyncToggle={(block, sync) => refreshAfterBlockAction(() => onBlockSyncToggle(block, sync))}
+          onSyncTimeBlock={(block) => refreshAfterBlockAction(() => onSyncTimeBlock(block))}
+          onDeleteGoogleEvent={(block) => refreshAfterBlockAction(() => onDeleteGoogleEvent(block))}
+          onNavigate={onNavigate}
+        />
+      ) : null}
+
+      {editingBlock ? (
+        <TimeBlockEditDrawer
+          block={editingBlock}
+          form={blockEditForm}
+          isSaving={isSavingBlock}
+          onClose={onCloseEditBlock}
+          onSubmit={handleEditSubmit}
+          onChange={onBlockEditFormChange}
+        />
+      ) : null}
+
+      {showRequestDrawer ? (
+        <ScheduleRequestDrawer
+          form={requestForm}
+          isSaving={schedulerRunning}
+          onClose={() => setShowRequestDrawer(false)}
+          onSubmit={handleCreateRequest}
+          onChange={setRequestForm}
+        />
+      ) : null}
+
+      {showRequestsDrawer ? (
+        <RequestsDrawer
+          requests={requests}
+          isLoading={drawerLoading}
+          isProcessing={schedulerRunning}
+          statusFilter={requestStatusFilter}
+          onStatusFilterChange={setRequestStatusFilter}
+          onClose={() => setShowRequestsDrawer(false)}
+          onNewRequest={() => openNewRequest(rangeStart ? formatDateKey(rangeStart) : formatDateKey(), "09:00")}
+          onProcessPending={() => void handleProcessPending()}
+        />
+      ) : null}
+
+      {showConflictsDrawer ? (
+        <ConflictsDrawer
+          conflicts={openConflicts}
+          severityFilter={conflictSeverityFilter}
+          onSeverityFilterChange={setConflictSeverityFilter}
+          onClose={() => setShowConflictsDrawer(false)}
+          onResolve={(conflict) => void handleResolveConflict(conflict)}
+          onDismiss={(conflict) => void handleDismissConflict(conflict)}
+        />
+      ) : null}
+
+      <PlannerSettingsDrawer
+        open={showSettingsDrawer}
+        weekStart={currentWeekStart}
+        defaultView={defaultView}
+        dayStart={dayStart}
+        dayEnd={dayEnd}
+        slotDuration={slotDuration}
+        showWeekends={showWeekends}
+        onClose={() => setShowSettingsDrawer(false)}
+        onDefaultViewChange={(nextView) => {
+          setDefaultView(nextView);
+          handleViewChange(nextView);
+        }}
+        onDayStartChange={setDayStart}
+        onDayEndChange={setDayEnd}
+        onSlotDurationChange={setSlotDuration}
+        onShowWeekendsChange={setShowWeekends}
+        onScheduleChanged={async () => {
+          await Promise.all([loadVisibleRange(), onRefreshSchedule()]);
+        }}
+      />
+    </section>
+  );
+}

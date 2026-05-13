@@ -5,6 +5,7 @@ from datetime import date, datetime, time, timedelta
 from sqlmodel import Session, select
 
 from ..core.audit_log import record_audit_log
+from ..core.review_queue import get_review_summary, is_snoozed
 from ..core.system_log import record_system_log
 from ..finance.scheduling_hooks import create_weekly_finance_review_request
 from ..fitness.scheduling_hooks import create_next_week_fitness_requests
@@ -128,7 +129,12 @@ def get_weekly_review_dashboard(session: Session, week_start: date) -> Dashboard
     )
     completed_blocks = [block for block in blocks if block.status == "completed"]
     skipped_blocks = [block for block in blocks if block.status == "skipped"]
-    open_review_items = list(session.exec(select(ReviewItem).where(ReviewItem.status == "open").order_by(ReviewItem.created_at.desc())).all())
+    review_summary = get_review_summary(session)
+    open_review_items = [
+        item
+        for item in session.exec(select(ReviewItem).where(ReviewItem.status == "open").order_by(ReviewItem.priority_score.desc(), ReviewItem.created_at.desc())).all()
+        if not is_snoozed(item)
+    ]
     schedule_conflicts = list(
         session.exec(
             select(ScheduleConflict)
@@ -395,6 +401,7 @@ def get_weekly_review_dashboard(session: Session, week_start: date) -> Dashboard
         completed_blocks=completed_blocks,
         skipped_blocks=skipped_blocks,
         open_review_items=open_review_items,
+        review_queue_summary=review_summary.model_dump(),
         schedule_conflicts=schedule_conflicts,
         stale_schedule_requests=stale_requests,
         action_items_completed=completed_actions[:12],

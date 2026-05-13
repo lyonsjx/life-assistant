@@ -1,0 +1,98 @@
+import { CheckCircle2, ExternalLink, RefreshCw, SkipForward, Trash2, X } from "lucide-react";
+
+import { Button, CategoryBadge, StatusBadge } from "../ui";
+import type { ScheduleConflict, TimeBlock } from "../../types";
+import { formatDate, formatDateTime, formatTimeRange } from "./plannerUtils";
+
+export function TimeBlockDetailDrawer({
+  block,
+  conflicts,
+  onClose,
+  onEdit,
+  onBlockStatus,
+  onBlockSyncToggle,
+  onSyncTimeBlock,
+  onDeleteGoogleEvent,
+  onNavigate,
+}: {
+  block: TimeBlock;
+  conflicts: ScheduleConflict[];
+  onClose: () => void;
+  onEdit: () => void;
+  onBlockStatus: (block: TimeBlock, nextStatus: string) => Promise<void>;
+  onBlockSyncToggle: (block: TimeBlock, syncToGoogle: boolean) => Promise<void>;
+  onSyncTimeBlock: (block: TimeBlock) => Promise<void>;
+  onDeleteGoogleEvent: (block: TimeBlock) => Promise<void>;
+  onNavigate: (view: string) => void;
+}) {
+  return (
+    <aside className="fixed inset-y-0 right-0 z-40 w-full max-w-md overflow-y-auto border-l border-stone-200 bg-white p-5 shadow-2xl">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-cyan-700">TimeBlock</p>
+          <h2 className="mt-1 text-2xl font-semibold text-slate-950">{block.title}</h2>
+          <p className="mt-1 text-sm text-stone-600">{formatDate(block.date)} · {formatTimeRange(block)}</p>
+        </div>
+        <button type="button" className="rounded-md p-2 text-stone-500 hover:bg-stone-100 hover:text-slate-900" onClick={onClose} aria-label="Close time block details">
+          <X className="h-5 w-5" aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        <CategoryBadge category={block.category} />
+        <StatusBadge status={block.status} />
+        <StatusBadge status={block.google_sync_status || "not synced"} />
+      </div>
+
+      <div className="mt-5 grid gap-3 rounded-lg border border-stone-200 bg-stone-50 p-4 text-sm">
+        <p><span className="font-semibold text-slate-800">Priority:</span> {block.priority}</p>
+        <p><span className="font-semibold text-slate-800">Rigidity:</span> {block.rigidity}</p>
+        <p><span className="font-semibold text-slate-800">Estimated:</span> {block.estimated_minutes} min</p>
+        <p><span className="font-semibold text-slate-800">Google sync:</span> {block.sync_to_google_calendar ? "enabled" : "disabled"}</p>
+        {block.last_google_sync_at ? <p><span className="font-semibold text-slate-800">Last synced:</span> {formatDateTime(block.last_google_sync_at)}</p> : null}
+        {block.google_sync_error ? <p className="text-rose-700">{block.google_sync_error}</p> : null}
+      </div>
+
+      {conflicts.length ? (
+        <div className="mt-5 rounded-lg border border-rose-200 bg-rose-50 p-4">
+          <h3 className="font-semibold text-rose-950">Conflicts</h3>
+          <div className="mt-3 grid gap-2">
+            {conflicts.map((conflict) => (
+              <div key={conflict.id} className="rounded-md bg-white/70 p-3 text-sm text-rose-900">
+                <p className="font-semibold">{conflict.title}</p>
+                {conflict.description ? <p className="mt-1">{conflict.description}</p> : null}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      <div className="mt-5 grid gap-2 sm:grid-cols-2">
+        <Button variant="primary" onClick={onEdit}>Edit</Button>
+        <Button variant="success" icon={<CheckCircle2 className="h-4 w-4" aria-hidden="true" />} onClick={() => void onBlockStatus(block, "completed")}>
+          Complete
+        </Button>
+        <Button icon={<SkipForward className="h-4 w-4" aria-hidden="true" />} onClick={() => void onBlockStatus(block, "skipped")}>
+          Skip
+        </Button>
+        <Button icon={<RefreshCw className="h-4 w-4" aria-hidden="true" />} onClick={() => void onSyncTimeBlock(block)}>
+          Sync to Google
+        </Button>
+        <Button onClick={() => void onBlockSyncToggle(block, !block.sync_to_google_calendar)}>
+          {block.sync_to_google_calendar ? "Disable Google sync" : "Enable Google sync"}
+        </Button>
+        {block.google_calendar_event_id ? (
+          <Button variant="destructive" icon={<Trash2 className="h-4 w-4" aria-hidden="true" />} onClick={() => void onDeleteGoogleEvent(block)}>
+            Remove Google event
+          </Button>
+        ) : null}
+      </div>
+
+      {block.source_type ? (
+        <Button className="mt-3 w-full" icon={<ExternalLink className="h-4 w-4" aria-hidden="true" />} onClick={() => onNavigate(block.source_type ?? "planner")}>
+          Open Source
+        </Button>
+      ) : null}
+    </aside>
+  );
+}

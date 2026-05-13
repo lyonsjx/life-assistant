@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Lightbulb, Loader2 } from "lucide-react";
 
 import { getActiveInsights } from "./api";
+import { EmptyState, LoadingState, SectionCard, SeverityBadge, StatusBadge } from "./components/ui";
 import type { Insight } from "./types";
 
 type Props = {
@@ -39,23 +40,25 @@ export default function ModuleInsightsPanel({ sourceModule, sourceModules, title
   }, [limit, sourceKey]);
 
   return (
-    <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">{title}</h2>
-          <p className="mt-1 text-sm text-stone-500">Active rule-based signals for this module.</p>
-        </div>
-        {isLoading ? <Loader2 className="h-4 w-4 animate-spin text-stone-500" aria-hidden="true" /> : <Lightbulb className="h-4 w-4 text-cyan-700" aria-hidden="true" />}
-      </div>
-      {!insights.length ? (
-        <p className="text-sm text-stone-500">No active insights.</p>
+    <SectionCard
+      title={title}
+      description="Active rule-based signals for this module."
+      actions={
+        isLoading ? <Loader2 className="h-4 w-4 animate-spin text-stone-500" aria-hidden="true" /> : <Lightbulb className="h-4 w-4 text-cyan-700" aria-hidden="true" />
+      }
+      bodyClassName="grid gap-2"
+    >
+      {isLoading ? (
+        <LoadingState label="Loading insights" className="py-4" />
+      ) : !insights.length ? (
+        <EmptyState title="No active insights." description="This module has no current rule-based signals." className="py-6" />
       ) : (
         <div className="grid gap-2">
           {insights.map((insight) => (
             <article key={insight.id} className="rounded-md border border-stone-200 bg-stone-50 px-3 py-2">
               <div className="mb-1 flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold uppercase text-stone-600 ring-1 ring-stone-200">{insight.severity}</span>
-                <span className="text-xs capitalize text-stone-500">{insight.insight_type.replace("_", " ")}</span>
+                <SeverityBadge severity={insight.severity} />
+                <StatusBadge status={insight.insight_type} />
               </div>
               <p className="font-semibold text-slate-950">{insight.title}</p>
               {insight.description ? <p className="mt-1 text-sm leading-6 text-stone-600">{insight.description}</p> : null}
@@ -63,6 +66,6 @@ export default function ModuleInsightsPanel({ sourceModule, sourceModules, title
           ))}
         </div>
       )}
-    </section>
+    </SectionCard>
   );
 }

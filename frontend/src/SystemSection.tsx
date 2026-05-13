@@ -3,6 +3,7 @@ import { AlertTriangle, Archive, CheckCircle2, EyeOff, Loader2, RotateCw, Toggle
 
 import {
   cleanupBackups,
+  clearDemoData,
   createJsonExport,
   createPreMigrationBackup,
   dismissCoreReviewItem,
@@ -29,11 +30,15 @@ import {
   runFilesBackup,
   runFullBackup,
   restoreBackup,
+  runSmokeCheck,
   syncGoogleCalendar,
+  seedDemoData,
   triggerDueReminders,
   updateFeatureFlag,
   validateRestore,
 } from "./api";
+import { DataTable, DataToolbar, PaginationControls, paginate } from "./components/data";
+import { Button, EmptyState, ErrorState, LoadingState, RetryButton, StatusBadge } from "./components/ui";
 import ModuleInsightsPanel from "./ModuleInsightsPanel";
 import type {
   AuditLog,
@@ -43,6 +48,7 @@ import type {
   BackupValidationSummary,
   BackupRun,
   ExportRun,
+  DemoDataResult,
   FeatureFlag,
   DevHealthSummary,
   GoogleCalendarStatus,
@@ -53,6 +59,7 @@ import type {
   Reminder,
   RestoreRun,
   ReviewItem,
+  SmokeCheckResult,
   SystemHealthDetail,
   SystemLog,
 } from "./types";
@@ -68,7 +75,7 @@ function formatDateTime(value: string | null) {
 }
 
 function badgeClass(value: string) {
-  if (["completed", "resolved", "connected", "success", "info"].includes(value)) {
+  if (["completed", "resolved", "connected", "success", "info", "ok"].includes(value)) {
     return "bg-emerald-50 text-emerald-700 ring-emerald-200";
   }
   if (["failed", "error", "important"].includes(value)) {
@@ -111,6 +118,8 @@ export default function SystemSection() {
   const [health, setHealth] = useState<SystemHealthDetail | null>(null);
   const [devHealth, setDevHealth] = useState<DevHealthSummary | null>(null);
   const [productionHealth, setProductionHealth] = useState<ProductionHealthSummary | null>(null);
+  const [smokeResult, setSmokeResult] = useState<SmokeCheckResult | null>(null);
+  const [demoResult, setDemoResult] = useState<DemoDataResult | null>(null);
   const [calendarStatus, setCalendarStatus] = useState<GoogleCalendarStatus | null>(null);
   const [overdueReminders, setOverdueReminders] = useState<Reminder[]>([]);
   const [notificationEvents, setNotificationEvents] = useState<NotificationEvent[]>([]);
@@ -123,9 +132,41 @@ export default function SystemSection() {
   const [restoreConfirmed, setRestoreConfirmed] = useState(false);
   const [restoreValidation, setRestoreValidation] = useState<RestoreRun | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showAdvancedDemoTools, setShowAdvancedDemoTools] = useState(false);
+  const [backupStatusFilter, setBackupStatusFilter] = useState("");
+  const [backupTypeFilter, setBackupTypeFilter] = useState("");
+  const [backupSort, setBackupSort] = useState("newest");
+  const [backupPage, setBackupPage] = useState(1);
+  const [auditQuery, setAuditQuery] = useState("");
+  const [auditModuleFilter, setAuditModuleFilter] = useState("");
 
   const recentErrors = useMemo(() => systemLogs.filter((log) => log.level === "error").slice(0, 6), [systemLogs]);
   const validationSummary = useMemo(() => parseValidationSummary(restoreValidation), [restoreValidation]);
+  const filteredBackups = useMemo(() => {
+    const filtered = backups.filter((backup) => {
+      const statusMatches = backupStatusFilter ? backup.status === backupStatusFilter : true;
+      const typeMatches = backupTypeFilter ? backup.backup_type === backupTypeFilter : true;
+      return statusMatches && typeMatches;
+    });
+    return [...filtered].sort((left, right) => {
+      if (backupSort === "oldest") return left.started_at.localeCompare(right.started_at);
+      if (backupSort === "size-desc") return (right.file_size_bytes ?? 0) - (left.file_size_bytes ?? 0);
+      if (backupSort === "type") return left.backup_type.localeCompare(right.backup_type);
+      return right.started_at.localeCompare(left.started_at);
+    });
+  }, [backups, backupStatusFilter, backupTypeFilter, backupSort]);
+  const filteredAuditLogs = useMemo(() => {
+    const query = auditQuery.toLowerCase();
+    return auditLogs.filter((log) => {
+      const queryMatches = query ? [log.action, log.actor, log.module, log.object_type].some((value) => value.toLowerCase().includes(query)) : true;
+      const moduleMatches = auditModuleFilter ? log.module === auditModuleFilter : true;
+      return queryMatches && moduleMatches;
+    });
+  }, [auditLogs, auditQuery, auditModuleFilter]);
+  const backupPageSize = 8;
+  const backupSafePage = Math.min(backupPage, Math.max(1, Math.ceil(filteredBackups.length / backupPageSize)));
+  const pagedBackups = paginate(filteredBackups, backupSafePage, backupPageSize);
+  const auditModules = useMemo(() => Array.from(new Set(auditLogs.map((log) => log.module))).sort(), [auditLogs]);
   const assistantFlags = useMemo(
     () => ({
       console: featureFlags.find((flag) => flag.key === "assistant_console_enabled")?.enabled ?? false,
@@ -349,9 +390,52 @@ export default function SystemSection() {
     }
   }
 
+  async function handleRunSmokeCheck() {
+    setActiveJob("smoke");
+    setError(null);
+    try {
+      setSmokeResult(await runSmokeCheck());
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to run smoke checks");
+    } finally {
+      setActiveJob(null);
+    }
+  }
+
+  async function handleSeedDemoData() {
+    if (!window.confirm("Seed safe fake demo data? This will not overwrite existing user data, and demo rows are clearly marked.")) return;
+    setActiveJob("seed-demo");
+    setError(null);
+    try {
+      const result = await seedDemoData(true);
+      setDemoResult(result);
+      await loadSystem();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to seed demo data");
+    } finally {
+      setActiveJob(null);
+    }
+  }
+
+  async function handleClearDemoData() {
+    if (!window.confirm("Clear demo-marked data only? A database backup will be created before anything is deleted.")) return;
+    setActiveJob("clear-demo");
+    setError(null);
+    try {
+      const result = await clearDemoData(true);
+      setDemoResult(result);
+      await loadSystem();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to clear demo data");
+    } finally {
+      setActiveJob(null);
+    }
+  }
+
   return (
     <div className="grid gap-6">
-      {error ? <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div> : null}
+      {error ? <ErrorState title="System action failed" message={error} actions={<RetryButton onRetry={() => void loadSystem()} isLoading={isLoading} />} /> : null}
+      {isLoading ? <LoadingState label="Loading system health, backups, and logs" /> : null}
 
       <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
         <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -359,9 +443,7 @@ export default function SystemSection() {
             <h2 className="text-xl font-semibold">System Health</h2>
             <p className="mt-1 text-sm text-stone-500">{health?.warnings.length ?? 0} warnings</p>
           </div>
-          <span className={`w-fit rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(health?.database_reachable ? "completed" : "failed")}`}>
-            {health?.database_reachable ? "database reachable" : "database issue"}
-          </span>
+          <StatusBadge status={health?.database_reachable ? "database reachable" : "database issue"} />
         </div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
@@ -482,6 +564,101 @@ export default function SystemSection() {
         </div>
       </section>
 
+      <section className="grid gap-6 lg:grid-cols-2">
+        <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h2 className="text-xl font-semibold">Smoke Tests</h2>
+              <p className="mt-1 text-sm text-stone-500">Fast production-safe checks for deploy verification. No external syncs are run.</p>
+            </div>
+            <Button
+              onClick={() => void handleRunSmokeCheck()}
+              disabled={activeJob !== null}
+              icon={activeJob === "smoke" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
+            >
+              Run Smoke Test
+            </Button>
+          </div>
+          {smokeResult ? (
+            <div className="grid gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50 p-3">
+                <div>
+                  <p className="text-sm text-stone-500">Overall status</p>
+                  <p className="mt-1 font-semibold">{smokeResult.status}</p>
+                </div>
+                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(smokeResult.status)}`}>
+                  {smokeResult.checks.filter((check) => check.status === "ok").length}/{smokeResult.checks.length} ok
+                </span>
+              </div>
+              <div className="grid gap-2">
+                {smokeResult.checks.map((check) => (
+                  <article key={check.key} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-semibold text-slate-950">{check.label}</p>
+                      <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(check.status)}`}>{check.status}</span>
+                    </div>
+                    {check.details ? <p className="mt-1 text-sm text-stone-600">{check.details}</p> : null}
+                    {check.action_url ? <a className="mt-2 inline-block text-sm font-semibold text-cyan-800 hover:text-cyan-900" href={check.action_url}>Open related page</a> : null}
+                  </article>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <EmptyState title="Smoke tests have not run in this session." description="Run them after deploys to verify the database, storage, auth, dashboard, planner, review queue, and integration configuration." className="py-5" />
+          )}
+        </div>
+
+        <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h2 className="text-xl font-semibold">Demo Data</h2>
+              <p className="mt-1 text-sm text-stone-500">Optional fake records for testing screens without personal data.</p>
+            </div>
+            {productionHealth?.app_env === "production" && !showAdvancedDemoTools ? (
+              <Button variant="secondary" onClick={() => setShowAdvancedDemoTools(true)}>
+                Show Advanced
+              </Button>
+            ) : null}
+          </div>
+          {productionHealth?.app_env === "production" && !showAdvancedDemoTools ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              Demo tools are hidden in production by default. They require login, explicit confirmation, and only create fake demo-marked rows.
+            </div>
+          ) : (
+            <div className="grid gap-4">
+              <div className="rounded-lg border border-cyan-100 bg-cyan-50 p-4 text-sm text-cyan-950">
+                Seeded records use fake names, fake metrics, and demo markers. Clearing demo data deletes only demo-marked rows and creates a database backup first.
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  onClick={() => void handleSeedDemoData()}
+                  disabled={activeJob !== null}
+                  icon={activeJob === "seed-demo" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
+                >
+                  Seed Demo Data
+                </Button>
+                <Button
+                  variant="destructive"
+                  onClick={() => void handleClearDemoData()}
+                  disabled={activeJob !== null}
+                  icon={activeJob === "clear-demo" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <AlertTriangle className="h-4 w-4" aria-hidden="true" />}
+                >
+                  Clear Demo Data
+                </Button>
+              </div>
+              {demoResult ? (
+                <div className="rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm">
+                  <p className="font-semibold text-slate-950">{demoResult.message}</p>
+                  {Object.keys(demoResult.created).length ? <p className="mt-2 text-stone-600">Created: {Object.entries(demoResult.created).map(([key, value]) => `${key} ${value}`).join(", ")}</p> : null}
+                  {Object.keys(demoResult.deleted).length ? <p className="mt-2 text-stone-600">Deleted: {Object.entries(demoResult.deleted).map(([key, value]) => `${key} ${value}`).join(", ")}</p> : null}
+                  {demoResult.backup_path ? <p className="mt-2 break-all text-stone-600">Backup: {demoResult.backup_path}</p> : null}
+                </div>
+              ) : null}
+            </div>
+          )}
+        </div>
+      </section>
+
       <ModuleInsightsPanel sourceModule="system" title="System Insights" />
 
       <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
@@ -528,15 +705,13 @@ export default function SystemSection() {
             <h2 className="text-xl font-semibold">Review Queue</h2>
             <p className="mt-1 text-sm text-stone-500">{reviewItems.length} open items</p>
           </div>
-          <button
-            type="button"
-            className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
+          <Button
             onClick={() => void loadSystem()}
             disabled={isLoading}
+            icon={isLoading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RotateCw className="h-4 w-4" aria-hidden="true" />}
           >
-            {isLoading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RotateCw className="h-4 w-4" aria-hidden="true" />}
             Refresh
-          </button>
+          </Button>
         </div>
 
         {reviewItems.length === 0 ? (
@@ -612,7 +787,7 @@ export default function SystemSection() {
                 {run.error_message ? <p className="mt-2 text-sm text-rose-700">{run.error_message}</p> : null}
               </article>
             ))}
-            {exportRuns.length === 0 ? <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">No exports yet.</p> : null}
+            {exportRuns.length === 0 ? <EmptyState title="No exports yet." description="Create a JSON export when you want a user-readable copy of app data." className="py-5" /> : null}
           </div>
         </div>
 
@@ -759,7 +934,7 @@ export default function SystemSection() {
           <h2 className="text-xl font-semibold">Recent Errors</h2>
           <div className="mt-4 grid gap-3">
             {recentErrors.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">No recent errors.</p>
+              <EmptyState title="No recent errors." description="System logs will show here when backend jobs or integrations fail." className="py-5" />
             ) : (
               recentErrors.map((log) => (
                 <article key={log.id} className="rounded-lg border border-rose-100 bg-rose-50 p-3">
@@ -807,24 +982,61 @@ export default function SystemSection() {
               </button>
             </div>
           </div>
-          <div className="mt-4 grid gap-3">
-            {backups.slice(0, 5).map((backup) => (
-              <article key={backup.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(backup.status)}`}>{backup.status}</span>
-                    <span className="text-xs font-semibold uppercase tracking-wide text-stone-500">{backup.backup_type}</span>
-                  </div>
-                  <span className="text-xs text-stone-500">{formatDateTime(backup.finished_at ?? backup.started_at)}</span>
-                </div>
-                <p className="mt-2 text-xs text-stone-500">
-                  {formatBytes(backup.file_size_bytes)} {backup.checksum_sha256 ? `- sha256 ${backup.checksum_sha256.slice(0, 12)}...` : ""}
-                </p>
-                {backup.file_path ? <p className="mt-2 break-all text-xs text-stone-600">{backup.file_path}</p> : null}
-                {backup.error_message ? <p className="mt-2 text-sm text-rose-700">{backup.error_message}</p> : null}
-              </article>
-            ))}
-          </div>
+          <DataToolbar
+            filters={[
+              {
+                key: "status",
+                label: "Status",
+                value: backupStatusFilter,
+                onChange: (value) => {
+                  setBackupStatusFilter(value);
+                  setBackupPage(1);
+                },
+                options: [{ value: "", label: "All statuses" }, ...Array.from(new Set(backups.map((backup) => backup.status))).sort().map((status) => ({ value: status, label: status }))],
+              },
+              {
+                key: "type",
+                label: "Type",
+                value: backupTypeFilter,
+                onChange: (value) => {
+                  setBackupTypeFilter(value);
+                  setBackupPage(1);
+                },
+                options: [{ value: "", label: "All types" }, ...Array.from(new Set(backups.map((backup) => backup.backup_type))).sort().map((type) => ({ value: type, label: type }))],
+              },
+            ]}
+            sortValue={backupSort}
+            onSortChange={(value) => {
+              setBackupSort(value);
+              setBackupPage(1);
+            }}
+            sortOptions={[
+              { value: "newest", label: "Newest" },
+              { value: "oldest", label: "Oldest" },
+              { value: "size-desc", label: "Largest file" },
+              { value: "type", label: "Type" },
+            ]}
+            resultCount={filteredBackups.length}
+            totalCount={backups.length}
+          />
+          <DataTable
+            rows={pagedBackups}
+            getRowKey={(backup) => backup.id}
+            emptyTitle="No backup runs match these filters."
+            emptyDescription="Run a backup or clear filters to see the backup history."
+            mobileTitle={(backup) => backup.backup_type}
+            mobileMeta={(backup) => formatDateTime(backup.finished_at ?? backup.started_at)}
+            mobileBadges={(backup) => <StatusBadge status={backup.status} />}
+            columns={[
+              { key: "type", header: "Type", render: (backup) => <span className="font-semibold capitalize">{backup.backup_type}</span> },
+              { key: "status", header: "Status", render: (backup) => <StatusBadge status={backup.status} /> },
+              { key: "size", header: "Size", render: (backup) => formatBytes(backup.file_size_bytes) },
+              { key: "checksum", header: "Checksum", render: (backup) => backup.checksum_sha256 ? `${backup.checksum_sha256.slice(0, 12)}...` : "Not recorded" },
+              { key: "finished", header: "Finished", render: (backup) => formatDateTime(backup.finished_at ?? backup.started_at) },
+              { key: "path", header: "Path", render: (backup) => <span className="break-all text-xs text-stone-600">{backup.file_path ?? backup.error_message ?? ""}</span> },
+            ]}
+          />
+          <PaginationControls page={backupSafePage} pageSize={backupPageSize} totalItems={filteredBackups.length} onPageChange={setBackupPage} />
         </div>
       </section>
 
@@ -909,19 +1121,38 @@ export default function SystemSection() {
 
         <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
           <h2 className="text-xl font-semibold">Recent Audit Log</h2>
-          <div className="mt-4 grid gap-3">
-            {auditLogs.map((log) => (
-              <article key={log.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-sm font-semibold text-slate-950">{log.action}</p>
-                  <span className="text-xs text-stone-500">{formatDateTime(log.created_at)}</span>
-                </div>
-                <p className="mt-1 text-xs uppercase tracking-wide text-stone-500">
-                  {log.actor} - {log.module} - {log.object_type}
-                </p>
-              </article>
-            ))}
-          </div>
+          <DataToolbar
+            searchValue={auditQuery}
+            onSearchChange={setAuditQuery}
+            searchLabel="Search audit log"
+            searchPlaceholder="Action, actor, module, or object"
+            filters={[
+              {
+                key: "module",
+                label: "Module",
+                value: auditModuleFilter,
+                onChange: setAuditModuleFilter,
+                options: [{ value: "", label: "All modules" }, ...auditModules.map((module) => ({ value: module, label: module }))],
+              },
+            ]}
+            resultCount={filteredAuditLogs.length}
+            totalCount={auditLogs.length}
+          />
+          <DataTable
+            rows={filteredAuditLogs}
+            getRowKey={(log) => log.id}
+            emptyTitle="No audit events match these filters."
+            emptyDescription="Clear filters or perform an action that writes an audit event."
+            mobileTitle={(log) => log.action}
+            mobileMeta={(log) => `${log.actor} · ${log.module} · ${formatDateTime(log.created_at)}`}
+            columns={[
+              { key: "action", header: "Action", render: (log) => <span className="font-semibold text-slate-950">{log.action}</span> },
+              { key: "module", header: "Module", render: (log) => log.module },
+              { key: "object", header: "Object", render: (log) => `${log.object_type}${log.object_id ? ` #${log.object_id}` : ""}` },
+              { key: "actor", header: "Actor", render: (log) => log.actor },
+              { key: "created", header: "Created", render: (log) => formatDateTime(log.created_at) },
+            ]}
+          />
         </div>
       </section>
     </div>

@@ -1,0 +1,2 @@
+"""Global search helpers."""
+

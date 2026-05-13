@@ -19,7 +19,9 @@ import {
   updateReminderRule,
   updateReminderSettings,
 } from "./api";
+import { DataCardList, DataToolbar, PaginationControls, paginate } from "./components/data";
 import { FormField, fieldDescribedBy } from "./components/forms";
+import { EmptyState, ErrorState, LoadingState, RetryButton, StatusBadge } from "./components/ui";
 import type { NewReminder, NewReminderRule, NotificationEvent, Reminder, ReminderRule, ReminderSettings } from "./types";
 
 const emptyReminder: NewReminder = {
@@ -126,12 +128,42 @@ export default function RemindersSection() {
   const [events, setEvents] = useState<NotificationEvent[]>([]);
   const [reminderForm, setReminderForm] = useState<NewReminder>(emptyReminder);
   const [ruleForm, setRuleForm] = useState<NewReminderRule>(emptyRule);
+  const [reminderQuery, setReminderQuery] = useState("");
+  const [reminderStatusFilter, setReminderStatusFilter] = useState("");
+  const [reminderSourceFilter, setReminderSourceFilter] = useState("");
+  const [reminderSort, setReminderSort] = useState("trigger-asc");
+  const [reminderPage, setReminderPage] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const snoozed = useMemo(() => allReminders.filter((reminder) => reminder.status === "snoozed"), [allReminders]);
   const completedOrDismissed = useMemo(() => allReminders.filter((reminder) => ["completed", "dismissed"].includes(reminder.status)).slice(0, 10), [allReminders]);
   const failedEvents = useMemo(() => events.filter((event) => event.status === "failed"), [events]);
+  const reminderPageSize = 12;
+  const reminderSources = useMemo(() => Array.from(new Set(allReminders.map((reminder) => reminder.source_module))).filter(Boolean).sort(), [allReminders]);
+  const filteredReminders = useMemo(() => {
+    const query = reminderQuery.toLowerCase();
+    const filtered = allReminders.filter((reminder) => {
+      const queryMatches = query
+        ? [reminder.title, reminder.description, reminder.source_module, reminder.category, reminder.reminder_type].some((value) => (value ?? "").toLowerCase().includes(query))
+        : true;
+      const statusMatches = reminderStatusFilter ? reminder.status === reminderStatusFilter : true;
+      const sourceMatches = reminderSourceFilter ? reminder.source_module === reminderSourceFilter : true;
+      return queryMatches && statusMatches && sourceMatches;
+    });
+
+    return [...filtered].sort((left, right) => {
+      if (reminderSort === "trigger-desc") return (right.trigger_at ?? "").localeCompare(left.trigger_at ?? "");
+      if (reminderSort === "priority") {
+        const weights: Record<string, number> = { high: 3, medium: 2, low: 1 };
+        return (weights[right.priority] ?? 0) - (weights[left.priority] ?? 0);
+      }
+      if (reminderSort === "status") return left.status.localeCompare(right.status);
+      return (left.trigger_at ?? "").localeCompare(right.trigger_at ?? "");
+    });
+  }, [allReminders, reminderQuery, reminderStatusFilter, reminderSourceFilter, reminderSort]);
+  const reminderSafePage = Math.min(reminderPage, Math.max(1, Math.ceil(filteredReminders.length / reminderPageSize)));
+  const pagedReminders = paginate(filteredReminders, reminderSafePage, reminderPageSize);
 
   async function loadReminders() {
     setIsLoading(true);
@@ -245,14 +277,14 @@ export default function RemindersSection() {
 
   const renderList = (items: Reminder[], empty: string) =>
     items.length === 0 ? (
-      <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">{empty}</p>
+      <EmptyState title={empty} description="Create a reminder or let modules add time-based nudges when they schedule work." className="py-5" />
     ) : (
       <div className="grid gap-3">{items.map((reminder) => <ReminderCard key={reminder.id} reminder={reminder} onAction={handleReminderAction} />)}</div>
     );
 
   return (
     <div className="grid gap-6">
-      {error ? <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div> : null}
+      {error ? <ErrorState title="Reminders request failed" message={error} actions={<RetryButton onRetry={() => void loadReminders()} isLoading={isLoading} />} /> : null}
 
       <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -273,6 +305,8 @@ export default function RemindersSection() {
         </div>
       </section>
 
+      {isLoading ? <LoadingState label="Loading reminders" /> : null}
+
       <section className="grid gap-6 lg:grid-cols-[1fr_24rem]">
         <div className="grid gap-6">
           <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
@@ -288,6 +322,86 @@ export default function RemindersSection() {
           <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 text-lg font-semibold">Upcoming</h2>
             {renderList(upcoming.slice(0, 10), "No upcoming reminders.")}
+          </section>
+
+          <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="text-lg font-semibold">All Reminders</h2>
+            <p className="mt-1 text-sm text-stone-500">Search, sort, and filter every reminder without hunting through status sections.</p>
+            <DataToolbar
+              searchValue={reminderQuery}
+              onSearchChange={(value) => {
+                setReminderQuery(value);
+                setReminderPage(1);
+              }}
+              searchLabel="Search reminders"
+              searchPlaceholder="Title, module, category, or description"
+              filters={[
+                {
+                  key: "status",
+                  label: "Status",
+                  value: reminderStatusFilter,
+                  onChange: (value) => {
+                    setReminderStatusFilter(value);
+                    setReminderPage(1);
+                  },
+                  options: [
+                    { value: "", label: "All statuses" },
+                    ...Array.from(new Set(allReminders.map((reminder) => reminder.status))).sort().map((status) => ({ value: status, label: status.split("_").join(" ") })),
+                  ],
+                },
+                {
+                  key: "source",
+                  label: "Source",
+                  value: reminderSourceFilter,
+                  onChange: (value) => {
+                    setReminderSourceFilter(value);
+                    setReminderPage(1);
+                  },
+                  options: [{ value: "", label: "All modules" }, ...reminderSources.map((source) => ({ value: source, label: source }))],
+                },
+              ]}
+              sortValue={reminderSort}
+              onSortChange={(value) => {
+                setReminderSort(value);
+                setReminderPage(1);
+              }}
+              sortOptions={[
+                { value: "trigger-asc", label: "Trigger soonest" },
+                { value: "trigger-desc", label: "Trigger latest" },
+                { value: "priority", label: "Priority" },
+                { value: "status", label: "Status" },
+              ]}
+              resultCount={filteredReminders.length}
+              totalCount={allReminders.length}
+            />
+            <DataCardList
+              emptyTitle="No reminders match these filters."
+              emptyDescription="Try clearing filters or creating a reminder."
+              rows={pagedReminders.map((reminder) => ({
+                id: reminder.id,
+                title: reminder.title,
+                subtitle: `Trigger ${formatDateTime(reminder.trigger_at)} · Due ${formatDateTime(reminder.due_at)}`,
+                meta: `${reminder.source_module} · ${reminder.reminder_type}`,
+                description: reminder.description,
+                badges: (
+                  <>
+                    <StatusBadge status={reminder.priority} />
+                    <StatusBadge status={reminder.status} />
+                  </>
+                ),
+                actions: (
+                  <>
+                    <button type="button" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800" onClick={() => handleReminderAction(reminder, "snooze", 60)}>
+                      Snooze
+                    </button>
+                    <button type="button" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800" onClick={() => handleReminderAction(reminder, "complete")}>
+                      Complete
+                    </button>
+                  </>
+                ),
+              }))}
+            />
+            <PaginationControls page={reminderSafePage} pageSize={reminderPageSize} totalItems={filteredReminders.length} onPageChange={setReminderPage} />
           </section>
 
           <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">

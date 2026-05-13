@@ -1,4 +1,7 @@
-import { Bot, CalendarDays, Command, Dumbbell, Home, Lightbulb, ListTodo, Menu, Settings, ShieldCheck, ShoppingBasket, Utensils, X } from "lucide-react";
+import { Bot, CalendarDays, Command, ListTodo, Menu, ShieldCheck, X } from "lucide-react";
+
+import { isModuleRouteEnabled, routesByGroup } from "./routes";
+import type { MealsRouteView } from "./routes";
 
 type Props = {
   activeView: string;
@@ -6,7 +9,7 @@ type Props = {
   enabledModules: Set<string>;
   reviewCount: number;
   reminderCount: number;
-  onNavigate: (view: string, options?: { mealsView?: "grocery" }) => void;
+  onNavigate: (view: string, options?: { mealsView?: MealsRouteView }) => void;
   onMoreOpen: () => void;
   onMoreClose: () => void;
   onCommandOpen: () => void;
@@ -20,18 +23,7 @@ const primaryTabs = [
 ];
 
 export default function MobileNavigation({ activeView, isMoreOpen, enabledModules, reviewCount, reminderCount, onNavigate, onMoreOpen, onMoreClose, onCommandOpen }: Props) {
-  const moreItems = [
-    { view: "meals", label: "Meals", icon: Utensils, module: "meals" },
-    { view: "meals", label: "Grocery List", icon: ShoppingBasket, module: "meals", mealsView: "grocery" as const },
-    { view: "fitness", label: "Fitness", icon: Dumbbell, module: "fitness" },
-    { view: "fitness", label: "Garmin", icon: Dumbbell, module: "fitness" },
-    { view: "housework", label: "Housework", icon: Home, module: "housework" },
-    { view: "finances", label: "Finance", icon: ShieldCheck, module: "finance" },
-    { view: "reminders", label: "Reminders", icon: ListTodo, module: "reminders", count: reminderCount },
-    { view: "insights", label: "Insights", icon: Lightbulb },
-    { view: "settings", label: "Settings", icon: Settings },
-    { view: "system", label: "System", icon: ShieldCheck },
-  ].filter((item) => !item.module || enabledModules.has(item.module));
+  const moreGroups = routesByGroup((route) => Boolean(route.showInMobileMore) && isModuleRouteEnabled(route, enabledModules));
 
   return (
     <>
@@ -82,27 +74,42 @@ export default function MobileNavigation({ activeView, isMoreOpen, enabledModule
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              {moreItems.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={`${item.label}-${item.view}`}
-                    type="button"
-                    className="flex min-h-16 items-center gap-3 rounded-lg border border-stone-200 bg-stone-50 px-3 py-3 text-left font-semibold text-slate-800"
-                    onClick={() => {
-                      onNavigate(item.view, item.mealsView ? { mealsView: item.mealsView } : undefined);
-                      onMoreClose();
-                    }}
-                  >
-                    <Icon className="h-5 w-5 text-cyan-800" aria-hidden="true" />
-                    <span>
-                      {item.label}
-                      {item.count ? <span className="ml-2 rounded-full bg-rose-600 px-1.5 text-xs text-white">{item.count}</span> : null}
-                    </span>
-                  </button>
-                );
-              })}
+            <div className="grid gap-5">
+              {moreGroups.map((group) => (
+                <section key={group.key}>
+                  <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-stone-500">{group.label}</h3>
+                  <div className="grid grid-cols-2 gap-3">
+                    {group.routes.map((item) => {
+                      const Icon = item.icon;
+                      const count = item.key === "reminders" ? reminderCount : 0;
+                      return (
+                        <button
+                          key={`${item.label}-${item.view}-${item.key}`}
+                          type="button"
+                          className="flex min-h-16 items-center gap-3 rounded-lg border border-stone-200 bg-stone-50 px-3 py-3 text-left font-semibold text-slate-800"
+                          onClick={() => {
+                            if (item.key === "search") {
+                              onCommandOpen();
+                            } else {
+                              onNavigate(item.view, item.mealsView ? { mealsView: item.mealsView } : undefined);
+                              if (window.location.pathname !== item.path) {
+                                window.history.pushState({}, "", item.path);
+                              }
+                            }
+                            onMoreClose();
+                          }}
+                        >
+                          <Icon className="h-5 w-5 text-cyan-800" aria-hidden="true" />
+                          <span>
+                            {item.label}
+                            {count ? <span className="ml-2 rounded-full bg-rose-600 px-1.5 text-xs text-white">{count}</span> : null}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
             </div>
           </div>
         </div>

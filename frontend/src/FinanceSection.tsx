@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Loader2, Plus } from "lucide-react";
 
@@ -57,6 +57,8 @@ import {
   uploadFinanceImportFile,
 } from "./api";
 import { FormField, fieldDescribedBy } from "./components/forms";
+import { DataCardList, DataTable, DataToolbar, PaginationControls, paginate } from "./components/data";
+import { EmptyState, ErrorState, LoadingState, RetryButton, StatusBadge } from "./components/ui";
 import ModuleInsightsPanel from "./ModuleInsightsPanel";
 import type {
   AccountImportAlias,
@@ -206,6 +208,10 @@ function money(value: number, currency = "USD") {
   return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(value);
 }
 
+function includesText(value: string | null | undefined, query: string) {
+  return (value ?? "").toLowerCase().includes(query.toLowerCase());
+}
+
 function asNullableNumber(value: string) {
   return value ? Number(value) : null;
 }
@@ -238,6 +244,15 @@ export default function FinanceSection() {
   const [reviewTypeFilter, setReviewTypeFilter] = useState("");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadAccountId, setUploadAccountId] = useState("");
+  const [transactionQuery, setTransactionQuery] = useState("");
+  const [transactionStatusFilter, setTransactionStatusFilter] = useState("");
+  const [transactionAccountFilter, setTransactionAccountFilter] = useState("");
+  const [transactionSort, setTransactionSort] = useState("date-desc");
+  const [transactionPage, setTransactionPage] = useState(1);
+  const [importQuery, setImportQuery] = useState("");
+  const [importStatusFilter, setImportStatusFilter] = useState("");
+  const [importSort, setImportSort] = useState("started-desc");
+  const [importPage, setImportPage] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -739,6 +754,67 @@ export default function FinanceSection() {
   const failedRuns = importRuns.filter((run) => run.status === "failed");
   const unmappedRuns = importRuns.filter((run) => run.status === "needs_mapping");
   const selectedRun = selectedRunId ? importRuns.find((run) => run.id === selectedRunId) ?? null : null;
+  const transactionPageSize = 20;
+  const importPageSize = 12;
+
+  function transactionDisplayStatus(transaction: FinanceTransaction) {
+    if (transaction.pending) return "pending";
+    if (!transaction.reviewed) return "needs_review";
+    if (transaction.is_recurring) return "recurring";
+    return "reviewed";
+  }
+
+  const filteredTransactions = useMemo(() => {
+    const filtered = transactions.filter((transaction) => {
+      const status = transactionDisplayStatus(transaction);
+      const queryMatches = transactionQuery
+        ? includesText(transaction.description, transactionQuery) ||
+          includesText(transaction.merchant, transactionQuery) ||
+          includesText(transaction.notes, transactionQuery) ||
+          includesText(accountName(transaction.account_id), transactionQuery) ||
+          includesText(categoryName(transaction.category_id), transactionQuery)
+        : true;
+      const statusMatches = transactionStatusFilter ? status === transactionStatusFilter : true;
+      const accountMatches = transactionAccountFilter ? String(transaction.account_id ?? "") === transactionAccountFilter : true;
+      return queryMatches && statusMatches && accountMatches;
+    });
+
+    return [...filtered].sort((left, right) => {
+      if (transactionSort === "date-asc") return left.date.localeCompare(right.date);
+      if (transactionSort === "amount-desc") return Math.abs(right.amount) - Math.abs(left.amount);
+      if (transactionSort === "amount-asc") return Math.abs(left.amount) - Math.abs(right.amount);
+      if (transactionSort === "merchant-asc") return (left.merchant ?? left.description).localeCompare(right.merchant ?? right.description);
+      return right.date.localeCompare(left.date);
+    });
+  }, [transactions, transactionQuery, transactionStatusFilter, transactionAccountFilter, transactionSort, accounts, categories]);
+
+  const transactionSafePage = Math.min(transactionPage, Math.max(1, Math.ceil(filteredTransactions.length / transactionPageSize)));
+  const pagedTransactions = paginate(filteredTransactions, transactionSafePage, transactionPageSize);
+
+  const filteredImportRuns = useMemo(() => {
+    const filtered = importRuns.filter((run) => {
+      const queryMatches = importQuery
+        ? includesText(run.original_filename, importQuery) ||
+          includesText(run.selected_account_name, importQuery) ||
+          includesText(run.detected_account_name, importQuery) ||
+          includesText(accountName(run.final_account_id), importQuery) ||
+          includesText(run.error_message, importQuery)
+        : true;
+      const statusMatches = importStatusFilter ? run.status === importStatusFilter : true;
+      return queryMatches && statusMatches;
+    });
+
+    return [...filtered].sort((left, right) => {
+      if (importSort === "started-asc") return left.started_at.localeCompare(right.started_at);
+      if (importSort === "status") return left.status.localeCompare(right.status);
+      if (importSort === "review-desc") return right.rows_needing_review - left.rows_needing_review;
+      if (importSort === "filename") return left.original_filename.localeCompare(right.original_filename);
+      return right.started_at.localeCompare(left.started_at);
+    });
+  }, [importRuns, importQuery, importStatusFilter, importSort, accounts]);
+
+  const importSafePage = Math.min(importPage, Math.max(1, Math.ceil(filteredImportRuns.length / importPageSize)));
+  const pagedImportRuns = paginate(filteredImportRuns, importSafePage, importPageSize);
 
   return (
     <section className="grid gap-6">
@@ -779,7 +855,7 @@ export default function FinanceSection() {
         </nav>
       </section>
 
-      {error ? <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div> : null}
+      {error ? <ErrorState title="Finance request failed" message={error} actions={<RetryButton onRetry={() => void loadFinance()} isLoading={isLoading} />} /> : null}
 
       {view === "overview" ? (
         <section className="grid gap-6">
@@ -941,18 +1017,81 @@ export default function FinanceSection() {
             </form>
           </Panel>
           <Panel title="Transactions">
-            <SimpleList
-              empty="No transactions yet."
-              rows={transactions.map((transaction) => ({
-                key: String(transaction.id),
-                title: transaction.description,
-                meta: `${transaction.date} · ${accountName(transaction.account_id)} · ${categoryName(transaction.category_id)} · ${money(transaction.amount, transaction.currency)} · ${transaction.source}`,
-                action: () => {
-                  setEditingTransactionId(transaction.id);
-                  setTransactionForm({ ...transaction });
+            <DataToolbar
+              searchValue={transactionQuery}
+              onSearchChange={(value) => {
+                setTransactionQuery(value);
+                setTransactionPage(1);
+              }}
+              searchLabel="Search transactions"
+              searchPlaceholder="Merchant, description, account, or category"
+              filters={[
+                {
+                  key: "status",
+                  label: "Status",
+                  value: transactionStatusFilter,
+                  onChange: (value) => {
+                    setTransactionStatusFilter(value);
+                    setTransactionPage(1);
+                  },
+                  options: [
+                    { value: "", label: "All statuses" },
+                    { value: "needs_review", label: "Needs review" },
+                    { value: "pending", label: "Pending" },
+                    { value: "reviewed", label: "Reviewed" },
+                    { value: "recurring", label: "Recurring" },
+                  ],
                 },
+                {
+                  key: "account",
+                  label: "Account",
+                  value: transactionAccountFilter,
+                  onChange: (value) => {
+                    setTransactionAccountFilter(value);
+                    setTransactionPage(1);
+                  },
+                  options: [{ value: "", label: "All accounts" }, ...accounts.map((account) => ({ value: String(account.id), label: account.name }))],
+                },
+              ]}
+              sortValue={transactionSort}
+              onSortChange={(value) => {
+                setTransactionSort(value);
+                setTransactionPage(1);
+              }}
+              sortOptions={[
+                { value: "date-desc", label: "Newest date" },
+                { value: "date-asc", label: "Oldest date" },
+                { value: "amount-desc", label: "Largest amount" },
+                { value: "amount-asc", label: "Smallest amount" },
+                { value: "merchant-asc", label: "Merchant A-Z" },
+              ]}
+              resultCount={filteredTransactions.length}
+              totalCount={transactions.length}
+            />
+            <DataCardList
+              emptyTitle="No transactions match these filters."
+              emptyDescription="Try clearing filters, uploading a finance export, or creating a manual transaction."
+              rows={pagedTransactions.map((transaction) => ({
+                id: transaction.id,
+                title: transaction.description || transaction.merchant || "Untitled transaction",
+                subtitle: `${transaction.date} · ${money(transaction.amount, transaction.currency)}`,
+                meta: `${accountName(transaction.account_id)} · ${categoryName(transaction.category_id)} · ${transaction.source}`,
+                badges: <StatusBadge status={transactionDisplayStatus(transaction)} />,
+                actions: (
+                  <button
+                    type="button"
+                    className={secondaryButtonClass}
+                    onClick={() => {
+                      setEditingTransactionId(transaction.id);
+                      setTransactionForm({ ...transaction });
+                    }}
+                  >
+                    Edit
+                  </button>
+                ),
               }))}
             />
+            <PaginationControls page={transactionSafePage} pageSize={transactionPageSize} totalItems={filteredTransactions.length} onPageChange={setTransactionPage} />
           </Panel>
         </section>
       ) : null}
@@ -1205,7 +1344,46 @@ export default function FinanceSection() {
           </div>
 
           <Panel title="Recent Import Runs">
-            <ImportRunTable runs={importRuns.slice(0, 10)} onSelect={selectImportRun} accountName={accountName} />
+            <DataToolbar
+              searchValue={importQuery}
+              onSearchChange={(value) => {
+                setImportQuery(value);
+                setImportPage(1);
+              }}
+              searchLabel="Search imports"
+              searchPlaceholder="Filename, account, or error"
+              filters={[
+                {
+                  key: "status",
+                  label: "Status",
+                  value: importStatusFilter,
+                  onChange: (value) => {
+                    setImportStatusFilter(value);
+                    setImportPage(1);
+                  },
+                  options: [
+                    { value: "", label: "All statuses" },
+                    ...Array.from(new Set(importRuns.map((run) => run.status))).sort().map((status) => ({ value: status, label: status.split("_").join(" ") })),
+                  ],
+                },
+              ]}
+              sortValue={importSort}
+              onSortChange={(value) => {
+                setImportSort(value);
+                setImportPage(1);
+              }}
+              sortOptions={[
+                { value: "started-desc", label: "Newest import" },
+                { value: "started-asc", label: "Oldest import" },
+                { value: "review-desc", label: "Most review rows" },
+                { value: "status", label: "Status" },
+                { value: "filename", label: "Filename A-Z" },
+              ]}
+              resultCount={filteredImportRuns.length}
+              totalCount={importRuns.length}
+            />
+            <ImportRunTable runs={pagedImportRuns} onSelect={selectImportRun} accountName={accountName} />
+            <PaginationControls page={importSafePage} pageSize={importPageSize} totalItems={filteredImportRuns.length} onPageChange={setImportPage} />
           </Panel>
 
           {selectedRunId && selectedRunRows ? (
@@ -1518,12 +1696,7 @@ export default function FinanceSection() {
         </section>
       ) : null}
 
-      {isLoading ? (
-        <div className="inline-flex items-center gap-2 text-sm text-stone-500">
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          Loading finance data
-        </div>
-      ) : null}
+      {isLoading ? <LoadingState label="Loading finance data" /> : null}
     </section>
   );
 }
@@ -1545,7 +1718,7 @@ function SimpleList({
   rows: Array<{ key: string; title: string; meta: string; action?: () => void }>;
 }) {
   if (rows.length === 0) {
-    return <p className="text-sm text-stone-500">{empty}</p>;
+    return <EmptyState title={empty} description="Use the actions in this section when you are ready to add or import finance data." className="py-5" />;
   }
 
   return (
@@ -1569,7 +1742,7 @@ function SimpleList({
 
 function DataRows({ empty, rows }: { empty: string; rows: Array<{ key: string; cells: string[] }> }) {
   if (rows.length === 0) {
-    return <p className="text-sm text-stone-500">{empty}</p>;
+    return <EmptyState title={empty} className="py-5" />;
   }
 
   return (
@@ -1595,47 +1768,39 @@ function StatusPill({ label, value }: { label: string; value: string }) {
 }
 
 function ImportRunTable({ runs, onSelect, accountName }: { runs: FinanceImportRun[]; onSelect: (runId: number) => void; accountName: (accountId: number | null) => string }) {
-  if (runs.length === 0) {
-    return <p className="text-sm text-stone-500">No import runs yet.</p>;
-  }
-
   return (
-    <div className="overflow-x-auto">
-      <table className="min-w-full border-separate border-spacing-y-2 text-left text-sm">
-        <thead className="text-xs uppercase text-stone-500">
-          <tr>
-            {["File", "Selected", "Detected", "Final", "Resolution", "Status", "Rows", "Imported", "Duplicates", "Review", "Errors", "Started", "Finished"].map((header) => (
-              <th key={header} className="px-3 py-1 font-semibold">
-                {header}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {runs.map((run) => (
-            <tr key={run.id} className="bg-stone-50 align-top">
-              <td className="rounded-l-md border-y border-l border-stone-200 px-3 py-2">
-                <button type="button" className="font-semibold text-cyan-800 hover:text-cyan-900" onClick={() => onSelect(run.id)}>
-                  {run.original_filename}
-                </button>
-              </td>
-              <td className="border-y border-stone-200 px-3 py-2">{run.selected_account_name ?? "Auto"}</td>
-              <td className="border-y border-stone-200 px-3 py-2">{run.detected_account_name ?? "Unmapped"}</td>
-              <td className="border-y border-stone-200 px-3 py-2">{accountName(run.final_account_id)}</td>
-              <td className="border-y border-stone-200 px-3 py-2">{run.account_resolution_status}</td>
-              <td className="border-y border-stone-200 px-3 py-2">{run.status}</td>
-              <td className="border-y border-stone-200 px-3 py-2">{run.rows_found}</td>
-              <td className="border-y border-stone-200 px-3 py-2">{run.rows_imported}</td>
-              <td className="border-y border-stone-200 px-3 py-2">{run.rows_skipped_duplicate}</td>
-              <td className="border-y border-stone-200 px-3 py-2">{run.rows_needing_review}</td>
-              <td className="border-y border-stone-200 px-3 py-2">{run.error_message ?? ""}</td>
-              <td className="border-y border-stone-200 px-3 py-2">{run.started_at}</td>
-              <td className="rounded-r-md border-y border-r border-stone-200 px-3 py-2">{run.finished_at ?? ""}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <DataTable
+      rows={runs}
+      getRowKey={(run) => run.id}
+      emptyTitle="No finance import runs yet."
+      emptyDescription="Upload a statement/export or scan the local inbox to start the import review flow."
+      mobileTitle={(run) => run.original_filename}
+      mobileMeta={(run) => `${run.started_at} · ${run.rows_imported}/${run.rows_found} imported`}
+      mobileBadges={(run) => <StatusBadge status={run.status} />}
+      columns={[
+        {
+          key: "file",
+          header: "File",
+          render: (run) => (
+            <button type="button" className="break-all text-left font-semibold text-cyan-800 hover:text-cyan-900" onClick={() => onSelect(run.id)}>
+              {run.original_filename}
+            </button>
+          ),
+        },
+        { key: "selected", header: "Selected", render: (run) => run.selected_account_name ?? "Auto" },
+        { key: "detected", header: "Detected", render: (run) => run.detected_account_name ?? "Unmapped" },
+        { key: "final", header: "Final", render: (run) => accountName(run.final_account_id) },
+        { key: "resolution", header: "Resolution", render: (run) => <StatusBadge status={run.account_resolution_status} /> },
+        { key: "status", header: "Status", render: (run) => <StatusBadge status={run.status} /> },
+        { key: "rows", header: "Rows", render: (run) => run.rows_found },
+        { key: "imported", header: "Imported", render: (run) => run.rows_imported },
+        { key: "duplicates", header: "Duplicates", render: (run) => run.rows_skipped_duplicate },
+        { key: "review", header: "Review", render: (run) => run.rows_needing_review },
+        { key: "errors", header: "Errors", render: (run) => <span className="line-clamp-2 text-rose-700">{run.error_message ?? ""}</span> },
+        { key: "started", header: "Started", render: (run) => run.started_at },
+        { key: "finished", header: "Finished", render: (run) => run.finished_at ?? "" },
+      ]}
+    />
   );
 }
 

@@ -48,6 +48,7 @@ import {
   uploadHomePhoto,
 } from "./api";
 import { FormField, fieldDescribedBy } from "./components/forms";
+import { EmptyState, ErrorState, LoadingState, RetryButton } from "./components/ui";
 import ModuleInsightsPanel from "./ModuleInsightsPanel";
 import type {
   CleaningJob,
@@ -381,8 +382,9 @@ function HouseworkSection() {
         {navButton("review", "Review", <CheckCircle2 className="h-4 w-4" aria-hidden="true" />)}
       </div>
 
-      {error ? <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div> : null}
+      {error ? <ErrorState title="Housework request failed" message={error} actions={<RetryButton onRetry={() => void loadData()} isLoading={busy} />} /> : null}
       {message ? <div className="rounded-lg border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm text-cyan-800">{message}</div> : null}
+      {busy && !dashboard ? <LoadingState label="Loading housework data" /> : null}
 
       {activeView === "dashboard" ? (
         <div className="grid gap-4 lg:grid-cols-3">
@@ -795,7 +797,7 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function SimpleList({ items, empty }: { items: string[]; empty: string }) {
-  if (!items.length) return <p className="text-sm text-stone-500">{empty}</p>;
+  if (!items.length) return <EmptyState title={empty} className="py-5" />;
   return (
     <ul className="mt-3 grid gap-2 text-sm">
       {items.map((item, index) => (
@@ -814,7 +816,7 @@ function ChunkList({
   onComplete: (chunk: CleaningJobChunk) => void;
   onSkip: (chunk: CleaningJobChunk) => void;
 }) {
-  if (!chunks.length) return <p className="text-sm text-stone-500">Nothing queued here.</p>;
+  if (!chunks.length) return <EmptyState title="Nothing queued here." description="Generate a housework day/week or add cleaning jobs when you want this section populated." className="py-5" />;
   return (
     <div className="grid gap-2">
       {chunks.map((chunk) => (

@@ -36,6 +36,7 @@ import type {
   DataSummary,
   Debt,
   DebtUpdate,
+  DemoDataResult,
   DevHealthSummary,
   EnergyProfile,
   EnergyProfileUpdate,
@@ -74,6 +75,7 @@ import type {
   GarminSummary,
   GarminSyncRun,
   GarminVO2MaxMetric,
+  GlobalSearchResponse,
   FitnessMetricSnapshot,
   FitnessPlan,
   FitnessPlanUpdate,
@@ -234,6 +236,8 @@ import type {
   RestoreRun,
   ReviewItem,
   ReviewItemUpdate,
+  ReviewQueueGrouped,
+  ReviewQueueSummary,
   Routine,
   RoutineUpdate,
   RunLog,
@@ -278,6 +282,7 @@ import type {
   SettingsExportResult,
   SetupStatusSummary,
   SecuritySetting,
+  SmokeCheckResult,
   SystemHealthDetail,
   SystemLog,
   UserProfile,
@@ -314,6 +319,54 @@ function likelyCorsOrNetworkMessage() {
     return "Life Assistant could not reach the backend for this request.";
   }
   return `Life Assistant could not reach the backend from ${window.location.origin}. API URL: ${API_BASE_URL}. If that backend URL opens directly, set backend CORS_ALLOWED_ORIGINS and FRONTEND_PUBLIC_URL to ${window.location.origin}, then redeploy the backend.`;
+}
+
+function safeErrorText(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes("Traceback") || trimmed.includes("stack trace") || trimmed.length > 900) {
+    return null;
+  }
+  return trimmed;
+}
+
+function detailFromPayload(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object") return null;
+  const record = payload as Record<string, unknown>;
+  const detail = safeErrorText(record.detail) ?? safeErrorText(record.message) ?? safeErrorText(record.error);
+  if (detail) return detail;
+  if (Array.isArray(record.detail)) {
+    const messages = record.detail
+      .map((item) => {
+        if (!item || typeof item !== "object") return null;
+        const itemRecord = item as Record<string, unknown>;
+        const location = Array.isArray(itemRecord.loc) ? itemRecord.loc.join(".") : null;
+        const message = safeErrorText(itemRecord.msg);
+        return message ? `${location ? `${location}: ` : ""}${message}` : null;
+      })
+      .filter(Boolean);
+    if (messages.length) return messages.join("; ");
+  }
+  return null;
+}
+
+async function responseErrorMessage(response: Response, path: string) {
+  if (response.status === 401) return "Your session expired or this page needs login. Sign in again and retry.";
+  if (response.status === 403) return "You do not have permission for that action, or it needs recent password confirmation.";
+  let payloadDetail: string | null = null;
+  let textDetail: string | null = null;
+  try {
+    payloadDetail = detailFromPayload(await response.clone().json());
+  } catch {
+    textDetail = safeErrorText(await response.text());
+  }
+  const detail = payloadDetail ?? textDetail;
+  if (response.status >= 500) {
+    return detail ? `The backend hit an error while handling ${path}: ${detail}` : `The backend hit an error while handling ${path}. Check the System page or backend logs for details.`;
+  }
+  if (detail) return detail;
+  return `Request to ${path} failed with status ${response.status}.`;
 }
 
 async function probeBackendHealth(): Promise<boolean> {
@@ -359,8 +412,7 @@ async function publicJsonRequest<T>(path: string): Promise<T> {
 
   window.dispatchEvent(new CustomEvent("life-assistant:api-status", { detail: { backendReachable: true } }));
   if (!response.ok) {
-    const message = await response.text();
-    throw new Error(message || `Request failed with status ${response.status}`);
+    throw new Error(await responseErrorMessage(response, path));
   }
   const text = await response.text();
   return (text ? JSON.parse(text) : undefined) as T;
@@ -469,8 +521,7 @@ async function request<T>(path: string, options?: ApiRequestInit, retry = true):
         // Leave the original error handling below in charge.
       }
     }
-    const message = await response.text();
-    throw new Error(message || `Request failed with status ${response.status}`);
+    throw new Error(await responseErrorMessage(response, path));
   }
 
   if (response.status === 204) {
@@ -2153,6 +2204,34 @@ export function getCoreReviewItems(params?: { status_filter?: string; source_mod
   return request<ReviewItem[]>(`/core/review${query.size ? `?${query}` : ""}`);
 }
 
+export function getReviewQueueSummary(): Promise<ReviewQueueSummary> {
+  return request<ReviewQueueSummary>("/core/review/summary");
+}
+
+export function getGroupedReviewItems(params?: {
+  group_by?: string;
+  status_filter?: string;
+  source_module?: string;
+  severity?: string;
+  pinned?: boolean;
+  snoozed?: boolean;
+  has_action_url?: boolean;
+  q?: string;
+  sort_by?: string;
+}): Promise<ReviewQueueGrouped> {
+  const query = new URLSearchParams();
+  if (params?.group_by) query.set("group_by", params.group_by);
+  if (params?.status_filter !== undefined) query.set("status_filter", params.status_filter);
+  if (params?.source_module) query.set("source_module", params.source_module);
+  if (params?.severity) query.set("severity", params.severity);
+  if (params?.pinned !== undefined) query.set("pinned", String(params.pinned));
+  if (params?.snoozed !== undefined) query.set("snoozed", String(params.snoozed));
+  if (params?.has_action_url !== undefined) query.set("has_action_url", String(params.has_action_url));
+  if (params?.q) query.set("q", params.q);
+  if (params?.sort_by) query.set("sort_by", params.sort_by);
+  return request<ReviewQueueGrouped>(`/core/review/grouped?${query}`);
+}
+
 export function updateCoreReviewItem(reviewId: number, review: ReviewItemUpdate): Promise<ReviewItem> {
   return request<ReviewItem>(`/core/review/${reviewId}`, {
     method: "PATCH",
@@ -2160,12 +2239,62 @@ export function updateCoreReviewItem(reviewId: number, review: ReviewItemUpdate)
   });
 }
 
-export function resolveCoreReviewItem(reviewId: number): Promise<ReviewItem> {
-  return request<ReviewItem>(`/core/review/${reviewId}/resolve`, { method: "POST" });
+export function resolveCoreReviewItem(reviewId: number, reason?: string): Promise<ReviewItem> {
+  return request<ReviewItem>(`/core/review/${reviewId}/resolve`, {
+    method: "POST",
+    body: JSON.stringify({ reason: reason || null }),
+  });
 }
 
-export function dismissCoreReviewItem(reviewId: number): Promise<ReviewItem> {
-  return request<ReviewItem>(`/core/review/${reviewId}/dismiss`, { method: "POST" });
+export function dismissCoreReviewItem(reviewId: number, reason?: string): Promise<ReviewItem> {
+  return request<ReviewItem>(`/core/review/${reviewId}/dismiss`, {
+    method: "POST",
+    body: JSON.stringify({ reason: reason || null }),
+  });
+}
+
+export function snoozeCoreReviewItem(reviewId: number, snoozedUntil: string, reason?: string): Promise<ReviewItem> {
+  return request<ReviewItem>(`/core/review/${reviewId}/snooze`, {
+    method: "POST",
+    body: JSON.stringify({ snoozed_until: snoozedUntil, reason: reason || null }),
+  });
+}
+
+export function pinCoreReviewItem(reviewId: number): Promise<ReviewItem> {
+  return request<ReviewItem>(`/core/review/${reviewId}/pin`, { method: "POST" });
+}
+
+export function unpinCoreReviewItem(reviewId: number): Promise<ReviewItem> {
+  return request<ReviewItem>(`/core/review/${reviewId}/unpin`, { method: "POST" });
+}
+
+export function bulkResolveReviewItems(reviewItemIds: number[], reason?: string): Promise<ReviewItem[]> {
+  return request<ReviewItem[]>("/core/review/bulk-resolve", {
+    method: "POST",
+    body: JSON.stringify({ review_item_ids: reviewItemIds, reason: reason || null }),
+  });
+}
+
+export function bulkDismissReviewItems(reviewItemIds: number[], reason?: string): Promise<ReviewItem[]> {
+  return request<ReviewItem[]>("/core/review/bulk-dismiss", {
+    method: "POST",
+    body: JSON.stringify({ review_item_ids: reviewItemIds, reason: reason || null }),
+  });
+}
+
+export function bulkSnoozeReviewItems(reviewItemIds: number[], snoozedUntil: string, reason?: string): Promise<ReviewItem[]> {
+  return request<ReviewItem[]>("/core/review/bulk-snooze", {
+    method: "POST",
+    body: JSON.stringify({ review_item_ids: reviewItemIds, snoozed_until: snoozedUntil, reason: reason || null }),
+  });
+}
+
+export function createActionFromReviewItem(reviewId: number): Promise<ActionItem> {
+  return request<ActionItem>(`/core/review/${reviewId}/create-action-item`, { method: "POST" });
+}
+
+export function createScheduleRequestFromReviewItem(reviewId: number): Promise<ScheduleRequest> {
+  return request<ScheduleRequest>(`/core/review/${reviewId}/create-schedule-request`, { method: "POST" });
 }
 
 export function getAuditLog(limit = 100): Promise<AuditLog[]> {
@@ -2288,6 +2417,28 @@ export function getCoreDevHealth(): Promise<DevHealthSummary> {
 
 export function getProductionHealth(): Promise<ProductionHealthSummary> {
   return request<ProductionHealthSummary>("/core/health/production");
+}
+
+export function getSmokeCheck(): Promise<SmokeCheckResult> {
+  return request<SmokeCheckResult>("/core/smoke");
+}
+
+export function runSmokeCheck(): Promise<SmokeCheckResult> {
+  return request<SmokeCheckResult>("/core/smoke/run", { method: "POST" });
+}
+
+export function seedDemoData(confirm = false): Promise<DemoDataResult> {
+  return request<DemoDataResult>("/core/demo-data/seed", {
+    method: "POST",
+    body: JSON.stringify({ confirm }),
+  });
+}
+
+export function clearDemoData(confirm = false): Promise<DemoDataResult> {
+  return request<DemoDataResult>("/core/demo-data/clear", {
+    method: "POST",
+    body: JSON.stringify({ confirm }),
+  });
 }
 
 export function getMobileHealthSummary(): Promise<MobileHealthSummary> {
@@ -2728,6 +2879,14 @@ export function runAssistantCommand(commandKey: string, payload: CommandRunReque
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function searchGlobal(query: string): Promise<GlobalSearchResponse> {
+  return request<GlobalSearchResponse>(`/search?q=${encodeURIComponent(query)}`);
+}
+
+export function getSearchSuggestions(query: string): Promise<GlobalSearchResponse> {
+  return request<GlobalSearchResponse>(`/search/suggestions?q=${encodeURIComponent(query)}`);
 }
 
 export function getAssistantConversations(): Promise<AssistantConversation[]> {

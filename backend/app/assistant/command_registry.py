@@ -15,6 +15,8 @@ DEFAULT_COMMANDS: list[CommandRegistryItemCreate] = [
     CommandRegistryItemCreate(command_key="open.insights", title="Open Insights", description="Go to Insights.", category="Navigation", required_feature_flag="insights_enabled"),
     CommandRegistryItemCreate(command_key="open.review_queue", title="Open Review Queue", description="Open review items in System.", category="Navigation"),
     CommandRegistryItemCreate(command_key="open.system", title="Open System Page", description="Go to System.", category="Navigation"),
+    CommandRegistryItemCreate(command_key="review.show_critical", title="Show Critical Review Items", description="Open Review Queue filtered to critical items.", category="Review"),
+    CommandRegistryItemCreate(command_key="review.summary", title="Run Review Summary", description="Calculate the current Review Queue summary.", category="Review"),
     CommandRegistryItemCreate(command_key="action.add", title="Add Action Item", description="Create a suggested Action Item.", category="Review", requires_confirmation=True),
     CommandRegistryItemCreate(command_key="schedule_request.add", title="Add Schedule Request", description="Ask Planner for time.", category="Planner", requires_confirmation=True),
     CommandRegistryItemCreate(command_key="reminder.add", title="Add Reminder", description="Create an in-app reminder.", category="Review", requires_confirmation=True, required_feature_flag="reminders_enabled"),

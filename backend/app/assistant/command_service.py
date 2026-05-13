@@ -11,6 +11,7 @@ from ..core.action_items import create_action_item
 from ..core.audit_log import record_audit_log
 from ..core.backups import create_full_backup
 from ..core.review_queue import create_review_item
+from ..core.review_queue import get_review_summary
 from ..core.system_log import record_system_log
 from ..core.health_checks import get_core_health
 from ..finance_imports.import_service import get_import_settings, scan_inbox
@@ -45,7 +46,7 @@ NAVIGATION_TARGETS = {
     "open.weekly_review": "review",
     "open.planner": "planner",
     "open.insights": "insights",
-    "open.review_queue": "system",
+    "open.review_queue": "review",
     "open.system": "system",
     "fitness.log_run": "fitness",
     "fitness.log_lift": "fitness",
@@ -126,6 +127,13 @@ def _execute_command(session: Session, command_key: str, params: dict[str, Any])
             health = get_core_health(session)
             return {"navigate": NAVIGATION_TARGETS[command_key], "health": health.model_dump() if hasattr(health, "model_dump") else health}
         return {"navigate": NAVIGATION_TARGETS[command_key]}
+
+    if command_key == "review.show_critical":
+        return {"navigate": "review", "route": "/review?severity=critical"}
+
+    if command_key == "review.summary":
+        summary = get_review_summary(session)
+        return {"navigate": "review", "summary": summary.model_dump()}
 
     if command_key == "action.add":
         if not params.get("title"):

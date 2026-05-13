@@ -44,6 +44,7 @@ import {
   updateUserProfile,
 } from "./api";
 import { FormField, fieldDescribedBy } from "./components/forms";
+import { Button, ErrorState, LoadingState, PageHeader, RetryButton } from "./components/ui";
 import type {
   BackupSettings,
   AllowedOrigin,
@@ -364,26 +365,25 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
 
   return (
     <div className="grid gap-6">
-      {error ? <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div> : null}
+      {error ? <ErrorState title="Settings error" message={error} actions={<RetryButton onRetry={() => void loadSettings()} isLoading={isLoading} />} /> : null}
       {message ? <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{message}</div> : null}
+      {isLoading ? <LoadingState label="Loading settings and setup status" /> : null}
 
-      <section className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <h2 className="text-xl font-semibold">Settings</h2>
-            <p className="mt-1 text-sm text-stone-500">{setup?.completion_percentage ?? 0}% setup complete</p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700" onClick={() => void loadSettings()}>
-              {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCw className="h-4 w-4" />}
+      <PageHeader
+        eyebrow="Configuration"
+        title="Settings"
+        description={`${setup?.completion_percentage ?? 0}% setup complete`}
+        primaryActions={
+          <>
+            <Button onClick={() => void loadSettings()} icon={isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCw className="h-4 w-4" />}>
               Refresh
-            </button>
-            <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white hover:bg-cyan-900 disabled:bg-stone-400" onClick={() => void handleRunChecks()} disabled={activeJob !== null}>
-              {activeJob === "checks" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+            </Button>
+            <Button variant="primary" onClick={() => void handleRunChecks()} disabled={activeJob !== null} icon={activeJob === "checks" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}>
               Run Setup Checks
-            </button>
-          </div>
-        </div>
+            </Button>
+          </>
+        }
+      >
         <nav className="mt-4 flex flex-wrap gap-2">
           {tabs.map((tab) => (
             <button
@@ -396,7 +396,7 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
             </button>
           ))}
         </nav>
-      </section>
+      </PageHeader>
 
       {activeTab === "dashboard" ? (
         <section className="grid gap-6 lg:grid-cols-[1fr_360px]">

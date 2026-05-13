@@ -91,6 +91,7 @@ import {
   updateShoppingTrip,
 } from "./api";
 import { FormField, fieldDescribedBy } from "./components/forms";
+import { ErrorState, LoadingState, RetryButton } from "./components/ui";
 import ModuleInsightsPanel from "./ModuleInsightsPanel";
 import type {
   GroceryList,
@@ -1573,12 +1574,18 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       </section>
 
       {error ? (
-        <div className="flex items-start justify-between gap-3 rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-          <span>{error}</span>
-          <button type="button" className="shrink-0 font-semibold text-rose-900 underline underline-offset-2" onClick={() => setError(null)}>
-            Dismiss
-          </button>
-        </div>
+        <ErrorState
+          title="Meals request failed"
+          message={error}
+          actions={
+            <>
+              <RetryButton onRetry={() => void (view === "imports" ? loadRecipeImportData({ showError: true }) : loadMeals(undefined, undefined, undefined, { showError: true }))} isLoading={isLoading} />
+              <button type="button" className="rounded-md border border-rose-300 bg-white px-3 py-2 text-sm font-semibold text-rose-800 hover:border-rose-500" onClick={() => setError(null)}>
+                Dismiss
+              </button>
+            </>
+          }
+        />
       ) : null}
 
       {view === "dashboard" ? (
@@ -2297,7 +2304,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
               <div className="grid gap-3 sm:grid-cols-2">
                 <NumberInput
                   label="Max pages"
-                  helperText={siteImportForm.auto_max_pages ? "Auto mode fills this from the sitemap during discovery." : "Manual page-validation limit. Use this only when a site is too large or noisy."}
+                  helperText={
+                    siteImportForm.auto_max_pages
+                      ? "Auto mode fills this from the sitemap during discovery. Limits how many pages the importer will check."
+                      : "Limits how many pages the importer will check. Manual mode is useful for test runs or very noisy sites."
+                  }
                   value={siteImportForm.max_pages}
                   disabled={siteImportForm.auto_max_pages}
                   placeholder={siteImportForm.auto_max_pages ? "Auto" : undefined}
@@ -2507,12 +2518,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         </section>
       ) : null}
 
-      {isLoading ? (
-        <div className="inline-flex items-center gap-2 text-sm text-stone-500">
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          {view === "imports" ? "Loading recipe import data" : "Loading meals data"}
-        </div>
-      ) : null}
+      {isLoading ? <LoadingState label={view === "imports" ? "Loading recipe import data" : "Loading meals data"} /> : null}
     </section>
   );
 }

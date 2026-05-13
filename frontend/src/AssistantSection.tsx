@@ -10,6 +10,7 @@ import {
   rejectAssistantProposal,
   sendAssistantMessage,
 } from "./api";
+import { EmptyState, ErrorState, LoadingState, RetryButton } from "./components/ui";
 import type { AssistantConversation, AssistantConversationDetail, AssistantProposal } from "./types";
 
 const suggestedPrompts = [
@@ -36,16 +37,23 @@ export default function AssistantSection() {
   const [detail, setDetail] = useState<AssistantConversationDetail | null>(null);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [isLoadingConversations, setIsLoadingConversations] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   async function loadConversations(selectId?: number) {
-    const rows = await getAssistantConversations();
-    setConversations(rows);
-    const selectedId = selectId ?? detail?.id ?? rows[0]?.id;
-    if (selectedId) {
-      setDetail(await getAssistantConversation(selectedId));
-    } else {
-      setDetail(null);
+    setIsLoadingConversations(true);
+    setError(null);
+    try {
+      const rows = await getAssistantConversations();
+      setConversations(rows);
+      const selectedId = selectId ?? detail?.id ?? rows[0]?.id;
+      if (selectedId) {
+        setDetail(await getAssistantConversation(selectedId));
+      } else {
+        setDetail(null);
+      }
+    } finally {
+      setIsLoadingConversations(false);
     }
   }
 
@@ -150,7 +158,8 @@ export default function AssistantSection() {
               <span className="text-xs text-stone-500">{conversation.status}</span>
             </button>
           ))}
-          {!conversations.length ? <p className="text-sm text-stone-500">Start a conversation to ask about local app data.</p> : null}
+          {isLoadingConversations ? <LoadingState label="Loading conversations" className="py-4" /> : null}
+          {!isLoadingConversations && !conversations.length ? <EmptyState title="No assistant conversations yet." description="Start a conversation to ask about local app data." className="py-5" /> : null}
         </div>
       </aside>
 
@@ -173,15 +182,21 @@ export default function AssistantSection() {
           </div>
         </div>
 
-        {error ? <div className="border-b border-rose-100 bg-rose-50 px-5 py-3 text-sm text-rose-800">{error}</div> : null}
+        {error ? <ErrorState title="Assistant request failed" message={error} actions={<RetryButton onRetry={() => void loadConversations()} isLoading={isLoadingConversations} />} className="rounded-none border-x-0 border-t-0" /> : null}
 
         <div className="flex-1 overflow-y-auto px-5 py-4">
-          {!detail ? (
-            <div className="rounded-lg border border-dashed border-stone-300 p-6 text-center">
-              <Bot className="mx-auto h-8 w-8 text-cyan-800" aria-hidden="true" />
-              <p className="mt-3 font-semibold">Ask from one place</p>
-              <p className="mt-1 text-sm text-stone-500">The local deterministic assistant can summarize Today, Review, Garmin, Meals, Housework, Finance, and System status.</p>
-            </div>
+          {isLoadingConversations && !detail ? (
+            <LoadingState label="Loading assistant console" />
+          ) : !detail ? (
+            <EmptyState
+              title="Ask from one place"
+              description="The local deterministic assistant can summarize Today, Review, Garmin, Meals, Housework, Finance, and System status."
+              actions={
+                <button type="button" className="rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white hover:bg-cyan-900" onClick={() => void handleNewConversation()}>
+                  New conversation
+                </button>
+              }
+            />
           ) : (
             <div className="grid gap-3">
               {detail.messages.map((message) => (

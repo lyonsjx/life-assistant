@@ -12,6 +12,7 @@ import {
   importGoogleBusyEvents,
   syncGoogleCalendar,
 } from "./api";
+import { EmptyState, ErrorState, LoadingState, RetryButton } from "./components/ui";
 import type { CalendarSyncMapping, GoogleBusyEvent, GoogleBusyImportResult, GoogleCalendarStatus, GoogleCalendarSyncResult } from "./types";
 
 const buttonClass =
@@ -165,7 +166,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
             Google Calendar OAuth is not configured. Set the Google Calendar environment variables on the backend.
           </div>
         ) : null}
-        {error ? <div className="mt-5 rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div> : null}
+        {error ? <ErrorState title="Calendar request failed" message={error} actions={<RetryButton onRetry={() => void loadCalendar()} isLoading={isLoading} />} className="mt-5" /> : null}
       </section>
 
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
@@ -233,12 +234,9 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
           <h3 className="text-lg font-semibold">Recent Sync Log</h3>
         </div>
         {isLoading ? (
-          <p className="inline-flex items-center gap-2 text-sm text-stone-500">
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            Loading calendar settings
-          </p>
+          <LoadingState label="Loading calendar settings" className="py-5" />
         ) : syncLog.length === 0 ? (
-          <p className="text-sm text-stone-500">No synced time blocks yet.</p>
+          <EmptyState title="No synced time blocks yet." description="Planner blocks that sync to Google Calendar will appear here after Sync Now runs." className="py-5" />
         ) : (
           <div className="grid gap-3">
             {syncLog.map((row) => (
@@ -258,7 +256,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
         <h3 className="mb-4 text-lg font-semibold">Imported Busy Events</h3>
         {busyEvents.length === 0 ? (
-          <p className="text-sm text-stone-500">No external Google busy events imported yet.</p>
+          <EmptyState title="No external Google busy events imported yet." description="Use Import Busy Events after connecting Google Calendar." className="py-5" />
         ) : (
           <div className="grid gap-3">
             {busyEvents.slice(0, 8).map((event) => (

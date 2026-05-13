@@ -60,6 +60,7 @@ from .reminders.service import (
 )
 from .scheduling.routes import router as scheduling_router
 from .scheduling.seed import seed_default_scheduling_data
+from .search.routes import router as search_router
 from .settings.modules import seed_default_modules
 from .settings.onboarding import get_or_create_onboarding_state, seed_onboarding_steps
 from .settings.routes import router as settings_router
@@ -626,6 +627,7 @@ app.include_router(settings_router)
 app.include_router(dashboard_router)
 app.include_router(insights_router)
 app.include_router(assistant_router)
+app.include_router(search_router)
 
 
 @app.get("/health")

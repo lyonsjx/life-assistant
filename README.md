@@ -984,9 +984,42 @@ Modules feed Today and Weekly Review through shared infrastructure rather than c
 
 System health summaries include failed imports, open important review items, calendar sync errors, latest backup status, stale pending schedule requests, and open critical schedule conflicts.
 
+## Review Queue
+
+`ReviewItem` records are decision points. They are different from `Reminder` records, which are time-based nudges; `Insight` records, which explain deterministic patterns; and `ScheduleConflict` records, which describe planner constraints. A Review Queue item means something needs triage, confirmation, follow-up, or dismissal.
+
+The Review Queue supports grouping by source module, severity, date, or no grouping. Filters include source module, severity, status, pinned items, snoozed items, action-link availability, and text search. Sorting can use priority score, newest, oldest, severity, or source module.
+
+Snoozing keeps a ReviewItem open but hides it from active triage until `snoozed_until`. This is useful for low-priority or weekly-review items without pretending the issue is resolved. Important and critical items are never automatically dismissed.
+
+Bulk actions are available for selected visible items:
+
+- bulk resolve
+- bulk dismiss
+- bulk snooze
+- select all visible
+- clear selection
+
+Resolving and dismissing can store an optional reason. The queue also supports pin/unpin, opening the source link, creating an ActionItem, and creating a ScheduleRequest when an item needs time on the Planner. Review Queue actions are logged through AuditLog, and item-level action history is stored in `ReviewItemAction`.
+
+Today shows a compact Review Queue summary with critical, important, and snoozed counts plus the top review items. Weekly Review includes resolved/dismissed counts, stale open item counts, module breakdown, and a link back to the full Review Queue.
+
 ## Shared Scheduling
 
 Modules should request time by creating `ScheduleRequest` records instead of directly owning the calendar. The Planner remains the source of truth for scheduled `TimeBlock` records. The scheduling engine processes pending requests into TimeBlocks when it can find a valid slot.
+
+The Planner page is organized around a FullCalendar-powered calendar surface:
+
+- **Day**, **Week**, **Month**, and **Agenda** views are available from the top toolbar.
+- The default desktop view is a Google Calendar-style weekly time grid with hours down the side, days as columns, empty slots visible, a current-time indicator, and TimeBlocks positioned by their actual start and end times.
+- Mobile starts from the day-oriented calendar view so blocks remain readable on phone screens.
+- Clicking or selecting an empty calendar slot opens a ScheduleRequest drawer with date, preferred time, and estimated minutes prefilled. Direct TimeBlock creation is avoided unless the scheduling service creates the block.
+- Clicking a TimeBlock opens a detail drawer with complete/skip/edit, Google sync controls, source navigation, and visible conflict context.
+- Dragging or resizing a block uses the existing TimeBlock update endpoint. Fixed or anchored blocks ask for confirmation before moving, and failed updates revert the calendar event.
+- Requests live in the **Requests** drawer, with pending/scheduled filters, New Request, and Process Pending actions.
+- Conflicts live in the **Conflicts** drawer and are also shown as toolbar counts plus warning styling on affected calendar events.
+- Energy Profiles and Category Load Limits live in **Planner Settings** instead of the main Planner page.
+- Google Calendar sync status is shown on each block and in the block detail drawer.
 
 ScheduleRequests include:
 
@@ -1084,6 +1117,65 @@ The Command Palette is the fast deterministic control surface for the app. Open 
 - Run a full backup
 
 Commands are grouped by module and respect feature flags. Commands that make changes require confirmation. The palette calls existing backend services rather than duplicating module logic.
+
+## Global Search
+
+Global search is built into the Command Palette. Open it with `Cmd+K` or `Ctrl+K`, then type at least two characters to search app data as well as commands.
+
+Search results are grouped by module and include a title, type, status, date/context, and a route back to the relevant section. The backend searches local database records directly; it does not use AI, Elasticsearch, Algolia, or any external search service.
+
+Current search coverage includes ActionItems, ReviewItems, Reminders, Insights, ScheduleRequests, ScheduleConflicts, TimeBlocks, Housework rooms/jobs/chunks/supplies, Finance accounts/transactions/imports/bills/debts/goals, Fitness plans/runs/lifts/templates, Garmin activities/VO2 max/steps, Assistant conversations, backups, system logs, audit logs, and key Settings shortcuts.
+
+Sensitive fields are deliberately excluded from search results, including passwords, tokens, OAuth credentials, Garmin session JSON, encryption keys, environment values, raw finance file contents, raw Garmin JSON, and assistant debug context. Disabled modules are hidden from global search when their feature flags are disabled.
+
+## Navigation Conventions
+
+Frontend routes and navigation metadata live in `frontend/src/routes.ts`. New pages should add one route record with a stable path, label, module, icon, navigation group, breadcrumb label, and module key or feature flag when the page belongs to an optional module.
+
+Desktop navigation, the mobile **More** sheet, breadcrumbs, command-palette navigation entries, and search-route validation should read from the route registry instead of hardcoded scattered labels. Disabled modules are hidden from navigation, but direct links still resolve to a clear disabled-module state rather than silently redirecting.
+
+Use the existing route groups unless a new group is truly needed:
+
+- Home: Today, Planner, Weekly Review, Review Queue.
+- Life: Meals, Housework, Fitness, Finance.
+- Intelligence: Insights, Assistant, Search.
+- System: Reminders, Calendar, Settings, Backup/Restore, System.
+
+Detail pages should preserve their existing URLs and add breadcrumb handling in the registry, for example finance import details, recipe details, housework room/job/photo details, fitness plan/workout details, backup/restore details, and assistant conversations.
+
+## UI Conventions
+
+Frontend screens should use the shared primitives in `frontend/src/components/ui` when practical:
+
+- `PageHeader` for page titles, descriptions, primary actions, and secondary actions.
+- `SectionCard` for white content panels with consistent padding, border, radius, and optional section actions.
+- `Button` variants for primary, secondary, success, destructive, ghost, and icon-only actions.
+- `StatusBadge`, `SeverityBadge`, and `CategoryBadge` for consistent status, severity, category, and sync labels.
+- `EmptyState`, `LoadingState`, and `ErrorState` for predictable list and request states.
+- `ConfirmDialog` for destructive or irreversible actions; the copy should state what changes, whether it can be undone, and whether a backup is created.
+- `frontend/src/components/data` for list-heavy pages: `DataToolbar` for search/filter/sort controls, `DataTable` for desktop tables with mobile card fallback, `DataCardList` for scannable card lists, `PaginationControls` for bounded long lists, and `BulkActionBar` when a page supports multi-select actions.
+
+Forms should keep visible labels above controls, use helper text for non-obvious fields, and reserve placeholders for examples. Disabled buttons should remain visibly disabled, and icon-only buttons must include an accessible label.
+
+List-heavy pages should use consistent controls where practical:
+
+- Put search, filters, and sort controls directly above the list they affect.
+- Show status, severity, category, and source as badges rather than burying them in long text.
+- Keep row actions visible and explicit, with destructive actions styled distinctly.
+- Use pagination or bounded "recent" lists for long histories such as imports, logs, backups, Garmin activity, and audit events.
+- On mobile, convert dense tables into cards with the title, date/status, key metadata, and actions visible without horizontal scrolling.
+- Empty list states should explain what is missing and the next useful action.
+
+Every data-loading page should show an explicit state instead of a blank card:
+
+- `LoadingState` while backend data is still loading.
+- `EmptyState` when the request succeeded but there is nothing to show, with a useful next action when available.
+- `ErrorState` when a request fails, preserving the real error in friendly language.
+- `RetryButton` when the user can safely retry the same request.
+- `BackendUnavailableBanner` when the browser cannot reach the backend.
+- `ModuleDisabledState` when a disabled module is reached through a direct link.
+
+Frontend API errors should avoid raw stack traces or raw JSON payloads in normal user UI. Detailed backend diagnostics belong in System logs and developer views.
 
 The Assistant Console is a guarded query and proposal surface. In its default deterministic mode, it summarizes local app data from Today, Weekly Review, Review Queue, ScheduleRequests, ScheduleConflicts, Reminders, Insights, Meals, Housework, Finance, Fitness/Garmin, Calendar, and System Health.
 
@@ -1491,6 +1583,28 @@ macOS firewall
 
 - Allow incoming connections for Python/uvicorn and Node/Vite when macOS prompts.
 - Keep access limited to trusted networks.
+
+## Production Smoke Checks And Demo Data
+
+Use smoke checks after Railway deploys to verify the app is basically healthy without touching external APIs:
+
+```text
+GET /core/smoke
+POST /core/smoke/run
+```
+
+The smoke run checks database reachability, production auth status, writable storage and backup folders, core tables, feature flags, Today Dashboard, Planner week data, Review Queue, reminder status, Google/Garmin configuration status, and finance/housework storage paths. It returns safe status details only and does not include secrets.
+
+The System page has a **Smoke Tests** card with a Run Smoke Test button and links back to related app pages for warnings.
+
+Optional demo data tools are available for testing screens with fake records:
+
+```text
+POST /core/demo-data/seed
+POST /core/demo-data/clear
+```
+
+Demo data is never seeded automatically. Seeded rows are clearly marked with demo metadata or `[Demo]` titles. Clearing demo data creates a database backup first and deletes only demo-marked rows. In production, demo seed/clear requires explicit confirmation and remains hidden behind the advanced System UI.
 
 ## Development Checks
 

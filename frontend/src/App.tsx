@@ -48,7 +48,8 @@ import HouseworkSection from "./HouseworkSection";
 import InsightsSection from "./InsightsSection";
 import MealsSection from "./MealsSection";
 import RemindersSection from "./RemindersSection";
-import SchedulingPanel from "./SchedulingPanel";
+import ReviewQueuePanel from "./ReviewQueuePanel";
+import PlannerCalendarPage from "./PlannerCalendarPage";
 import SettingsSection from "./SettingsSection";
 import SystemSection from "./SystemSection";
 import type {
@@ -75,9 +76,17 @@ import { AuthProvider, useAuth } from "./AuthContext";
 import CommandPalette from "./CommandPalette";
 import MobileNavigation from "./MobileNavigation";
 import { InstallPrompt, OfflineBanner, UpdateAvailablePrompt } from "./PwaStatus";
-
-type View = "today" | "inbox" | "habits" | "review" | "planner" | "finances" | "meals" | "housework" | "fitness" | "reminders" | "insights" | "assistant" | "calendar" | "settings" | "system";
-type MealsInitialView = "dashboard" | "recipes" | "plan" | "grocery" | "pantry" | "shopping" | "imports" | "prep";
+import { EmptyState, ErrorState, LoadingState, ModuleDisabledState, RetryButton } from "./components/ui";
+import {
+  breadcrumbsForPath,
+  isModuleRouteEnabled,
+  pathForView as registryPathForView,
+  routeForPath,
+  routeForView,
+  routesByGroup,
+  viewForPath as registryViewForPath,
+} from "./routes";
+import type { AppView as View, MealsRouteView as MealsInitialView, RouteMeta } from "./routes";
 
 const initialTask: NewTask = {
   title: "",
@@ -166,11 +175,10 @@ function formatDateKey(value = new Date()) {
   return localDate.toISOString().slice(0, 10);
 }
 
-function getWeekDays() {
-  const today = new Date();
-  const monday = new Date(today);
-  const dayOffset = (today.getDay() + 6) % 7;
-  monday.setDate(today.getDate() - dayOffset);
+function getWeekDays(anchorDate = new Date()) {
+  const monday = new Date(anchorDate);
+  const dayOffset = (anchorDate.getDay() + 6) % 7;
+  monday.setDate(anchorDate.getDate() - dayOffset);
 
   return Array.from({ length: 7 }, (_, index) => {
     const date = new Date(monday);
@@ -189,31 +197,11 @@ function isInboxItemProcessed(item: InboxItem) {
 }
 
 function viewFromPath(pathname: string): { view: View; mealsView?: MealsInitialView } {
-  const normalized = pathname.replace(/\/+$/, "") || "/today";
-  if (normalized === "/" || normalized === "/today") return { view: "today" };
-  if (normalized === "/weekly-review" || normalized === "/review") return { view: "review" };
-  if (normalized === "/planner") return { view: "planner" };
-  if (normalized === "/assistant") return { view: "assistant" };
-  if (normalized === "/meals/grocery") return { view: "meals", mealsView: "grocery" };
-  if (normalized === "/meals") return { view: "meals" };
-  if (normalized === "/housework") return { view: "housework" };
-  if (normalized === "/fitness" || normalized === "/garmin") return { view: "fitness" };
-  if (normalized === "/finance" || normalized === "/finances") return { view: "finances" };
-  if (normalized === "/reminders") return { view: "reminders" };
-  if (normalized === "/insights") return { view: "insights" };
-  if (normalized === "/calendar" || normalized === "/settings/calendar") return { view: "calendar" };
-  if (normalized === "/settings") return { view: "settings" };
-  if (normalized === "/system") return { view: "system" };
-  if (normalized === "/inbox") return { view: "inbox" };
-  if (normalized === "/habits") return { view: "habits" };
-  return { view: "today" };
+  return registryViewForPath(pathname);
 }
 
 function pathForView(view: View, mealsView?: MealsInitialView) {
-  if (view === "review") return "/weekly-review";
-  if (view === "finances") return "/finance";
-  if (view === "meals" && mealsView === "grocery") return "/meals/grocery";
-  return `/${view}`;
+  return registryPathForView(view, mealsView);
 }
 
 function AppContent() {
@@ -262,7 +250,15 @@ function AppContent() {
 
   const todayKey = formatDateKey();
   const weekDays = useMemo(() => getWeekDays(), []);
+  const [plannerWeekStart, setPlannerWeekStart] = useState(() => getWeekDays()[0].key);
+  const plannerWeekDays = useMemo(() => getWeekDays(new Date(`${plannerWeekStart}T00:00:00`)), [plannerWeekStart]);
   const enabledModuleKeys = useMemo(() => new Set(moduleSettings.filter((module) => module.enabled).map((module) => module.module_key)), [moduleSettings]);
+  const activeRoute = routeForPath(window.location.pathname) ?? routeForView(activeView, mealsInitialView);
+  const activeBreadcrumbs = breadcrumbsForPath(window.location.pathname);
+  const desktopNavGroups = useMemo(
+    () => routesByGroup((route) => Boolean(route.showInDesktopNav) && isModuleRouteEnabled(route, enabledModuleKeys)),
+    [enabledModuleKeys],
+  );
 
   function navigate(view: string, options?: { mealsView?: MealsInitialView }) {
     const nextView = view as View;
@@ -371,6 +367,31 @@ function AppContent() {
     void loadData();
   }, []);
 
+  useEffect(() => {
+    if (activeView !== "planner") {
+      return;
+    }
+
+    let isMounted = true;
+    setError(null);
+    getScheduleWeek(plannerWeekStart)
+      .then((week) => {
+        if (isMounted) {
+          setScheduleWeek(week);
+          setEditingBlock(null);
+        }
+      })
+      .catch((caught) => {
+        if (isMounted) {
+          setError(caught instanceof Error ? caught.message : "Unable to load planner week");
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [activeView, plannerWeekStart]);
+
   const openTaskCount = useMemo(
     () => tasks.filter((task) => task.status.toLowerCase() !== "completed").length,
     [tasks],
@@ -410,6 +431,15 @@ function AppContent() {
   function isModuleEnabled(moduleKey: string) {
     const module = moduleSettings.find((item) => item.module_key === moduleKey);
     return module ? module.enabled : true;
+  }
+
+  function navCount(route: RouteMeta) {
+    if (route.key === "inbox") return unprocessedInboxItems.length;
+    if (route.key === "reminders") return todayDashboard?.overdue_reminders.length ?? 0;
+    if (route.key === "insights") return todayDashboard?.top_insights.length ?? 0;
+    if (route.key === "settings") return todayDashboard?.setup_warnings.length ?? 0;
+    if (route.key === "system") return coreReviewItems.length;
+    return 0;
   }
 
   function isHabitCompleted(habitId: number, dateKey: string) {
@@ -457,6 +487,18 @@ function AppContent() {
       status: block.status,
       sync_to_google_calendar: block.sync_to_google_calendar,
     });
+  }
+
+  function movePlannerWeek(dayOffset: number) {
+    const nextDate = new Date(`${plannerWeekStart}T00:00:00`);
+    nextDate.setDate(nextDate.getDate() + dayOffset);
+    setPlannerWeekStart(getWeekDays(nextDate)[0].key);
+    setEditingBlock(null);
+  }
+
+  function returnPlannerToToday() {
+    setPlannerWeekStart(getWeekDays()[0].key);
+    setEditingBlock(null);
   }
 
   async function handleCaptureSubmit(event: FormEvent<HTMLFormElement>) {
@@ -794,7 +836,7 @@ function AppContent() {
     setError(null);
 
     try {
-      setScheduleWeek(await generateScheduleWeek({ week_start: weekDays[0].key }));
+      setScheduleWeek(await generateScheduleWeek({ week_start: plannerWeekStart }));
       setEditingBlock(null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to generate weekly schedule");
@@ -808,8 +850,10 @@ function AppContent() {
     setError(null);
 
     try {
+      const currentWeekStart = getWeekDays()[0].key;
       await generateScheduleDay({ date: todayKey });
-      setScheduleWeek(await getScheduleWeek(weekDays[0].key));
+      setPlannerWeekStart(currentWeekStart);
+      setScheduleWeek(await getScheduleWeek(currentWeekStart));
       setEditingBlock(null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to plan today");
@@ -881,7 +925,7 @@ function AppContent() {
 
     try {
       await syncGoogleTimeBlock(block.id);
-      setScheduleWeek(await getScheduleWeek(weekDays[0].key));
+      setScheduleWeek(await getScheduleWeek(plannerWeekStart));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to sync time block");
     }
@@ -899,41 +943,13 @@ function AppContent() {
   }
 
   async function refreshCurrentSchedule() {
-    setScheduleWeek(await getScheduleWeek(weekDays[0].key));
+    setScheduleWeek(await getScheduleWeek(plannerWeekStart));
   }
 
   const totalHabitCompletions =
     weeklyReview?.habit_completion_counts.reduce((total, habit) => total + habit.completed_count, 0) ?? 0;
-  const pageTitle =
-    activeView === "today"
-      ? "Today"
-      : activeView === "inbox"
-        ? "Universal Inbox"
-        : activeView === "habits"
-          ? "Habits"
-          : activeView === "review"
-            ? "Weekly Review"
-            : activeView === "planner"
-              ? "Planner"
-              : activeView === "finances"
-                ? "Finances"
-                : activeView === "meals"
-                  ? "Meals"
-                  : activeView === "housework"
-                    ? "Housework"
-                    : activeView === "fitness"
-                      ? "Fitness"
-                      : activeView === "reminders"
-                        ? "Reminders"
-                        : activeView === "insights"
-                          ? "Insights"
-                          : activeView === "assistant"
-                            ? "Assistant"
-                            : activeView === "calendar"
-                              ? "Calendar"
-                              : activeView === "settings"
-                                ? "Settings"
-                                : "System";
+  const pageTitle = activeView === "not_found" ? "Page Not Found" : activeRoute?.label ?? "Life Assistant";
+  const activeRouteDisabled = activeRoute ? !isModuleRouteEnabled(activeRoute, enabledModuleKeys) : false;
 
   return (
     <main className="min-h-screen bg-stone-50 pb-24 text-slate-950 md:pb-0">
@@ -941,7 +957,8 @@ function AppContent() {
       <CommandPalette
         isOpen={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}
-        onNavigate={(view) => navigate(view)}
+        enabledModules={enabledModuleKeys}
+        onNavigate={navigate}
       />
       <InstallPrompt />
       <UpdateAvailablePrompt />
@@ -974,218 +991,82 @@ function AppContent() {
             </div>
           </div>
 
-          <nav className="hidden flex-wrap gap-2 md:flex">
-            <button
-              type="button"
-              className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
-                activeView === "today"
-                  ? "bg-cyan-800 text-white"
-                  : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-              }`}
-              onClick={() => navigate("today")}
-            >
-              <ListTodo className="h-4 w-4" aria-hidden="true" />
-              Today
-            </button>
-            <button
-              type="button"
-              className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
-                activeView === "inbox"
-                  ? "bg-cyan-800 text-white"
-                  : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-              }`}
-              onClick={() => navigate("inbox")}
-            >
-              <Inbox className="h-4 w-4" aria-hidden="true" />
-              Inbox
-              <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs">{unprocessedInboxItems.length}</span>
-            </button>
-            <button
-              type="button"
-              className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
-                activeView === "habits"
-                  ? "bg-cyan-800 text-white"
-                  : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-              }`}
-              onClick={() => navigate("habits")}
-            >
-              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-              Habits
-            </button>
-            <button
-              type="button"
-              className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
-                activeView === "review"
-                  ? "bg-cyan-800 text-white"
-                  : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-              }`}
-              onClick={() => navigate("review")}
-            >
-              <FileText className="h-4 w-4" aria-hidden="true" />
-              Review
-            </button>
-            <button
-              type="button"
-              className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
-                activeView === "planner"
-                  ? "bg-cyan-800 text-white"
-                  : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-              }`}
-              onClick={() => navigate("planner")}
-            >
-              <CalendarDays className="h-4 w-4" aria-hidden="true" />
-              Planner
-            </button>
-            {isModuleEnabled("finance") ? (
+          <nav className="hidden gap-4 md:grid" aria-label="Primary navigation">
+            {desktopNavGroups.map((group) => (
+              <div key={group.key} className="flex flex-wrap items-center gap-2">
+                <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-stone-500">{group.label}</span>
+                {group.routes.map((route) => {
+                  const Icon = route.icon;
+                  const active = activeView === route.view;
+                  const count = navCount(route);
+                  return (
+                    <button
+                      key={route.key}
+                      type="button"
+                      className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
+                        active
+                          ? "bg-cyan-800 text-white"
+                          : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
+                      }`}
+                      onClick={() => navigate(route.view, route.mealsView ? { mealsView: route.mealsView } : undefined)}
+                    >
+                      <Icon className="h-4 w-4" aria-hidden="true" />
+                      {route.label}
+                      {count ? <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs">{count}</span> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-stone-500">Tools</span>
               <button
                 type="button"
-                className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
-                  activeView === "finances"
-                    ? "bg-cyan-800 text-white"
-                    : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-                }`}
-                onClick={() => navigate("finances")}
+                className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
+                onClick={() => setIsCommandPaletteOpen(true)}
               >
-                <DollarSign className="h-4 w-4" aria-hidden="true" />
-                Finances
+                <Command className="h-4 w-4" aria-hidden="true" />
+                Search / Cmd K
               </button>
-            ) : null}
-            {isModuleEnabled("meals") ? <button
-              type="button"
-              className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
-                activeView === "meals"
-                  ? "bg-cyan-800 text-white"
-                  : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-              }`}
-              onClick={() => navigate("meals")}
-            >
-              <Utensils className="h-4 w-4" aria-hidden="true" />
-              Meals
-            </button> : null}
-            {isModuleEnabled("housework") ? <button
-              type="button"
-              className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
-                activeView === "housework"
-                  ? "bg-cyan-800 text-white"
-                  : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-              }`}
-              onClick={() => navigate("housework")}
-            >
-              <Home className="h-4 w-4" aria-hidden="true" />
-              Housework
-            </button> : null}
-            {isModuleEnabled("fitness") ? <button
-              type="button"
-              className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
-                activeView === "fitness"
-                  ? "bg-cyan-800 text-white"
-                  : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-              }`}
-              onClick={() => navigate("fitness")}
-            >
-              <Dumbbell className="h-4 w-4" aria-hidden="true" />
-              Fitness
-            </button> : null}
-            {isModuleEnabled("reminders") ? <button
-              type="button"
-              className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
-                activeView === "reminders"
-                  ? "bg-cyan-800 text-white"
-                  : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-              }`}
-              onClick={() => navigate("reminders")}
-            >
-              <Bell className="h-4 w-4" aria-hidden="true" />
-              Reminders
-              {todayDashboard?.overdue_reminders.length ? <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs">{todayDashboard.overdue_reminders.length}</span> : null}
-            </button> : null}
-            <button
-              type="button"
-              className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
-                activeView === "insights"
-                  ? "bg-cyan-800 text-white"
-                  : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-              }`}
-              onClick={() => navigate("insights")}
-            >
-              <Lightbulb className="h-4 w-4" aria-hidden="true" />
-              Insights
-              {todayDashboard?.top_insights.length ? <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs">{todayDashboard.top_insights.length}</span> : null}
-            </button>
-            <button
-              type="button"
-              className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
-                activeView === "assistant"
-                  ? "bg-cyan-800 text-white"
-                  : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-              }`}
-              onClick={() => navigate("assistant")}
-            >
-              <Bot className="h-4 w-4" aria-hidden="true" />
-              Assistant
-            </button>
-            <button
-              type="button"
-              className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
-              onClick={() => setIsCommandPaletteOpen(true)}
-            >
-              <Command className="h-4 w-4" aria-hidden="true" />
-              Cmd K
-            </button>
-            {isModuleEnabled("calendar") ? <button
-              type="button"
-              className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
-                activeView === "calendar"
-                  ? "bg-cyan-800 text-white"
-                  : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-              }`}
-              onClick={() => navigate("calendar")}
-            >
-              <CalendarCheck className="h-4 w-4" aria-hidden="true" />
-              Calendar
-            </button> : null}
-            <button
-              type="button"
-              className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
-                activeView === "settings"
-                  ? "bg-cyan-800 text-white"
-                  : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-              }`}
-              onClick={() => navigate("settings")}
-            >
-              <Settings className="h-4 w-4" aria-hidden="true" />
-              Settings
-              {todayDashboard?.setup_warnings.length ? <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs">{todayDashboard.setup_warnings.length}</span> : null}
-            </button>
-            <button
-              type="button"
-              className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
-                activeView === "system"
-                  ? "bg-cyan-800 text-white"
-                  : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-              }`}
-              onClick={() => navigate("system")}
-            >
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-              System
-              {coreReviewItems.length > 0 ? <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs">{coreReviewItems.length}</span> : null}
-            </button>
-            <button
-              type="button"
-              className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
-              onClick={() => void auth.lock()}
-            >
-              <LockKeyhole className="h-4 w-4" aria-hidden="true" />
-              Lock
-            </button>
+              <button
+                type="button"
+                className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
+                onClick={() => void auth.lock()}
+              >
+                <LockKeyhole className="h-4 w-4" aria-hidden="true" />
+                Lock
+              </button>
+            </div>
           </nav>
         </header>
 
-        {error ? (
-          <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div>
+        {activeBreadcrumbs.length > 1 ? (
+          <nav className="flex flex-wrap items-center gap-2 text-sm text-stone-500" aria-label="Breadcrumb">
+            {activeBreadcrumbs.map((crumb, index) => (
+              <span key={`${crumb.path}-${crumb.label}`} className="inline-flex items-center gap-2">
+                {index > 0 ? <span aria-hidden="true">/</span> : null}
+                <span className={index === activeBreadcrumbs.length - 1 ? "font-semibold text-slate-800" : ""}>{crumb.label}</span>
+              </span>
+            ))}
+          </nav>
         ) : null}
 
-        {activeView === "today" ? (
+        {error ? <ErrorState title="Request failed" message={error} actions={<RetryButton onRetry={() => void loadData()} isLoading={isLoading} />} /> : null}
+
+        {isLoading && !todayDashboard ? <LoadingState label="Loading Life Assistant workspace" /> : null}
+
+        {activeView === "not_found" ? (
+          <NotFoundPage onNavigate={navigate} />
+        ) : activeRouteDisabled && activeRoute ? (
+          <ModuleDisabledPage route={activeRoute} onNavigate={navigate} />
+        ) : activeRoute?.key === "search" || activeRoute?.key === "command-palette" ? (
+          <ComingSoonPage
+            title="Search lives in the Command Palette"
+            description="Use Cmd+K or the Search / Cmd K button to search routes, commands, and app data from anywhere."
+            actionLabel="Open Command Palette"
+            onAction={() => setIsCommandPaletteOpen(true)}
+          />
+        ) : activeView === "today" ? (
           <>
             <form onSubmit={handleCaptureSubmit} className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
@@ -1413,7 +1294,19 @@ function AppContent() {
               </section>
 
               <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-                <h2 className="mb-4 text-xl font-semibold">Needs Review</h2>
+                <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h2 className="text-xl font-semibold">Needs Review</h2>
+                    <p className="mt-1 text-sm text-stone-500">
+                      {todayDashboard?.review_queue_summary
+                        ? `${todayDashboard.review_queue_summary.critical_open} critical • ${todayDashboard.review_queue_summary.important_open} important • ${todayDashboard.review_queue_summary.snoozed_count} snoozed`
+                        : "Review Queue summary"}
+                    </p>
+                  </div>
+                  <button type="button" className="w-fit rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => navigate("review")}>
+                    Open Review Queue
+                  </button>
+                </div>
                 {!todayDashboard?.open_review_items.length ? (
                   <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">Review queue is clear.</p>
                 ) : (
@@ -1537,9 +1430,7 @@ function AppContent() {
                 </span>
               </div>
               {!isLoading && habits.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">
-                  No habits yet.
-                </div>
+                <EmptyState title="No habits yet." description="Create habits from the Habits page when you want a daily checkoff list." />
               ) : (
                 <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {habits.map((habit) => {
@@ -1760,9 +1651,7 @@ function AppContent() {
                 </div>
 
                 {!isLoading && tasks.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-10 text-center text-stone-600">
-                    No tasks yet.
-                  </div>
+                  <EmptyState title="No tasks yet." description="Use Create Task or quick capture to add something actionable." />
                 ) : (
                   <div className="grid gap-3">
                     {tasks.map((task) => (
@@ -1814,9 +1703,7 @@ function AppContent() {
             </div>
 
             {!isLoading && unprocessedInboxItems.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-10 text-center text-stone-600">
-                Inbox is clear.
-              </div>
+              <EmptyState title="Inbox is clear." description="Quick captures, links, and loose thoughts will show here until processed." />
             ) : (
               <div className="grid gap-3">
                 {unprocessedInboxItems.map((item) => (
@@ -1909,9 +1796,7 @@ function AppContent() {
               </div>
 
               {!isLoading && habits.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-10 text-center text-stone-600">
-                  No habits yet.
-                </div>
+                <EmptyState title="No habits yet." description="Create a habit to start seeing weekly completion rows." />
               ) : (
                 <div className="grid gap-4">
                   {habits.map((habit) => (
@@ -1949,6 +1834,8 @@ function AppContent() {
               )}
             </section>
           </section>
+        ) : activeRoute?.key === "review-queue" ? (
+          <ReviewQueuePanel onChanged={loadData} />
         ) : activeView === "review" ? (
           <section className="grid gap-6">
             <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
@@ -2009,6 +1896,8 @@ function AppContent() {
                 </div>
               </div>
             </section>
+
+            <ReviewQueuePanel onChanged={loadData} />
 
             <section className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
               <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
@@ -2209,7 +2098,19 @@ function AppContent() {
 
             <section className="grid gap-6 lg:grid-cols-2">
               <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-                <h2 className="mb-4 text-lg font-semibold">Open Review Items</h2>
+                <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h2 className="text-lg font-semibold">Review Queue</h2>
+                    <p className="mt-1 text-sm text-stone-500">
+                      {dashboardWeeklyReview?.review_queue_summary
+                        ? `${dashboardWeeklyReview.review_queue_summary.resolved_this_week} resolved • ${dashboardWeeklyReview.review_queue_summary.dismissed_this_week} dismissed • ${dashboardWeeklyReview.review_queue_summary.stale_open_count} stale`
+                        : "Items still needing attention"}
+                    </p>
+                  </div>
+                  <button type="button" className="w-fit rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => navigate("review")}>
+                    Open Review Queue
+                  </button>
+                </div>
                 {!dashboardWeeklyReview?.open_review_items.length ? (
                   <p className="text-sm text-stone-500">No open review items.</p>
                 ) : (
@@ -2463,271 +2364,31 @@ function AppContent() {
             </form>
           </section>
         ) : activeView === "planner" ? (
-          <section className="grid gap-6">
-            <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                <div>
-                  <h2 className="text-xl font-semibold">Weekly Planner</h2>
-                  <p className="mt-1 text-sm text-stone-500">
-                    {scheduleWeek ? `${formatDate(scheduleWeek.week_start)} to ${formatDate(scheduleWeek.week_end)}` : "No draft schedule yet"}
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:cursor-not-allowed disabled:bg-stone-400"
-                    disabled={isGeneratingWeek}
-                    onClick={() => void handleGenerateWeek()}
-                  >
-                    {isGeneratingWeek ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CalendarDays className="h-4 w-4" aria-hidden="true" />}
-                    Generate My Week
-                  </button>
-                  <button
-                    type="button"
-                    className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800 disabled:cursor-not-allowed disabled:bg-stone-100"
-                    disabled={isGeneratingDay}
-                    onClick={() => void handleGenerateDay()}
-                  >
-                    {isGeneratingDay ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ListTodo className="h-4 w-4" aria-hidden="true" />}
-                    Plan Today
-                  </button>
-                </div>
-              </div>
-
-              {scheduleWeek?.conflicts.length ? (
-                <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-4">
-                  <h3 className="text-sm font-semibold text-amber-900">Conflicts</h3>
-                  <div className="mt-2 grid gap-2">
-                    {scheduleWeek.conflicts.map((conflict) => (
-                      <p key={conflict} className="text-sm text-amber-900">
-                        {conflict}
-                      </p>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-            </section>
-
-            <SchedulingPanel weekStart={weekDays[0].key} onScheduleChanged={refreshCurrentSchedule} />
-
-            <section className="grid gap-4 xl:grid-cols-7">
-              {(scheduleWeek?.days ?? weekDays.map((day) => ({ date: day.key, day_of_week: 0, daily_plan: null, time_blocks: [] }))).map((day) => (
-                <article key={day.date} className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
-                  <div className="mb-4">
-                    <p className="text-sm font-semibold text-slate-900">
-                      {new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(new Date(`${day.date}T00:00:00`))}
-                    </p>
-                    <p className="mt-1 text-sm text-stone-500">{formatDate(day.date)}</p>
-                  </div>
-
-                  <div className="grid gap-2">
-                    {day.time_blocks.length === 0 ? (
-                      <p className="rounded-md border border-dashed border-stone-300 bg-stone-50 px-3 py-6 text-center text-sm text-stone-500">
-                        Empty
-                      </p>
-                    ) : (
-                      day.time_blocks.map((block) => (
-                        <div
-                          key={block.id}
-                          className={`rounded-md border p-3 text-sm ${
-                            block.status === "completed"
-                              ? "border-emerald-200 bg-emerald-50"
-                              : block.status === "skipped"
-                                ? "border-stone-200 bg-stone-100 text-stone-500"
-                                : block.rigidity === "fixed"
-                                  ? "border-slate-200 bg-slate-50"
-                                  : block.rigidity === "anchored"
-                                    ? "border-cyan-200 bg-cyan-50"
-                                    : "border-stone-200 bg-stone-50"
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <p className="font-semibold text-slate-900">{block.title}</p>
-                              <p className="mt-1 text-xs text-stone-500">
-                                {formatTime(block.start_time)}-{formatTime(block.end_time)}
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              className="rounded-md border border-stone-300 bg-white px-2 py-1 text-xs font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
-                              onClick={() => beginEditBlock(block)}
-                            >
-                              Edit
-                            </button>
-                          </div>
-                          <div className="mt-3 flex flex-wrap gap-1">
-                            <span className="rounded-full bg-white px-2 py-0.5 text-xs capitalize ring-1 ring-stone-200">{block.rigidity}</span>
-                            <span className="rounded-full bg-white px-2 py-0.5 text-xs capitalize ring-1 ring-stone-200">{block.status}</span>
-                            <span
-                              className={`rounded-full bg-white px-2 py-0.5 text-xs capitalize ring-1 ${
-                                block.google_sync_status === "synced"
-                                  ? "text-emerald-700 ring-emerald-200"
-                                  : block.google_sync_status === "error"
-                                    ? "text-rose-700 ring-rose-200"
-                                    : "text-stone-600 ring-stone-200"
-                              }`}
-                            >
-                              Google {block.sync_to_google_calendar ? block.google_sync_status.replace("_", " ") : "off"}
-                            </span>
-                            <span className="rounded-full bg-white px-2 py-0.5 text-xs capitalize text-cyan-700 ring-1 ring-cyan-200">Reminders</span>
-                          </div>
-                          <div className="mt-3 flex flex-wrap gap-1">
-                            {["completed", "skipped", "moved"].map((statusValue) => (
-                              <button
-                                key={statusValue}
-                                type="button"
-                                className="rounded-md border border-stone-300 bg-white px-2 py-1 text-xs font-semibold capitalize text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
-                                onClick={() => void handleBlockStatus(block, statusValue)}
-                              >
-                                {statusValue}
-                              </button>
-                            ))}
-                            <button
-                              type="button"
-                              className="rounded-md border border-stone-300 bg-white px-2 py-1 text-xs font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
-                              onClick={() => void handleBlockSyncToggle(block, !block.sync_to_google_calendar)}
-                            >
-                              {block.sync_to_google_calendar ? "Google off" : "Google on"}
-                            </button>
-                            {block.sync_to_google_calendar ? (
-                              <button
-                                type="button"
-                                className="rounded-md border border-stone-300 bg-white px-2 py-1 text-xs font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
-                                onClick={() => void handleSyncTimeBlock(block)}
-                              >
-                                Sync
-                              </button>
-                            ) : null}
-                            {block.google_calendar_event_id ? (
-                              <button
-                                type="button"
-                                className="rounded-md border border-stone-300 bg-white px-2 py-1 text-xs font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
-                                onClick={() => void handleDeleteGoogleEvent(block)}
-                              >
-                                Remove event
-                              </button>
-                            ) : null}
-                            <button
-                              type="button"
-                              className="rounded-md border border-stone-300 bg-white px-2 py-1 text-xs font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
-                              onClick={() => navigate("reminders")}
-                            >
-                              Edit reminders
-                            </button>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </article>
-              ))}
-            </section>
-
-            {editingBlock ? (
-              <form onSubmit={handleBlockEditSubmit} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-                <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <h2 className="text-xl font-semibold">Edit Time Block</h2>
-                  <button
-                    type="button"
-                    className="w-fit rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
-                    onClick={() => setEditingBlock(null)}
-                  >
-                    Close
-                  </button>
-                </div>
-
-                <div className="grid gap-4 md:grid-cols-2">
-                  <label className="grid gap-2 text-sm font-medium text-slate-700">
-                    Title
-                    <input
-                      className="rounded-md border border-stone-300 px-3 py-2 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-                      value={blockEditForm.title}
-                      onChange={(event) => setBlockEditForm((current) => ({ ...current, title: event.target.value }))}
-                    />
-                  </label>
-
-                  <label className="grid gap-2 text-sm font-medium text-slate-700">
-                    Category
-                    <input
-                      className="rounded-md border border-stone-300 px-3 py-2 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-                      value={blockEditForm.category}
-                      onChange={(event) => setBlockEditForm((current) => ({ ...current, category: event.target.value }))}
-                    />
-                  </label>
-
-                  <label className="grid gap-2 text-sm font-medium text-slate-700">
-                    Date
-                    <input
-                      type="date"
-                      className="rounded-md border border-stone-300 px-3 py-2 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-                      value={blockEditForm.date}
-                      onChange={(event) => setBlockEditForm((current) => ({ ...current, date: event.target.value }))}
-                    />
-                  </label>
-
-                  <label className="grid gap-2 text-sm font-medium text-slate-700">
-                    Status
-                    <select
-                      className="rounded-md border border-stone-300 px-3 py-2 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-                      value={blockEditForm.status}
-                      onChange={(event) => setBlockEditForm((current) => ({ ...current, status: event.target.value }))}
-                    >
-                      <option value="scheduled">Scheduled</option>
-                      <option value="completed">Completed</option>
-                      <option value="skipped">Skipped</option>
-                      <option value="moved">Moved</option>
-                    </select>
-                  </label>
-
-                  <label className="flex min-h-11 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-medium text-slate-700">
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 rounded border-stone-300 text-cyan-800 focus:ring-cyan-700"
-                      checked={blockEditForm.sync_to_google_calendar}
-                      onChange={(event) => setBlockEditForm((current) => ({ ...current, sync_to_google_calendar: event.target.checked }))}
-                    />
-                    Sync to Google Calendar
-                  </label>
-
-                  <div className="rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-stone-600">
-                    <span className="font-medium text-slate-800">Google status: </span>
-                    {editingBlock.google_sync_status.replace("_", " ")}
-                    {editingBlock.last_google_sync_at ? ` - ${formatDateTime(editingBlock.last_google_sync_at)}` : ""}
-                  </div>
-
-                  <label className="grid gap-2 text-sm font-medium text-slate-700">
-                    Start
-                    <input
-                      type="time"
-                      className="rounded-md border border-stone-300 px-3 py-2 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-                      value={blockEditForm.start_time}
-                      onChange={(event) => setBlockEditForm((current) => ({ ...current, start_time: event.target.value }))}
-                    />
-                  </label>
-
-                  <label className="grid gap-2 text-sm font-medium text-slate-700">
-                    End
-                    <input
-                      type="time"
-                      className="rounded-md border border-stone-300 px-3 py-2 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-                      value={blockEditForm.end_time}
-                      onChange={(event) => setBlockEditForm((current) => ({ ...current, end_time: event.target.value }))}
-                    />
-                  </label>
-                </div>
-
-                <button
-                  type="submit"
-                  className="mt-5 inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:cursor-not-allowed disabled:bg-stone-400"
-                  disabled={isSavingBlock}
-                >
-                  {isSavingBlock ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
-                  {isSavingBlock ? "Saving" : "Save block"}
-                </button>
-              </form>
-            ) : null}
-          </section>
+          <PlannerCalendarPage
+            scheduleWeek={scheduleWeek}
+            weekDays={plannerWeekDays}
+            isLoadingSchedule={isLoading && !scheduleWeek}
+            isGeneratingWeek={isGeneratingWeek}
+            isGeneratingDay={isGeneratingDay}
+            isSavingBlock={isSavingBlock}
+            editingBlock={editingBlock}
+            blockEditForm={blockEditForm}
+            onPreviousWeek={() => movePlannerWeek(-7)}
+            onNextWeek={() => movePlannerWeek(7)}
+            onTodayWeek={returnPlannerToToday}
+            onGenerateWeek={handleGenerateWeek}
+            onGenerateDay={handleGenerateDay}
+            onRefreshSchedule={refreshCurrentSchedule}
+            onBeginEditBlock={beginEditBlock}
+            onCloseEditBlock={() => setEditingBlock(null)}
+            onBlockEditFormChange={setBlockEditForm}
+            onBlockEditSubmit={handleBlockEditSubmit}
+            onBlockStatus={handleBlockStatus}
+            onBlockSyncToggle={handleBlockSyncToggle}
+            onSyncTimeBlock={handleSyncTimeBlock}
+            onDeleteGoogleEvent={handleDeleteGoogleEvent}
+            onNavigate={navigate}
+          />
         ) : activeView === "finances" ? (
           <FinanceSection />
         ) : activeView === "meals" ? (
@@ -2768,6 +2429,60 @@ function AppContent() {
         onCommandOpen={() => setIsCommandPaletteOpen(true)}
       />
     </main>
+  );
+}
+
+function NotFoundPage({ onNavigate }: { onNavigate: (view: string) => void }) {
+  return (
+    <EmptyState
+      title="This page does not exist."
+      description="The route is not registered in Life Assistant. Use navigation, search, or go back to Today."
+      actions={
+        <>
+        <button type="button" className="rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white hover:bg-cyan-900" onClick={() => onNavigate("today")}>
+          Go to Today
+        </button>
+        <button type="button" className="rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800" onClick={() => onNavigate("settings")}>
+          Open Settings
+        </button>
+        </>
+      }
+      className="bg-white"
+    />
+  );
+}
+
+function ModuleDisabledPage({ route, onNavigate }: { route: RouteMeta; onNavigate: (view: string) => void }) {
+  return (
+    <ModuleDisabledState
+      moduleName={route.label}
+      description="This route still exists, but the module is hidden from navigation while disabled. Re-enable it from Settings to use this page again."
+      onOpenSettings={() => onNavigate("settings")}
+      onBack={() => onNavigate("today")}
+    />
+  );
+}
+
+function ComingSoonPage({
+  title,
+  description,
+  actionLabel,
+  onAction,
+}: {
+  title: string;
+  description: string;
+  actionLabel: string;
+  onAction: () => void;
+}) {
+  return (
+    <section className="rounded-lg border border-stone-200 bg-white p-8 text-center shadow-sm">
+      <p className="text-sm font-semibold uppercase tracking-wide text-cyan-800">Not configured as a standalone page</p>
+      <h2 className="mt-2 text-2xl font-semibold text-slate-950">{title}</h2>
+      <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-stone-600">{description}</p>
+      <button type="button" className="mt-5 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white hover:bg-cyan-900" onClick={onAction}>
+        {actionLabel}
+      </button>
+    </section>
   );
 }
 

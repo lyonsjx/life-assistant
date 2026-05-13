@@ -5,6 +5,7 @@ from datetime import date, datetime, time, timedelta
 
 from sqlmodel import Session, select
 
+from ..core.review_queue import get_review_summary, is_snoozed
 from ..reminders.scheduler import run_reminder_trigger_check
 from ..reminders.service import get_overdue_reminders, get_today_reminders
 from ..settings.setup_checks import run_setup_checks
@@ -76,9 +77,12 @@ def get_today_dashboard(session: Session, target_date: date) -> TodayDashboardSu
         for item in actions
         if item.due_date is not None and item.due_date < target_date and item.status not in {"completed", "skipped", "archived"}
     ]
-    review_items = list(
-        session.exec(select(ReviewItem).where(ReviewItem.status == "open").order_by(ReviewItem.created_at.desc()).limit(8)).all()
-    )
+    review_summary = get_review_summary(session)
+    review_items = [
+        item
+        for item in session.exec(select(ReviewItem).where(ReviewItem.status == "open").order_by(ReviewItem.priority_score.desc(), ReviewItem.created_at.desc()).limit(16)).all()
+        if not is_snoozed(item)
+    ][:8]
     conflicts = list(
         session.exec(
             select(ScheduleConflict)
@@ -309,6 +313,7 @@ def get_today_dashboard(session: Session, target_date: date) -> TodayDashboardSu
         today_time_blocks=blocks,
         top_priority_action_items=actions[:5],
         open_review_items=review_items,
+        review_queue_summary=review_summary.model_dump(),
         conflicts_for_today=conflicts,
         pending_schedule_requests_due_soon=due_soon[:8],
         overdue_action_items=overdue_actions[:8],

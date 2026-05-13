@@ -1,9 +1,98 @@
 from __future__ import annotations
 
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+
 from sqlmodel import Session, select
 
-from ..models import FinanceImportRun, ReviewItem, ReviewItemCreate, ReviewItemUpdate, utc_now
+from ..models import (
+    ActionItem,
+    ActionItemCreate,
+    FinanceImportRun,
+    ReviewItem,
+    ReviewItemAction,
+    ReviewItemBulkRequest,
+    ReviewItemCreate,
+    ReviewItemCreateActionRequest,
+    ReviewItemCreateScheduleRequest,
+    ReviewItemReasonRequest,
+    ReviewItemSnoozeRequest,
+    ReviewItemUpdate,
+    ReviewQueueGrouped,
+    ReviewQueueSummary,
+    ScheduleRequest,
+    ScheduleRequestCreate,
+    utc_now,
+)
+from ..scheduling.schedule_requests import create_schedule_request
+from .action_items import create_action_item
 from .audit_log import record_audit_log
+from .system_log import record_system_log
+
+
+SEVERITY_WEIGHT = {
+    "critical": 100,
+    "important": 80,
+    "high": 80,
+    "error": 75,
+    "warning": 55,
+    "medium": 50,
+    "low": 25,
+    "info": 10,
+}
+IMPORTANT_SEVERITIES = {"important", "high", "warning", "medium"}
+CRITICAL_SEVERITIES = {"critical", "error"}
+
+
+def aware_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def normalize_datetime(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def log_review_action(session: Session, item: ReviewItem, action_type: str, *, actor: str = "user", notes: str | None = None) -> ReviewItemAction:
+    action = ReviewItemAction(review_item_id=item.id or 0, action_type=action_type, actor=actor, notes=notes)
+    session.add(action)
+    session.commit()
+    session.refresh(action)
+    return action
+
+
+def is_snoozed(item: ReviewItem, now: datetime | None = None) -> bool:
+    now = now or aware_now()
+    snoozed_until = normalize_datetime(item.snoozed_until)
+    return item.status == "open" and snoozed_until is not None and snoozed_until > now
+
+
+def is_active_review(item: ReviewItem, now: datetime | None = None) -> bool:
+    return item.status == "open" and not is_snoozed(item, now)
+
+
+def calculate_priority_score(item: ReviewItem, now: datetime | None = None) -> int:
+    now = now or aware_now()
+    score = SEVERITY_WEIGHT.get(item.severity.lower(), 10)
+    if item.pinned:
+        score += 50
+    if item.action_url:
+        score += 5
+    created_at = normalize_datetime(item.created_at) or now
+    age_days = max((now - created_at).days, 0)
+    score += min(age_days, 30)
+    if item.source_module in {"system", "finance", "calendar", "garmin"}:
+        score += 5
+    if is_snoozed(item, now):
+        score -= 500
+    return max(score, 0)
+
+
+def refresh_priority_score(session: Session, item: ReviewItem) -> ReviewItem:
+    item.priority_score = calculate_priority_score(item)
+    session.add(item)
+    return item
 
 
 def create_review_item(
@@ -40,6 +129,7 @@ def create_review_item(
         status="open",
         action_url=action_url,
     )
+    refresh_priority_score(session, item)
     session.add(item)
     session.commit()
     session.refresh(item)
@@ -77,6 +167,11 @@ def update_review_item(session: Session, item: ReviewItem, update: ReviewItemUpd
         setattr(item, key, value)
     if item.status in {"resolved", "dismissed"} and item.resolved_at is None:
         item.resolved_at = utc_now()
+        item.action_taken_at = item.resolved_at
+    if item.status == "open" and item.snoozed_until is not None:
+        # A snoozed item is still open, but hidden from active triage until the defer time.
+        item.resolved_at = None
+    refresh_priority_score(session, item)
     session.add(item)
     session.commit()
     session.refresh(item)
@@ -100,12 +195,294 @@ def update_review_item(session: Session, item: ReviewItem, update: ReviewItemUpd
     return item
 
 
-def resolve_review_item(session: Session, item: ReviewItem) -> ReviewItem:
-    return update_review_item(session, item, ReviewItemUpdate(status="resolved"))
+def resolve_review_item(session: Session, item: ReviewItem, reason: str | None = None) -> ReviewItem:
+    updated = update_review_item(session, item, ReviewItemUpdate(status="resolved", resolved_reason=reason))
+    log_review_action(session, updated, "resolved", notes=reason)
+    return updated
 
 
-def dismiss_review_item(session: Session, item: ReviewItem) -> ReviewItem:
-    return update_review_item(session, item, ReviewItemUpdate(status="dismissed"))
+def dismiss_review_item(session: Session, item: ReviewItem, reason: str | None = None) -> ReviewItem:
+    updated = update_review_item(session, item, ReviewItemUpdate(status="dismissed", dismissed_reason=reason))
+    log_review_action(session, updated, "dismissed", notes=reason)
+    return updated
+
+
+def snooze_review_item(session: Session, item: ReviewItem, payload: ReviewItemSnoozeRequest) -> ReviewItem:
+    updated = update_review_item(session, item, ReviewItemUpdate(status="open", snoozed_until=payload.snoozed_until))
+    log_review_action(session, updated, "snoozed", notes=payload.reason)
+    return updated
+
+
+def pin_review_item(session: Session, item: ReviewItem) -> ReviewItem:
+    updated = update_review_item(session, item, ReviewItemUpdate(pinned=True))
+    log_review_action(session, updated, "pinned")
+    return updated
+
+
+def unpin_review_item(session: Session, item: ReviewItem) -> ReviewItem:
+    updated = update_review_item(session, item, ReviewItemUpdate(pinned=False))
+    log_review_action(session, updated, "unpinned")
+    return updated
+
+
+def list_review_items_for_triage(
+    session: Session,
+    *,
+    status_filter: str | None = "open",
+    source_module: str | None = None,
+    severity: str | None = None,
+    pinned: bool | None = None,
+    snoozed: bool | None = None,
+    has_action_url: bool | None = None,
+    q: str | None = None,
+    sort_by: str = "priority_score",
+) -> list[ReviewItem]:
+    statement = select(ReviewItem)
+    if status_filter:
+        statement = statement.where(ReviewItem.status == status_filter)
+    if source_module:
+        statement = statement.where(ReviewItem.source_module == source_module)
+    if severity:
+        statement = statement.where(ReviewItem.severity == severity)
+    if pinned is not None:
+        statement = statement.where(ReviewItem.pinned == pinned)
+    items = list(session.exec(statement).all())
+    now = aware_now()
+    if snoozed is True:
+        items = [item for item in items if is_snoozed(item, now)]
+    elif snoozed is False:
+        items = [item for item in items if not is_snoozed(item, now)]
+    if has_action_url is True:
+        items = [item for item in items if item.action_url]
+    elif has_action_url is False:
+        items = [item for item in items if not item.action_url]
+    if q:
+        normalized = q.strip().lower()
+        items = [
+            item
+            for item in items
+            if normalized in item.title.lower()
+            or normalized in (item.description or "").lower()
+            or normalized in item.source_module.lower()
+            or normalized in item.severity.lower()
+        ]
+    for item in items:
+        score = calculate_priority_score(item, now)
+        if item.priority_score != score:
+            item.priority_score = score
+            session.add(item)
+    session.commit()
+    if sort_by == "newest":
+        return sorted(items, key=lambda item: item.created_at, reverse=True)
+    if sort_by == "oldest":
+        return sorted(items, key=lambda item: item.created_at)
+    if sort_by == "severity":
+        return sorted(items, key=lambda item: (SEVERITY_WEIGHT.get(item.severity.lower(), 0), item.created_at), reverse=True)
+    if sort_by == "source_module":
+        return sorted(items, key=lambda item: (item.source_module, -item.priority_score, item.created_at))
+    return sorted(items, key=lambda item: (item.pinned, item.priority_score, item.created_at), reverse=True)
+
+
+def get_review_summary(session: Session) -> ReviewQueueSummary:
+    now = aware_now()
+    week_start = now - timedelta(days=7)
+    open_items = list(session.exec(select(ReviewItem).where(ReviewItem.status == "open")).all())
+    active_items = [item for item in open_items if not is_snoozed(item, now)]
+    for item in open_items:
+        score = calculate_priority_score(item, now)
+        if item.priority_score != score:
+            item.priority_score = score
+            session.add(item)
+    session.commit()
+    active_items = sorted(active_items, key=lambda item: (item.pinned, item.priority_score, item.created_at), reverse=True)
+    oldest = min(active_items, key=lambda item: item.created_at, default=None)
+    resolved_this_week = len(
+        list(
+            session.exec(
+                select(ReviewItem).where(
+                    ReviewItem.status == "resolved",
+                    ReviewItem.resolved_at != None,  # noqa: E711
+                    ReviewItem.resolved_at >= week_start,
+                )
+            ).all()
+        )
+    )
+    dismissed_this_week = len(
+        list(
+            session.exec(
+                select(ReviewItem).where(
+                    ReviewItem.status == "dismissed",
+                    ReviewItem.resolved_at != None,  # noqa: E711
+                    ReviewItem.resolved_at >= week_start,
+                )
+            ).all()
+        )
+    )
+    stale_cutoff = now - timedelta(days=14)
+    return ReviewQueueSummary(
+        total_open=len(active_items),
+        critical_open=len([item for item in active_items if item.severity.lower() in CRITICAL_SEVERITIES]),
+        important_open=len([item for item in active_items if item.severity.lower() in IMPORTANT_SEVERITIES]),
+        snoozed_count=len([item for item in open_items if is_snoozed(item, now)]),
+        pinned_count=len([item for item in open_items if item.pinned]),
+        by_source_module=dict(Counter(item.source_module for item in active_items)),
+        by_severity=dict(Counter(item.severity for item in active_items)),
+        oldest_open_item=oldest,
+        suggested_next_item=active_items[0] if active_items else None,
+        resolved_this_week=resolved_this_week,
+        dismissed_this_week=dismissed_this_week,
+        stale_open_count=len([item for item in active_items if (normalize_datetime(item.created_at) or now) < stale_cutoff]),
+    )
+
+
+def get_grouped_review_items(
+    session: Session,
+    *,
+    group_by: str = "source_module",
+    status_filter: str | None = "open",
+    source_module: str | None = None,
+    severity: str | None = None,
+    pinned: bool | None = None,
+    snoozed: bool | None = False,
+    has_action_url: bool | None = None,
+    q: str | None = None,
+    sort_by: str = "priority_score",
+) -> ReviewQueueGrouped:
+    items = list_review_items_for_triage(
+        session,
+        status_filter=status_filter,
+        source_module=source_module,
+        severity=severity,
+        pinned=pinned,
+        snoozed=snoozed,
+        has_action_url=has_action_url,
+        q=q,
+        sort_by=sort_by,
+    )
+    groups: dict[str, list[ReviewItem]] = {}
+    for item in items:
+        key = group_key(item, group_by)
+        groups.setdefault(key, []).append(item)
+    return ReviewQueueGrouped(group_by=group_by, groups=groups, total=len(items))
+
+
+def group_key(item: ReviewItem, group_by: str) -> str:
+    if group_by == "severity":
+        return item.severity
+    if group_by == "date":
+        created_at = normalize_datetime(item.created_at) or aware_now()
+        age_days = (aware_now() - created_at).days
+        if age_days <= 0:
+            return "Today"
+        if age_days <= 7:
+            return "This week"
+        if age_days <= 30:
+            return "This month"
+        return "Older"
+    if group_by == "none":
+        return "All items"
+    return item.source_module
+
+
+def bulk_resolve_review_items(session: Session, payload: ReviewItemBulkRequest) -> list[ReviewItem]:
+    return bulk_update_review_items(session, payload, status="resolved", reason_field="resolved_reason", action_type="resolved")
+
+
+def bulk_dismiss_review_items(session: Session, payload: ReviewItemBulkRequest) -> list[ReviewItem]:
+    return bulk_update_review_items(session, payload, status="dismissed", reason_field="dismissed_reason", action_type="dismissed")
+
+
+def bulk_snooze_review_items(session: Session, payload: ReviewItemBulkRequest) -> list[ReviewItem]:
+    if payload.snoozed_until is None:
+        raise ValueError("snoozed_until is required for bulk snooze.")
+    updated: list[ReviewItem] = []
+    missing = 0
+    for review_id in payload.review_item_ids:
+        item = session.get(ReviewItem, review_id)
+        if item is None:
+            missing += 1
+            continue
+        updated.append(update_review_item(session, item, ReviewItemUpdate(status="open", snoozed_until=payload.snoozed_until)))
+        log_review_action(session, item, "snoozed", notes=payload.reason)
+    record_audit_log(session, actor="user", module="core", action="bulk_snooze_review_items", object_type="review_item", after={"ids": payload.review_item_ids, "snoozed_until": payload.snoozed_until.isoformat()})
+    if missing:
+        record_system_log(session, level="warning", module="core", message="Review queue bulk snooze skipped missing items", details={"missing": missing})
+    return updated
+
+
+def bulk_update_review_items(session: Session, payload: ReviewItemBulkRequest, *, status: str, reason_field: str, action_type: str) -> list[ReviewItem]:
+    updated: list[ReviewItem] = []
+    missing = 0
+    for review_id in payload.review_item_ids:
+        item = session.get(ReviewItem, review_id)
+        if item is None:
+            missing += 1
+            continue
+        updated_item = update_review_item(session, item, ReviewItemUpdate(status=status, **{reason_field: payload.reason}))
+        log_review_action(session, updated_item, action_type, notes=payload.reason)
+        updated.append(updated_item)
+    record_audit_log(session, actor="user", module="core", action=f"bulk_{action_type}_review_items", object_type="review_item", after={"ids": payload.review_item_ids, "reason": payload.reason})
+    if missing:
+        record_system_log(session, level="warning", module="core", message="Review queue bulk action skipped missing items", details={"action": action_type, "missing": missing})
+    return updated
+
+
+def create_action_from_review_item(session: Session, item: ReviewItem, payload: ReviewItemCreateActionRequest | None = None) -> ActionItem:
+    payload = payload or ReviewItemCreateActionRequest()
+    action = create_action_item(
+        session,
+        ActionItemCreate(
+            title=payload.title or f"Handle review: {item.title}",
+            description=payload.notes or item.description,
+            source_module="review_queue",
+            source_object_type="ReviewItem",
+            source_object_id=item.id,
+            status="suggested",
+            priority=priority_for_review(item),
+        ),
+    )
+    item.action_taken_at = utc_now()
+    refresh_priority_score(session, item)
+    session.add(item)
+    session.commit()
+    log_review_action(session, item, "created_action", notes=f"ActionItem {action.id}")
+    record_audit_log(session, actor="user", module="core", action="create_action_from_review_item", object_type="review_item", object_id=item.id, after={"action_item_id": action.id})
+    return action
+
+
+def create_schedule_request_from_review_item(session: Session, item: ReviewItem, payload: ReviewItemCreateScheduleRequest | None = None) -> ScheduleRequest:
+    payload = payload or ReviewItemCreateScheduleRequest()
+    request = create_schedule_request(
+        session,
+        ScheduleRequestCreate(
+            title=payload.title or f"Handle review: {item.title}",
+            description=item.description,
+            source_module="review_queue",
+            source_object_type="ReviewItem",
+            source_object_id=item.id,
+            requested_category=payload.requested_category,
+            estimated_minutes=payload.estimated_minutes,
+            priority=payload.priority or priority_for_review(item),
+            rigidity="flexible",
+        ),
+        actor="user",
+    )
+    item.action_taken_at = utc_now()
+    refresh_priority_score(session, item)
+    session.add(item)
+    session.commit()
+    log_review_action(session, item, "created_schedule_request", notes=f"ScheduleRequest {request.id}")
+    record_audit_log(session, actor="user", module="core", action="create_schedule_request_from_review_item", object_type="review_item", object_id=item.id, after={"schedule_request_id": request.id})
+    return request
+
+
+def priority_for_review(item: ReviewItem) -> str:
+    severity = item.severity.lower()
+    if severity in CRITICAL_SEVERITIES:
+        return "high"
+    if severity in IMPORTANT_SEVERITIES:
+        return "medium"
+    return "low"
 
 
 def create_finance_import_failure_review(session: Session, run: FinanceImportRun) -> ReviewItem:

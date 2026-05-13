@@ -17,6 +17,8 @@ import {
   seedInsightRules,
   updateInsightRule,
 } from "./api";
+import { DataTable, DataToolbar } from "./components/data";
+import { EmptyState, ErrorState, LoadingState, RetryButton, SeverityBadge, StatusBadge } from "./components/ui";
 import type { Insight, InsightRule, InsightRun, TrendMetric } from "./types";
 
 function severityClass(severity: Insight["severity"]): string {
@@ -49,6 +51,10 @@ export default function InsightsSection() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRunning, setIsRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [insightQuery, setInsightQuery] = useState("");
+  const [insightSeverityFilter, setInsightSeverityFilter] = useState("");
+  const [insightSourceFilter, setInsightSourceFilter] = useState("");
+  const [insightSort, setInsightSort] = useState("severity");
 
   async function load() {
     setIsLoading(true);
@@ -128,6 +134,26 @@ export default function InsightsSection() {
     () => activeInsights.filter((insight) => insight.insight_type === "missing_data"),
     [activeInsights],
   );
+  const insightSources = useMemo(() => Array.from(new Set(activeInsights.map((insight) => insight.source_module))).sort(), [activeInsights]);
+  const filteredActiveInsights = useMemo(() => {
+    const severityWeights: Record<string, number> = { critical: 5, high: 4, medium: 3, low: 2, info: 1 };
+    const query = insightQuery.toLowerCase();
+    const filtered = activeInsights.filter((insight) => {
+      const queryMatches = query
+        ? [insight.title, insight.description, insight.source_module, insight.insight_type].some((value) => (value ?? "").toLowerCase().includes(query))
+        : true;
+      const severityMatches = insightSeverityFilter ? insight.severity === insightSeverityFilter : true;
+      const sourceMatches = insightSourceFilter ? insight.source_module === insightSourceFilter : true;
+      return queryMatches && severityMatches && sourceMatches;
+    });
+
+    return [...filtered].sort((left, right) => {
+      if (insightSort === "newest") return right.created_at.localeCompare(left.created_at);
+      if (insightSort === "oldest") return left.created_at.localeCompare(right.created_at);
+      if (insightSort === "source") return left.source_module.localeCompare(right.source_module);
+      return (severityWeights[right.severity] ?? 0) - (severityWeights[left.severity] ?? 0);
+    });
+  }, [activeInsights, insightQuery, insightSeverityFilter, insightSourceFilter, insightSort]);
 
   return (
     <section className="grid gap-6">
@@ -169,8 +195,10 @@ export default function InsightsSection() {
             </button>
           </div>
         </div>
-        {error ? <div className="mt-4 rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div> : null}
+        {error ? <ErrorState title="Insights request failed" message={error} actions={<RetryButton onRetry={() => void load()} isLoading={isLoading} />} className="mt-4" /> : null}
       </section>
+
+      {isLoading ? <LoadingState label="Loading insights" /> : null}
 
       <section className="grid gap-4 md:grid-cols-4">
         <div className="rounded-lg border border-stone-200 bg-white px-4 py-3 shadow-sm">
@@ -199,11 +227,52 @@ export default function InsightsSection() {
             <h2 className="text-xl font-semibold">Active Insights</h2>
             {isLoading ? <Loader2 className="h-4 w-4 animate-spin text-stone-500" aria-hidden="true" /> : null}
           </div>
+          <DataToolbar
+            searchValue={insightQuery}
+            onSearchChange={setInsightQuery}
+            searchLabel="Search insights"
+            searchPlaceholder="Title, module, or insight type"
+            filters={[
+              {
+                key: "severity",
+                label: "Severity",
+                value: insightSeverityFilter,
+                onChange: setInsightSeverityFilter,
+                options: [
+                  { value: "", label: "All severities" },
+                  { value: "critical", label: "Critical" },
+                  { value: "high", label: "High" },
+                  { value: "medium", label: "Medium" },
+                  { value: "low", label: "Low" },
+                  { value: "info", label: "Info" },
+                ],
+              },
+              {
+                key: "source",
+                label: "Source",
+                value: insightSourceFilter,
+                onChange: setInsightSourceFilter,
+                options: [{ value: "", label: "All modules" }, ...insightSources.map((source) => ({ value: source, label: sourceLabel(source) }))],
+              },
+            ]}
+            sortValue={insightSort}
+            onSortChange={setInsightSort}
+            sortOptions={[
+              { value: "severity", label: "Highest severity" },
+              { value: "newest", label: "Newest" },
+              { value: "oldest", label: "Oldest" },
+              { value: "source", label: "Source module" },
+            ]}
+            resultCount={filteredActiveInsights.length}
+            totalCount={activeInsights.length}
+          />
           {!activeInsights.length ? (
-            <p className="text-sm text-stone-500">No active insights right now.</p>
+            <EmptyState title="No active insights right now." description="Run Today, Weekly, or All insights when you want the rule engine to check for new signals." className="py-5" />
+          ) : !filteredActiveInsights.length ? (
+            <EmptyState title="No insights match these filters." description="Clear the search or filters to see active insights again." className="py-5" />
           ) : (
             <div className="grid gap-3">
-              {activeInsights.map((insight) => (
+              {filteredActiveInsights.map((insight) => (
                 <article key={insight.id} className={`rounded-lg border px-4 py-3 ${severityClass(insight.severity)}`}>
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
@@ -304,38 +373,36 @@ export default function InsightsSection() {
             </button>
           </div>
           {!trends.length ? (
-            <p className="text-sm text-stone-500">No trend metrics yet.</p>
+            <EmptyState title="No trend metrics yet." description="Recalculate trends after modules have enough history to summarize." className="py-5" />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-stone-200 text-stone-500">
-                  <tr>
-                    <th className="py-2 pr-3 font-medium">Metric</th>
-                    <th className="py-2 pr-3 font-medium">Value</th>
-                    <th className="py-2 pr-3 font-medium">Date</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {trends.map((trend) => (
-                    <tr key={trend.id} className="border-b border-stone-100 last:border-0">
-                      <td className="py-2 pr-3">
-                        <p className="font-semibold text-slate-900">{trend.metric_key.replace(/_/g, " ")}</p>
-                        <p className="text-xs capitalize text-stone-500">{sourceLabel(trend.source_module)} - {trend.window}</p>
-                      </td>
-                      <td className="py-2 pr-3">{trend.value.toLocaleString()} {trend.unit ?? ""}</td>
-                      <td className="py-2 pr-3 text-stone-500">{formatDate(trend.date)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <DataTable
+              rows={trends}
+              getRowKey={(trend) => trend.id}
+              emptyTitle="No trend metrics yet."
+              mobileTitle={(trend) => trend.metric_key.replace(/_/g, " ")}
+              mobileMeta={(trend) => `${sourceLabel(trend.source_module)} · ${trend.window}`}
+              columns={[
+                {
+                  key: "metric",
+                  header: "Metric",
+                  render: (trend) => (
+                    <div>
+                      <p className="font-semibold text-slate-900">{trend.metric_key.replace(/_/g, " ")}</p>
+                      <p className="text-xs capitalize text-stone-500">{sourceLabel(trend.source_module)} · {trend.window}</p>
+                    </div>
+                  ),
+                },
+                { key: "value", header: "Value", render: (trend) => `${trend.value.toLocaleString()} ${trend.unit ?? ""}` },
+                { key: "date", header: "Date", render: (trend) => <span className="text-stone-500">{formatDate(trend.date)}</span> },
+              ]}
+            />
           )}
         </section>
 
         <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
           <h2 className="mb-4 text-lg font-semibold">Recent Runs</h2>
           {!runs.length ? (
-            <p className="text-sm text-stone-500">No insight runs yet.</p>
+            <EmptyState title="No insight runs yet." description="Run insights to create a deterministic run history." className="py-5" />
           ) : (
             <div className="grid gap-2">
               {runs.slice(0, 8).map((run) => (
@@ -371,43 +438,50 @@ export default function InsightsSection() {
             Seed Defaults
           </button>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-stone-200 text-stone-500">
-              <tr>
-                <th className="py-2 pr-3 font-medium">Rule</th>
-                <th className="py-2 pr-3 font-medium">Source</th>
-                <th className="py-2 pr-3 font-medium">Severity</th>
-                <th className="py-2 pr-3 font-medium">Cooldown</th>
-                <th className="py-2 pr-3 font-medium">Enabled</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rules.map((rule) => (
-                <tr key={rule.id} className="border-b border-stone-100 last:border-0">
-                  <td className="py-2 pr-3">
-                    <p className="font-semibold text-slate-900">{rule.name}</p>
-                    <p className="text-xs text-stone-500">{rule.description}</p>
-                  </td>
-                  <td className="py-2 pr-3 capitalize">{sourceLabel(rule.source_module)}</td>
-                  <td className="py-2 pr-3 capitalize">{rule.severity}</td>
-                  <td className="py-2 pr-3">{rule.cooldown_days} days</td>
-                  <td className="py-2 pr-3">
-                    <button
-                      type="button"
-                      className={`inline-flex min-h-8 items-center rounded-md px-3 py-1 text-xs font-semibold ${
-                        rule.enabled ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200" : "bg-stone-100 text-stone-600 ring-1 ring-stone-200"
-                      }`}
-                      onClick={() => void toggleRule(rule)}
-                    >
-                      {rule.enabled ? "Enabled" : "Disabled"}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          rows={rules}
+          getRowKey={(rule) => rule.id}
+          emptyTitle="No insight rules yet."
+          emptyDescription="Seed defaults to enable deterministic rule checks."
+          mobileTitle={(rule) => rule.name}
+          mobileMeta={(rule) => sourceLabel(rule.source_module)}
+          mobileBadges={(rule) => (
+            <>
+              <SeverityBadge severity={rule.severity} />
+              <StatusBadge status={rule.enabled ? "enabled" : "disabled"} />
+            </>
+          )}
+          columns={[
+            {
+              key: "rule",
+              header: "Rule",
+              render: (rule) => (
+                <div>
+                  <p className="font-semibold text-slate-900">{rule.name}</p>
+                  <p className="text-xs text-stone-500">{rule.description}</p>
+                </div>
+              ),
+            },
+            { key: "source", header: "Source", render: (rule) => <span className="capitalize">{sourceLabel(rule.source_module)}</span> },
+            { key: "severity", header: "Severity", render: (rule) => <SeverityBadge severity={rule.severity} /> },
+            { key: "cooldown", header: "Cooldown", render: (rule) => `${rule.cooldown_days} days` },
+            {
+              key: "enabled",
+              header: "Enabled",
+              render: (rule) => (
+                <button
+                  type="button"
+                  className={`inline-flex min-h-8 items-center rounded-md px-3 py-1 text-xs font-semibold ${
+                    rule.enabled ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200" : "bg-stone-100 text-stone-600 ring-1 ring-stone-200"
+                  }`}
+                  onClick={() => void toggleRule(rule)}
+                >
+                  {rule.enabled ? "Enabled" : "Disabled"}
+                </button>
+              ),
+            },
+          ]}
+        />
       </section>
     </section>
   );

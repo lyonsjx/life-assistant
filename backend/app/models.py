@@ -1311,6 +1311,7 @@ class TodayDashboardSummary(SQLModel):
     today_time_blocks: list[TimeBlockRead] = Field(default_factory=list)
     top_priority_action_items: list[ActionItemRead] = Field(default_factory=list)
     open_review_items: list[ReviewItemRead] = Field(default_factory=list)
+    review_queue_summary: dict | None = None
     conflicts_for_today: list[ScheduleConflictRead] = Field(default_factory=list)
     pending_schedule_requests_due_soon: list[ScheduleRequestRead] = Field(default_factory=list)
     overdue_action_items: list[ActionItemRead] = Field(default_factory=list)
@@ -1363,6 +1364,7 @@ class DashboardWeeklyReviewSummary(SQLModel):
     completed_blocks: list[TimeBlockRead] = Field(default_factory=list)
     skipped_blocks: list[TimeBlockRead] = Field(default_factory=list)
     open_review_items: list[ReviewItemRead] = Field(default_factory=list)
+    review_queue_summary: dict | None = None
     schedule_conflicts: list[ScheduleConflictRead] = Field(default_factory=list)
     stale_schedule_requests: list[ScheduleRequestRead] = Field(default_factory=list)
     action_items_completed: list[ActionItemRead] = Field(default_factory=list)
@@ -4216,6 +4218,13 @@ class ReviewItemBase(SQLModel):
     severity: str = Field(default="info", max_length=40)
     status: str = Field(default="open", max_length=40, index=True)
     action_url: str | None = Field(default=None, max_length=500)
+    snoozed_until: datetime | None = Field(default=None, index=True)
+    dismissed_reason: str | None = Field(default=None, max_length=500)
+    resolved_reason: str | None = Field(default=None, max_length=500)
+    last_seen_at: datetime | None = None
+    pinned: bool = Field(default=False, index=True)
+    priority_score: int = Field(default=0, index=True)
+    action_taken_at: datetime | None = None
 
 
 class ReviewItem(ReviewItemBase, table=True):
@@ -4243,6 +4252,78 @@ class ReviewItemUpdate(SQLModel):
     severity: str | None = Field(default=None, max_length=40)
     status: str | None = Field(default=None, max_length=40)
     action_url: str | None = Field(default=None, max_length=500)
+    snoozed_until: datetime | None = None
+    dismissed_reason: str | None = Field(default=None, max_length=500)
+    resolved_reason: str | None = Field(default=None, max_length=500)
+    last_seen_at: datetime | None = None
+    pinned: bool | None = None
+    priority_score: int | None = None
+    action_taken_at: datetime | None = None
+
+
+class ReviewItemActionBase(SQLModel):
+    review_item_id: int = Field(foreign_key="reviewitem.id", index=True)
+    action_type: str = Field(max_length=80, index=True)
+    actor: str = Field(default="user", max_length=40, index=True)
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class ReviewItemAction(ReviewItemActionBase, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    created_at: datetime = Field(default_factory=utc_now, nullable=False, index=True)
+
+
+class ReviewItemActionRead(ReviewItemActionBase):
+    id: int
+    created_at: datetime
+
+
+class ReviewItemReasonRequest(SQLModel):
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class ReviewItemSnoozeRequest(SQLModel):
+    snoozed_until: datetime
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class ReviewItemBulkRequest(SQLModel):
+    review_item_ids: list[int] = Field(default_factory=list)
+    reason: str | None = Field(default=None, max_length=500)
+    snoozed_until: datetime | None = None
+
+
+class ReviewItemCreateActionRequest(SQLModel):
+    title: str | None = Field(default=None, max_length=200)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class ReviewItemCreateScheduleRequest(SQLModel):
+    title: str | None = Field(default=None, max_length=200)
+    estimated_minutes: int = Field(default=15, ge=1, le=240)
+    requested_category: str = Field(default="admin", max_length=80)
+    priority: str | None = Field(default=None, max_length=40)
+
+
+class ReviewQueueSummary(SQLModel):
+    total_open: int = 0
+    critical_open: int = 0
+    important_open: int = 0
+    snoozed_count: int = 0
+    pinned_count: int = 0
+    by_source_module: dict[str, int] = Field(default_factory=dict)
+    by_severity: dict[str, int] = Field(default_factory=dict)
+    oldest_open_item: ReviewItemRead | None = None
+    suggested_next_item: ReviewItemRead | None = None
+    resolved_this_week: int = 0
+    dismissed_this_week: int = 0
+    stale_open_count: int = 0
+
+
+class ReviewQueueGrouped(SQLModel):
+    group_by: str
+    groups: dict[str, list[ReviewItemRead]] = Field(default_factory=dict)
+    total: int = 0
 
 
 class AuditLogBase(SQLModel):

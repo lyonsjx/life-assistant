@@ -36,10 +36,19 @@ from ..models import (
     MobileHealthSummary,
     ProductionHealthSummary,
     ReviewItem,
+    ReviewItemBulkRequest,
+    ReviewItemCreateActionRequest,
+    ReviewItemCreateScheduleRequest,
     ReviewItemCreate,
+    ReviewItemReasonRequest,
     ReviewItemRead,
+    ReviewItemSnoozeRequest,
     ReviewItemUpdate,
+    ReviewQueueGrouped,
+    ReviewQueueSummary,
     RestoreRun,
+    ScheduleRequest,
+    ScheduleRequestRead,
     RestoreRunRead,
     SystemHealthDetail,
     SystemLog,
@@ -61,8 +70,32 @@ from .feature_flags import seed_default_feature_flags, update_feature_flag
 from .health_checks import get_core_health
 from .migration_safety import create_migration_backup_run, list_migration_runs, migration_status
 from .production import build_production_health
-from .review_queue import create_review_item_from_payload, dismiss_review_item, resolve_review_item, update_review_item
+from .review_queue import (
+    bulk_dismiss_review_items,
+    bulk_resolve_review_items,
+    bulk_snooze_review_items,
+    create_action_from_review_item,
+    create_review_item_from_payload,
+    create_schedule_request_from_review_item,
+    dismiss_review_item,
+    get_grouped_review_items,
+    get_review_summary,
+    is_snoozed,
+    pin_review_item,
+    resolve_review_item,
+    snooze_review_item,
+    unpin_review_item,
+    update_review_item,
+)
 from .restores import list_restores, restore_from_backup, validate_restore_archive
+from .smoke_tests import (
+    DemoDataResult,
+    DemoSeedRequest,
+    SmokeCheckResult,
+    clear_demo_data,
+    run_smoke_checks,
+    seed_demo_data,
+)
 
 
 router = APIRouter(prefix="/core", tags=["core"])
@@ -120,6 +153,7 @@ def skip_action(action_id: int, session: Session = Depends(get_session)) -> Acti
 def list_review_items(
     status_filter: str | None = "open",
     source_module: str | None = None,
+    include_snoozed: bool = True,
     session: Session = Depends(get_session),
 ) -> list[ReviewItem]:
     statement = select(ReviewItem)
@@ -127,7 +161,42 @@ def list_review_items(
         statement = statement.where(ReviewItem.status == status_filter)
     if source_module:
         statement = statement.where(ReviewItem.source_module == source_module)
-    return list(session.exec(statement.order_by(ReviewItem.created_at.desc())).all())
+    items = list(session.exec(statement.order_by(ReviewItem.priority_score.desc(), ReviewItem.created_at.desc())).all())
+    if not include_snoozed:
+        items = [item for item in items if not is_snoozed(item)]
+    return items
+
+
+@router.get("/review/summary", response_model=ReviewQueueSummary)
+def review_summary(session: Session = Depends(get_session)) -> ReviewQueueSummary:
+    return get_review_summary(session)
+
+
+@router.get("/review/grouped", response_model=ReviewQueueGrouped)
+def grouped_review_items(
+    group_by: str = Query(default="source_module", pattern="^(source_module|severity|date|none)$"),
+    status_filter: str | None = "open",
+    source_module: str | None = None,
+    severity: str | None = None,
+    pinned: bool | None = None,
+    snoozed: bool | None = False,
+    has_action_url: bool | None = None,
+    q: str | None = None,
+    sort_by: str = Query(default="priority_score", pattern="^(priority_score|newest|oldest|severity|source_module)$"),
+    session: Session = Depends(get_session),
+) -> ReviewQueueGrouped:
+    return get_grouped_review_items(
+        session,
+        group_by=group_by,
+        status_filter=status_filter,
+        source_module=source_module,
+        severity=severity,
+        pinned=pinned,
+        snoozed=snoozed,
+        has_action_url=has_action_url,
+        q=q,
+        sort_by=sort_by,
+    )
 
 
 @router.post("/review", response_model=ReviewItemRead, status_code=status.HTTP_201_CREATED)
@@ -141,13 +210,64 @@ def patch_review(review_id: int, update: ReviewItemUpdate, session: Session = De
 
 
 @router.post("/review/{review_id}/resolve", response_model=ReviewItemRead)
-def resolve_review(review_id: int, session: Session = Depends(get_session)) -> ReviewItem:
-    return resolve_review_item(session, get_review_or_404(session, review_id))
+def resolve_review(review_id: int, payload: ReviewItemReasonRequest | None = None, session: Session = Depends(get_session)) -> ReviewItem:
+    return resolve_review_item(session, get_review_or_404(session, review_id), reason=payload.reason if payload else None)
 
 
 @router.post("/review/{review_id}/dismiss", response_model=ReviewItemRead)
-def dismiss_review(review_id: int, session: Session = Depends(get_session)) -> ReviewItem:
-    return dismiss_review_item(session, get_review_or_404(session, review_id))
+def dismiss_review(review_id: int, payload: ReviewItemReasonRequest | None = None, session: Session = Depends(get_session)) -> ReviewItem:
+    return dismiss_review_item(session, get_review_or_404(session, review_id), reason=payload.reason if payload else None)
+
+
+@router.post("/review/bulk-resolve", response_model=list[ReviewItemRead])
+def bulk_resolve_review(payload: ReviewItemBulkRequest, session: Session = Depends(get_session)) -> list[ReviewItem]:
+    return bulk_resolve_review_items(session, payload)
+
+
+@router.post("/review/bulk-dismiss", response_model=list[ReviewItemRead])
+def bulk_dismiss_review(payload: ReviewItemBulkRequest, session: Session = Depends(get_session)) -> list[ReviewItem]:
+    return bulk_dismiss_review_items(session, payload)
+
+
+@router.post("/review/bulk-snooze", response_model=list[ReviewItemRead])
+def bulk_snooze_review(payload: ReviewItemBulkRequest, session: Session = Depends(get_session)) -> list[ReviewItem]:
+    try:
+        return bulk_snooze_review_items(session, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/review/{review_id}/snooze", response_model=ReviewItemRead)
+def snooze_review(review_id: int, payload: ReviewItemSnoozeRequest, session: Session = Depends(get_session)) -> ReviewItem:
+    return snooze_review_item(session, get_review_or_404(session, review_id), payload)
+
+
+@router.post("/review/{review_id}/pin", response_model=ReviewItemRead)
+def pin_review(review_id: int, session: Session = Depends(get_session)) -> ReviewItem:
+    return pin_review_item(session, get_review_or_404(session, review_id))
+
+
+@router.post("/review/{review_id}/unpin", response_model=ReviewItemRead)
+def unpin_review(review_id: int, session: Session = Depends(get_session)) -> ReviewItem:
+    return unpin_review_item(session, get_review_or_404(session, review_id))
+
+
+@router.post("/review/{review_id}/create-action-item", response_model=ActionItemRead, status_code=status.HTTP_201_CREATED)
+def review_create_action_item(
+    review_id: int,
+    payload: ReviewItemCreateActionRequest | None = None,
+    session: Session = Depends(get_session),
+) -> ActionItem:
+    return create_action_from_review_item(session, get_review_or_404(session, review_id), payload)
+
+
+@router.post("/review/{review_id}/create-schedule-request", response_model=ScheduleRequestRead, status_code=status.HTTP_201_CREATED)
+def review_create_schedule_request(
+    review_id: int,
+    payload: ReviewItemCreateScheduleRequest | None = None,
+    session: Session = Depends(get_session),
+) -> ScheduleRequest:
+    return create_schedule_request_from_review_item(session, get_review_or_404(session, review_id), payload)
 
 
 @router.get("/audit-log", response_model=list[AuditLogRead])
@@ -412,6 +532,32 @@ def core_mobile_health_summary(session: Session = Depends(get_session)) -> Mobil
         garmin_status=garmin.status if garmin else "disconnected",
         finance_import_status=latest_import.status if latest_import else "unknown",
     )
+
+
+@router.get("/smoke", response_model=SmokeCheckResult)
+def core_smoke(session: Session = Depends(get_session)) -> SmokeCheckResult:
+    return run_smoke_checks(session)
+
+
+@router.post("/smoke/run", response_model=SmokeCheckResult)
+def core_smoke_run(session: Session = Depends(get_session)) -> SmokeCheckResult:
+    return run_smoke_checks(session)
+
+
+@router.post("/demo-data/seed", response_model=DemoDataResult)
+def core_seed_demo_data(request: DemoSeedRequest | None = None, session: Session = Depends(get_session)) -> DemoDataResult:
+    try:
+        return seed_demo_data(session, request)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/demo-data/clear", response_model=DemoDataResult)
+def core_clear_demo_data(request: DemoSeedRequest | None = None, session: Session = Depends(get_session)) -> DemoDataResult:
+    try:
+        return clear_demo_data(session, request)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.post("/backups/restore", response_model=RestoreRunRead)
