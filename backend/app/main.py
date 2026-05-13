@@ -289,6 +289,34 @@ def reconcile_default_sleep_templates(session: Session) -> None:
             session.add(template)
 
 
+def reconcile_default_sleep_time_blocks(session: Session) -> None:
+    sleep_windows = {(time(0, 0), time(9, 30)), (time(4, 0), time(11, 30))}
+    routine_windows = {(time(9, 30), time(10, 0)), (time(11, 30), time(12, 0))}
+    blocks = session.exec(
+        select(TimeBlock).where(
+            TimeBlock.source_type == "schedule_template",
+            TimeBlock.status != "cancelled",
+            TimeBlock.title.in_(["Sleep", "AM routine"]),
+        )
+    ).all()
+    for block in blocks:
+        sleep_start, sleep_end, sleep_minutes, routine_start, routine_end = default_sleep_window_for_day(block.date.weekday())
+        if block.title == "Sleep" and block.category == "rest" and (block.start_time, block.end_time) in sleep_windows:
+            block.day_of_week = block.date.weekday()
+            block.start_time = sleep_start
+            block.end_time = sleep_end
+            block.estimated_minutes = sleep_minutes
+            block.updated_at = utc_now()
+            session.add(block)
+        if block.title == "AM routine" and block.category == "routine" and (block.start_time, block.end_time) in routine_windows:
+            block.day_of_week = block.date.weekday()
+            block.start_time = routine_start
+            block.end_time = routine_end
+            block.estimated_minutes = 30
+            block.updated_at = utc_now()
+            session.add(block)
+
+
 def seed_default_schedule_data(session: Session) -> None:
     existing_template = session.exec(select(ScheduleTemplate)).first()
     if existing_template is None:
@@ -389,6 +417,7 @@ def seed_default_schedule_data(session: Session) -> None:
         session.add_all(template_rows)
 
     reconcile_default_sleep_templates(session)
+    reconcile_default_sleep_time_blocks(session)
 
     existing_routine = session.exec(select(Routine)).first()
     if existing_routine is None:

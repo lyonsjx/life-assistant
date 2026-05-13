@@ -8,7 +8,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
 from app.main import app, seed_default_schedule_data
-from app.models import ScheduleTemplate
+from app.models import ScheduleTemplate, TimeBlock
 
 
 @pytest.fixture
@@ -335,6 +335,58 @@ def test_seed_reconciles_old_default_sleep_templates() -> None:
         assert thursday_sleep.end_time == time(9, 30)
         assert thursday_routine.start_time == time(9, 30)
         assert thursday_routine.end_time == time(10, 0)
+        assert sunday_sleep.start_time == time(4, 0)
+        assert sunday_sleep.end_time == time(11, 30)
+
+
+def test_seed_reconciles_existing_default_sleep_time_blocks() -> None:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        session.add_all(
+            [
+                TimeBlock(
+                    title="Sleep",
+                    category="rest",
+                    day_of_week=3,
+                    date=date(2026, 5, 7),
+                    start_time=time(4, 0),
+                    end_time=time(11, 30),
+                    estimated_minutes=450,
+                    priority="high",
+                    rigidity="fixed",
+                    recurrence="weekly",
+                    status="scheduled",
+                    source_type="schedule_template",
+                ),
+                TimeBlock(
+                    title="Sleep",
+                    category="rest",
+                    day_of_week=6,
+                    date=date(2026, 5, 10),
+                    start_time=time(0, 0),
+                    end_time=time(9, 30),
+                    estimated_minutes=570,
+                    priority="high",
+                    rigidity="fixed",
+                    recurrence="weekly",
+                    status="scheduled",
+                    source_type="schedule_template",
+                ),
+            ]
+        )
+        session.commit()
+
+        seed_default_schedule_data(session)
+
+        thursday_sleep = session.exec(select(TimeBlock).where(TimeBlock.date == date(2026, 5, 7))).one()
+        sunday_sleep = session.exec(select(TimeBlock).where(TimeBlock.date == date(2026, 5, 10))).one()
+        assert thursday_sleep.start_time == time(0, 0)
+        assert thursday_sleep.end_time == time(9, 30)
         assert sunday_sleep.start_time == time(4, 0)
         assert sunday_sleep.end_time == time(11, 30)
 
