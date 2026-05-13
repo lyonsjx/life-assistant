@@ -2017,10 +2017,18 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
           <div className="grid gap-6 xl:grid-cols-3">
             <Panel title="Create Meal Plan">
               <form onSubmit={saveMealPlan} className="grid gap-3">
-                <input className={inputClass} type="date" value={planForm.week_start_date} onChange={(event) => setPlanForm({ ...planForm, week_start_date: event.target.value })} />
-                <input className={inputClass} value={planForm.name} onChange={(event) => setPlanForm({ ...planForm, name: event.target.value })} />
-                <Select value={planForm.status} onChange={(value) => setPlanForm({ ...planForm, status: value })} options={["draft", "active", "completed", "archived"]} />
-                <textarea className={inputClass} placeholder="Notes" value={planForm.notes ?? ""} onChange={(event) => setPlanForm({ ...planForm, notes: event.target.value })} />
+                <FormField id="meal-plan-week-start" label="Week start date" helperText="The week this meal plan belongs to.">
+                  <input id="meal-plan-week-start" className={inputClass} type="date" value={planForm.week_start_date} onChange={(event) => setPlanForm({ ...planForm, week_start_date: event.target.value })} />
+                </FormField>
+                <FormField id="meal-plan-name" label="Plan name" helperText="Use a name you will recognize later.">
+                  <input id="meal-plan-name" className={inputClass} value={planForm.name} onChange={(event) => setPlanForm({ ...planForm, name: event.target.value })} placeholder="Example: Weeknight dinners" />
+                </FormField>
+                <FormField id="meal-plan-status" label="Plan status" helperText="Draft plans can be edited before becoming the active week.">
+                  <Select id="meal-plan-status" value={planForm.status} onChange={(value) => setPlanForm({ ...planForm, status: value })} options={["draft", "active", "completed", "archived"]} />
+                </FormField>
+                <FormField id="meal-plan-notes" label="Plan notes" optional helperText="Optional notes for constraints, leftovers, or prep ideas.">
+                  <textarea id="meal-plan-notes" className={inputClass} placeholder="Example: keep Thursday quick" value={planForm.notes ?? ""} onChange={(event) => setPlanForm({ ...planForm, notes: event.target.value })} />
+                </FormField>
                 <SaveButton isSaving={isSaving} label="Create plan" />
               </form>
             </Panel>
@@ -2309,28 +2317,40 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
           <div className="grid gap-6">
             <Panel title="Create Shopping Trip">
               <form onSubmit={saveShopping} className="grid gap-3">
-                <select className={inputClass} value={shoppingForm.grocery_list_id ?? ""} onChange={(event) => setShoppingForm({ ...shoppingForm, grocery_list_id: asNullableNumber(event.target.value) })}>
-                  <option value="">No grocery list</option>
-                  {groceryLists.map((list) => (
-                    <option key={list.id} value={list.id}>
-                      {list.name}
-                    </option>
-                  ))}
-                </select>
-                <select className={inputClass} value={shoppingForm.store_id ?? ""} onChange={(event) => setShoppingForm({ ...shoppingForm, store_id: asNullableNumber(event.target.value) })}>
-                  <option value="">No store</option>
-                  {stores.map((store) => (
-                    <option key={store.id} value={store.id}>
-                      {store.name}
-                    </option>
-                  ))}
-                </select>
-                <input className={inputClass} type="date" value={shoppingForm.planned_date} onChange={(event) => setShoppingForm({ ...shoppingForm, planned_date: event.target.value })} />
+                <FormField id="shopping-trip-list" label="Grocery list" helperText="Pick the list this shopping trip is for.">
+                  <select id="shopping-trip-list" className={inputClass} value={shoppingForm.grocery_list_id ?? ""} onChange={(event) => setShoppingForm({ ...shoppingForm, grocery_list_id: asNullableNumber(event.target.value) })}>
+                    <option value="">No grocery list</option>
+                    {groceryLists.map((list) => (
+                      <option key={list.id} value={list.id}>
+                        {list.name}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+                <FormField id="shopping-trip-store" label="Store" helperText="Optional, but useful if you shop from different lists at different stores.">
+                  <select id="shopping-trip-store" className={inputClass} value={shoppingForm.store_id ?? ""} onChange={(event) => setShoppingForm({ ...shoppingForm, store_id: asNullableNumber(event.target.value) })}>
+                    <option value="">No store</option>
+                    {stores.map((store) => (
+                      <option key={store.id} value={store.id}>
+                        {store.name}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+                <FormField id="shopping-trip-date" label="Planned shopping date" helperText="Used if you request time from Planner.">
+                  <input id="shopping-trip-date" className={inputClass} type="date" value={shoppingForm.planned_date} onChange={(event) => setShoppingForm({ ...shoppingForm, planned_date: event.target.value })} />
+                </FormField>
                 <div className="grid grid-cols-2 gap-3">
-                  <input className={inputClass} type="time" value={shoppingForm.planned_start_time ?? ""} onChange={(event) => setShoppingForm({ ...shoppingForm, planned_start_time: event.target.value || null })} />
-                  <input className={inputClass} type="time" value={shoppingForm.planned_end_time ?? ""} onChange={(event) => setShoppingForm({ ...shoppingForm, planned_end_time: event.target.value || null })} />
+                  <FormField id="shopping-trip-start" label="Start time" helperText="Preferred start.">
+                    <input id="shopping-trip-start" className={inputClass} type="time" value={shoppingForm.planned_start_time ?? ""} onChange={(event) => setShoppingForm({ ...shoppingForm, planned_start_time: event.target.value || null })} />
+                  </FormField>
+                  <FormField id="shopping-trip-end" label="End time" helperText="Preferred finish.">
+                    <input id="shopping-trip-end" className={inputClass} type="time" value={shoppingForm.planned_end_time ?? ""} onChange={(event) => setShoppingForm({ ...shoppingForm, planned_end_time: event.target.value || null })} />
+                  </FormField>
                 </div>
-                <textarea className={inputClass} placeholder="Notes" value={shoppingForm.notes ?? ""} onChange={(event) => setShoppingForm({ ...shoppingForm, notes: event.target.value })} />
+                <FormField id="shopping-trip-notes" label="Shopping notes" optional helperText="Optional notes such as store constraints or errands to combine.">
+                  <textarea id="shopping-trip-notes" className={inputClass} placeholder="Example: combine with pharmacy" value={shoppingForm.notes ?? ""} onChange={(event) => setShoppingForm({ ...shoppingForm, notes: event.target.value })} />
+                </FormField>
                 <SaveButton isSaving={isSaving} label="Schedule shopping" />
               </form>
             </Panel>
@@ -2576,21 +2596,33 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         <section className="grid gap-6 lg:grid-cols-[380px_1fr]">
           <Panel title="Schedule Meal Prep">
             <form onSubmit={saveMealPrep} className="grid gap-3">
-              <select className={inputClass} value={mealPrepForm.meal_plan_id ?? ""} onChange={(event) => setMealPrepForm({ ...mealPrepForm, meal_plan_id: asNullableNumber(event.target.value) })}>
-                <option value="">No meal plan</option>
-                {mealPlans.map((plan) => (
-                  <option key={plan.id} value={plan.id}>
-                    {plan.name}
-                  </option>
-                ))}
-              </select>
-              <input className={inputClass} type="date" value={mealPrepForm.planned_date} onChange={(event) => setMealPrepForm({ ...mealPrepForm, planned_date: event.target.value })} />
+              <FormField id="meal-prep-plan" label="Meal plan" helperText="The plan this prep session supports.">
+                <select id="meal-prep-plan" className={inputClass} value={mealPrepForm.meal_plan_id ?? ""} onChange={(event) => setMealPrepForm({ ...mealPrepForm, meal_plan_id: asNullableNumber(event.target.value) })}>
+                  <option value="">No meal plan</option>
+                  {mealPlans.map((plan) => (
+                    <option key={plan.id} value={plan.id}>
+                      {plan.name}
+                    </option>
+                  ))}
+                </select>
+              </FormField>
+              <FormField id="meal-prep-date" label="Planned prep date" helperText="Used if you request time from Planner.">
+                <input id="meal-prep-date" className={inputClass} type="date" value={mealPrepForm.planned_date} onChange={(event) => setMealPrepForm({ ...mealPrepForm, planned_date: event.target.value })} />
+              </FormField>
               <div className="grid grid-cols-2 gap-3">
-                <input className={inputClass} type="time" value={mealPrepForm.planned_start_time ?? ""} onChange={(event) => setMealPrepForm({ ...mealPrepForm, planned_start_time: event.target.value || null })} />
-                <input className={inputClass} type="time" value={mealPrepForm.planned_end_time ?? ""} onChange={(event) => setMealPrepForm({ ...mealPrepForm, planned_end_time: event.target.value || null })} />
+                <FormField id="meal-prep-start" label="Start time" helperText="Preferred start.">
+                  <input id="meal-prep-start" className={inputClass} type="time" value={mealPrepForm.planned_start_time ?? ""} onChange={(event) => setMealPrepForm({ ...mealPrepForm, planned_start_time: event.target.value || null })} />
+                </FormField>
+                <FormField id="meal-prep-end" label="End time" helperText="Preferred finish.">
+                  <input id="meal-prep-end" className={inputClass} type="time" value={mealPrepForm.planned_end_time ?? ""} onChange={(event) => setMealPrepForm({ ...mealPrepForm, planned_end_time: event.target.value || null })} />
+                </FormField>
               </div>
-              <textarea className={inputClass} placeholder="Recipe ids or prep notes" value={mealPrepForm.recipes_to_prep} onChange={(event) => setMealPrepForm({ ...mealPrepForm, recipes_to_prep: event.target.value })} />
-              <textarea className={inputClass} placeholder="Notes" value={mealPrepForm.notes ?? ""} onChange={(event) => setMealPrepForm({ ...mealPrepForm, notes: event.target.value })} />
+              <FormField id="meal-prep-recipes" label="Recipes to prep" helperText="Use recipe IDs or a short prep note until this becomes a picker.">
+                <textarea id="meal-prep-recipes" className={inputClass} placeholder="Example: 12, 18, chop vegetables" value={mealPrepForm.recipes_to_prep} onChange={(event) => setMealPrepForm({ ...mealPrepForm, recipes_to_prep: event.target.value })} />
+              </FormField>
+              <FormField id="meal-prep-notes" label="Meal prep notes" optional helperText="Optional reminders for containers, leftovers, or batching.">
+                <textarea id="meal-prep-notes" className={inputClass} placeholder="Example: make extra rice" value={mealPrepForm.notes ?? ""} onChange={(event) => setMealPrepForm({ ...mealPrepForm, notes: event.target.value })} />
+              </FormField>
               <SaveButton isSaving={isSaving} label="Schedule meal prep" />
             </form>
           </Panel>
