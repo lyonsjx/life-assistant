@@ -36,7 +36,7 @@ Frontend result:
 
 - All checker scripts passed.
 - Production build passed.
-- Remaining build note: Vite reports the main JS bundle is larger than 500 kB. This is a non-blocking optimization warning.
+- Previous build note resolved in the stabilization follow-up: Vite no longer reports chunks larger than 500 kB after targeted chunk splitting.
 
 Targeted backend tests after fixes:
 
@@ -165,14 +165,25 @@ Verified:
 
 ## Known Remaining Issues
 
-- The frontend bundle is large. This is not a regression, but code splitting would be a good later polish pass.
 - The Search route intentionally opens a “Search lives in Command Palette” state rather than a standalone full search page. This is acceptable for now, but a real `/search` page would be a separate enhancement.
 - Local smoke checks warn when using a temporary QA database with no backup and no external integrations configured. That is expected for isolated QA data.
 - Some modules are disabled by default in a fresh temporary database, so browser QA verified the disabled-module states rather than full live module flows for those modules.
 
+## Stabilization Triage
+
+Follow-up triage on 2026-05-13 categorized the remaining report items:
+
+- Critical: none.
+- High: none.
+- Medium: large frontend bundle warning. Fixed with targeted Vite chunk splitting.
+- Medium: lack of automated browser smoke script. Deferred as QA tooling, not a runtime regression.
+- Medium: no seeded browser workflow fixture mode. Deferred because it needs careful demo-data boundaries.
+- Low: `/search` is Command Palette-only. Deferred because this is current intended behavior, not a broken route.
+- Low: local smoke warnings on temporary QA data. Accepted as expected behavior.
+- Low: disabled-module states in fresh QA data. Accepted as expected behavior.
+
 ## Recommended Next Fixes
 
 - Add a small automated browser smoke script to CI/local tooling so route rendering and console-error checks can run with one command.
-- Split the frontend bundle by high-level modules.
 - Add a standalone Search page if the Command Palette-only search experience starts feeling too hidden.
 - Add a small seeded QA fixture mode for browser workflow checks that need real records without touching personal data.
