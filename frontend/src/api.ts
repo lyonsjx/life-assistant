@@ -1330,9 +1330,11 @@ export function scanFinanceImports(): Promise<FinanceImportScanResult> {
   });
 }
 
-export async function uploadFinanceImportFile(file: File): Promise<FinanceImportRun> {
+export async function uploadFinanceImportFile(file: File, accountId?: number | null, accountMode: "auto" | "selected" = "auto"): Promise<FinanceImportRun> {
   const body = new FormData();
   body.append("file", file);
+  body.append("account_mode", accountId ? "selected" : accountMode);
+  if (accountId) body.append("account_id", String(accountId));
   const response = await fetch(`${API_BASE_URL}/finance/imports/upload`, {
     method: "POST",
     headers: authHeaders(false),
@@ -1370,9 +1372,9 @@ export function getFinanceImportRunRows(runId: number): Promise<FinanceImportRun
 }
 
 export function mapFinanceImportRunAccount(runId: number, accountId: number): Promise<FinanceImportRun> {
-  return request<FinanceImportRun>(`/finance/import-runs/${runId}/map-account`, {
-    method: "POST",
-    body: JSON.stringify({ account_id: accountId }),
+  return request<FinanceImportRun>(`/finance/import-runs/${runId}/account`, {
+    method: "PATCH",
+    body: JSON.stringify({ final_account_id: accountId, confirm_mismatch: true }),
   });
 }
 

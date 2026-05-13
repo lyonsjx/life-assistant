@@ -175,7 +175,7 @@ def get_weekly_review_dashboard(session: Session, week_start: date) -> Dashboard
 
     imported_recently = {
         account.name: any(
-            run.detected_account_id == account.id and is_recent(run.finished_at)
+            (run.final_account_id == account.id or run.detected_account_id == account.id) and is_recent(run.finished_at)
             for run in successful_imports
         )
         for account in tracked_accounts

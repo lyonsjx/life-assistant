@@ -70,6 +70,14 @@ def apply_lightweight_migrations() -> None:
         ],
         "financeimportrun": [
             ("review_item_id", "INTEGER"),
+            ("selected_account_id", "INTEGER"),
+            ("selected_account_name", "VARCHAR(160)"),
+            ("final_account_id", "INTEGER"),
+            ("account_resolution_status", "VARCHAR(60) NOT NULL DEFAULT 'unresolved'"),
+        ],
+        "importedtransactionraw": [
+            ("selected_account_id", "INTEGER"),
+            ("final_account_id", "INTEGER"),
         ],
         "shoppingtrip": [
             ("schedule_request_id", "INTEGER"),

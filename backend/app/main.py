@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from sqlmodel import Session, select
 
 from .assistant.command_registry import seed_command_registry
@@ -23,7 +23,6 @@ from .config import ensure_storage_dirs, is_production, scheduler_enabled
 from .dashboard.routes import router as dashboard_router
 from .database import create_db_and_tables, engine, get_session
 from .finance_imports.cleanup import cleanup_archives
-from .finance_imports.dedupe import make_source_row_hash
 from .finance_imports.file_utils import SUPPORTED_EXTENSIONS, ensure_import_folders, unique_destination
 from .finance_imports.import_service import (
     approve_raw_transaction,
@@ -35,6 +34,7 @@ from .finance_imports.import_service import (
     get_import_settings,
     process_file,
     reject_statement,
+    resolve_import_run_account,
     retry_import_run,
     scan_inbox,
 )
@@ -103,6 +103,7 @@ from .models import (
     FinanceOpenInboxResult,
     FinanceMapImportRunRequest,
     FinanceProcessFileRequest,
+    FinanceResolveImportRunAccountRequest,
     FitnessPlan,
     LiftingWorkout,
     RunLog,
@@ -1599,7 +1600,8 @@ def get_finance_dashboard(month: str | None = None, session: Session = Depends(g
 
     def latest_import_for(account_name: str) -> datetime | None:
         for run in successful_runs:
-            if run.detected_account_name == account_name:
+            final_account = account_by_id.get(run.final_account_id) if run.final_account_id is not None else None
+            if (final_account and final_account.name == account_name) or run.detected_account_name == account_name:
                 return run.finished_at
         return None
 
@@ -1758,10 +1760,23 @@ def process_import_file(request: FinanceProcessFileRequest, session: Session = D
 
 
 @app.post("/finance/imports/upload", response_model=FinanceImportRunRead)
-async def upload_finance_import_file(file: UploadFile = File(...), session: Session = Depends(get_session)) -> FinanceImportRun:
+async def upload_finance_import_file(
+    file: UploadFile = File(...),
+    account_id: int | None = Form(default=None),
+    account_mode: str = Form(default="auto"),
+    session: Session = Depends(get_session),
+) -> FinanceImportRun:
     filename = Path(file.filename or "finance-import").name
     if Path(filename).suffix.lower() not in SUPPORTED_EXTENSIONS:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported finance import file type")
+    if account_mode not in {"auto", "selected"}:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid account_mode")
+    account = None
+    if account_id is not None:
+        account = session.get(FinancialAccount, account_id)
+        if account is None or not account.active:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Selected finance account is inactive or does not exist")
+        account_mode = "selected"
     settings = get_import_settings(session)
     folders = ensure_import_folders(settings.default_watch_folder)
     target = unique_destination(folders.inbox, filename)
@@ -1770,7 +1785,17 @@ async def upload_finance_import_file(file: UploadFile = File(...), session: Sess
         if not contents:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty")
         target.write_bytes(contents)
-        return process_file(session, target, stable_seconds=0)
+        run = process_file(session, target, stable_seconds=0, account_hint_id=account.id if account else None, account_mode=account_mode)
+        record_audit_log(
+            session,
+            actor="user",
+            module="finance",
+            action="upload_finance_import_file",
+            object_type="finance_import_run",
+            object_id=run.id,
+            after={"filename": filename, "selected_account_id": account.id if account else None, "account_mode": account_mode},
+        )
+        return run
     except HTTPException:
         raise
     except Exception as exc:
@@ -1845,53 +1870,38 @@ def get_import_run(run_id: int, session: Session = Depends(get_session)) -> Fina
 
 @app.post("/finance/import-runs/{run_id}/map-account", response_model=FinanceImportRunRead)
 def map_import_run_account(run_id: int, request: FinanceMapImportRunRequest, session: Session = Depends(get_session)) -> FinanceImportRun:
+    try:
+        return resolve_import_run_account(session, run_id, final_account_id=request.account_id, confirm_mismatch=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@app.patch("/finance/import-runs/{run_id}/account", response_model=FinanceImportRunRead)
+def update_import_run_account(run_id: int, request: FinanceResolveImportRunAccountRequest, session: Session = Depends(get_session)) -> FinanceImportRun:
+    try:
+        return resolve_import_run_account(
+            session,
+            run_id,
+            final_account_id=request.final_account_id,
+            confirm_mismatch=request.confirm_mismatch,
+        )
+    except ValueError as exc:
+        status_code = status.HTTP_404_NOT_FOUND if "not found" in str(exc).lower() else status.HTTP_400_BAD_REQUEST
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+
+
+@app.post("/finance/import-runs/{run_id}/confirm-account", response_model=FinanceImportRunRead)
+def confirm_import_run_account(run_id: int, session: Session = Depends(get_session)) -> FinanceImportRun:
     run = session.get(FinanceImportRun, run_id)
     if run is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import run not found")
-    account = session.get(FinancialAccount, request.account_id)
-    if account is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Financial account not found")
-
-    before = run.model_dump()
-    run.detected_account_id = account.id
-    run.detected_account_name = account.name
-    if run.status == "needs_mapping":
-        run.status = "needs_review"
-        run.requires_review = True
-
-    raw_rows = list(session.exec(select(ImportedTransactionRaw).where(ImportedTransactionRaw.import_run_id == run_id)).all())
-    for raw in raw_rows:
-        raw.account_id = account.id
-        raw.source_row_hash = make_source_row_hash(
-            account.id,
-            raw.parsed_date,
-            raw.parsed_amount,
-            raw.parsed_description,
-            raw.parsed_currency,
-        )
-        raw.updated_at = utc_now()
-        session.add(raw)
-
-    statement = session.exec(select(FinancialStatement).where(FinancialStatement.import_run_id == run_id)).first()
-    if statement is not None:
-        statement.account_id = account.id
-        statement.updated_at = utc_now()
-        session.add(statement)
-
-    session.add(run)
-    session.commit()
-    session.refresh(run)
-    record_audit_log(
-        session,
-        actor="user",
-        module="finance",
-        action="map_import_run_account",
-        object_type="finance_import_run",
-        object_id=run.id,
-        before=before,
-        after=run.model_dump(),
-    )
-    return run
+    account_id = run.final_account_id or run.selected_account_id or run.detected_account_id
+    if account_id is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No account is available to confirm")
+    try:
+        return resolve_import_run_account(session, run_id, final_account_id=account_id, confirm_mismatch=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @app.get("/finance/import-runs/{run_id}/raw-transactions")

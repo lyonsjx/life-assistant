@@ -228,6 +228,88 @@ def test_account_mapping_required_creates_review_item(session: Session) -> None:
     assert raw.account_id is None
 
 
+def test_selected_account_overrides_generic_filename(session: Session) -> None:
+    settings = get_import_settings(session)
+    folders = ensure_import_folders(settings.default_watch_folder)
+    account = session.exec(select(FinancialAccount).where(FinancialAccount.name == "TD Chequing")).first()
+    assert account is not None
+    file_path = copy_fixture("td_chequing_sample.csv", folders.inbox / "activity.csv")
+
+    run = process_file(session, file_path, stable_seconds=0, account_hint_id=account.id, account_mode="selected")
+
+    assert run.selected_account_id == account.id
+    assert run.selected_account_name == "TD Chequing"
+    assert run.final_account_id == account.id
+    assert run.account_resolution_status == "selected"
+    assert run.status == "imported"
+    rows = session.exec(select(ImportedTransactionRaw).where(ImportedTransactionRaw.import_run_id == run.id)).all()
+    assert rows
+    assert {row.account_id for row in rows} == {account.id}
+    assert {row.final_account_id for row in rows} == {account.id}
+
+
+def test_selected_td_usd_preserves_usd_with_generic_filename(session: Session) -> None:
+    settings = get_import_settings(session)
+    folders = ensure_import_folders(settings.default_watch_folder)
+    account = session.exec(select(FinancialAccount).where(FinancialAccount.name == "TD USD Visa")).first()
+    assert account is not None
+    file_path = folders.inbox / "activity.csv"
+    file_path.write_text("Date,Description,Amount\n2026-05-04,US Grocery,45.67\n")
+
+    run = process_file(session, file_path, stable_seconds=0, account_hint_id=account.id, account_mode="selected")
+
+    transaction = session.exec(select(Transaction).where(Transaction.import_run_id == run.id)).first()
+    raw = session.exec(select(ImportedTransactionRaw).where(ImportedTransactionRaw.import_run_id == run.id)).first()
+    assert run.final_account_id == account.id
+    assert transaction is not None
+    assert transaction.currency == "USD"
+    assert transaction.amount == -45.67
+    assert raw is not None
+    assert raw.parsed_currency == "USD"
+
+
+def test_selected_account_contradictory_file_creates_mismatch_review_item(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    text = (FIXTURES / "amex_statement_text_sample.txt").read_text()
+    monkeypatch.setattr(AmexPdfParser, "extract_text", lambda self, file_path: text)
+    settings = get_import_settings(session)
+    folders = ensure_import_folders(settings.default_watch_folder)
+    selected = session.exec(select(FinancialAccount).where(FinancialAccount.name == "TD Chequing")).first()
+    assert selected is not None
+    file_path = folders.inbox / "statement.pdf"
+    file_path.write_bytes(b"%PDF-1.4 fake test fixture")
+
+    run = process_file(session, file_path, stable_seconds=0, account_hint_id=selected.id, account_mode="selected")
+
+    assert run.status == "needs_review"
+    assert run.account_resolution_status == "mismatch"
+    assert run.selected_account_id == selected.id
+    assert run.final_account_id == selected.id
+    assert run.detected_account_name == "American Express"
+    assert run.review_item_id is not None
+    review = session.get(ReviewItem, run.review_item_id)
+    assert review is not None
+    assert "account mismatch" in review.title.lower()
+
+
+def test_row_hash_dedupe_uses_final_account_id(session: Session) -> None:
+    settings = get_import_settings(session)
+    folders = ensure_import_folders(settings.default_watch_folder)
+    chequing = session.exec(select(FinancialAccount).where(FinancialAccount.name == "TD Chequing")).first()
+    amex = session.exec(select(FinancialAccount).where(FinancialAccount.name == "American Express")).first()
+    assert chequing is not None
+    assert amex is not None
+
+    first = copy_fixture("td_chequing_sample.csv", folders.inbox / "first.csv")
+    process_file(session, first, stable_seconds=0, account_hint_id=chequing.id, account_mode="selected")
+    second = folders.inbox / "second.csv"
+    second.write_text((FIXTURES / "td_chequing_sample.csv").read_text() + "\n")
+    run = process_file(session, second, stable_seconds=0, account_hint_id=amex.id, account_mode="selected")
+
+    assert run.final_account_id == amex.id
+    assert run.rows_skipped_duplicate == 0
+    assert run.rows_imported == 3
+
+
 def test_amex_due_date_creates_bill_and_payment_schedule_request(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     text = (FIXTURES / "amex_statement_text_sample.txt").read_text()
     monkeypatch.setattr(AmexPdfParser, "extract_text", lambda self, file_path: text)

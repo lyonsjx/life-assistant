@@ -15,7 +15,7 @@ from app.finance_imports.file_utils import ensure_import_folders
 from app.finance_imports.import_service import get_import_settings
 from app.finance_imports.watcher import start_finance_watcher, stop_finance_watcher, watcher_running
 from app.main import app, seed_default_finance_import_data
-from app.models import FinanceImportRun, FinanceImportSettings, ReviewItem, UserAuth
+from app.models import FinanceImportRun, FinanceImportSettings, FinancialAccount, ReviewItem, UserAuth
 from app.security.local_network import origin_is_allowed
 from app.security.settings import seed_default_security_settings
 
@@ -113,10 +113,13 @@ def test_storage_path_creation_and_writable_health(tmp_path: Path, session: Sess
 def test_finance_upload_stores_file_in_configured_directory(client: TestClient, session: Session) -> None:
     settings = get_import_settings(session)
     folders = ensure_import_folders(settings.default_watch_folder)
+    account = session.exec(select(FinancialAccount).where(FinancialAccount.name == "TD Chequing")).first()
+    assert account is not None
 
     response = client.post(
         "/finance/imports/upload",
         files={"file": ("td_chequing_sample.csv", (FIXTURES / "td_chequing_sample.csv").read_bytes(), "text/csv")},
+        data={"account_mode": "selected", "account_id": str(account.id)},
     )
 
     assert response.status_code == 200
@@ -124,6 +127,9 @@ def test_finance_upload_stores_file_in_configured_directory(client: TestClient, 
     assert run is not None
     assert run.archived_file_path is not None
     assert str(folders.archive) in run.archived_file_path
+    assert run.selected_account_id == account.id
+    assert run.final_account_id == account.id
+    assert run.account_resolution_status == "selected"
 
 
 def test_production_disables_local_watcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

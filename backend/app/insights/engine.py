@@ -479,11 +479,12 @@ def rule_stale_finance_import(session: Session, start: date, end: date) -> list[
     payloads: list[InsightPayload] = []
     accounts = list(session.exec(select(FinancialAccount).where(FinancialAccount.active == True, FinancialAccount.source == "file_import", FinancialAccount.name.in_(expected))).all())  # noqa: E712
     for account in accounts:
-        latest = session.exec(
+        imports = list(session.exec(
             select(FinanceImportRun)
-            .where(FinanceImportRun.detected_account_id == account.id, FinanceImportRun.status.in_(["imported", "imported_with_review"]))
+            .where(FinanceImportRun.status.in_(["imported", "imported_with_review"]))
             .order_by(FinanceImportRun.finished_at.desc())
-        ).first()
+        ).all())
+        latest = next((run for run in imports if run.final_account_id == account.id or run.detected_account_id == account.id), None)
         if latest is None or latest.finished_at is None or _aware(latest.finished_at) < cutoff:
             payloads.append(
                 InsightPayload(

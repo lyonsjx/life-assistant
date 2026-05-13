@@ -524,15 +524,14 @@ def detect_schedule_conflicts(
         ).all()
     )
     for account in tracked_accounts:
-        recent_account_import = session.exec(
+        recent_account_imports = list(session.exec(
             select(FinanceImportRun).where(
-                FinanceImportRun.detected_account_id == account.id,
                 FinanceImportRun.status.in_(["imported", "imported_with_review"]),
                 FinanceImportRun.finished_at != None,  # noqa: E711
                 FinanceImportRun.finished_at >= recent_import_cutoff,
             )
-        ).first()
-        if recent_account_import is None:
+        ).all())
+        if not any(run.final_account_id == account.id or run.detected_account_id == account.id for run in recent_account_imports):
             candidates.append(
                 ScheduleConflictCreate(
                     date=today,

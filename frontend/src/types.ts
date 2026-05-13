@@ -1544,8 +1544,12 @@ export type FinanceImportRun = {
   file_extension: string;
   status: string;
   detected_institution: string | null;
+  selected_account_id: number | null;
+  selected_account_name: string | null;
   detected_account_id: number | null;
   detected_account_name: string | null;
+  final_account_id: number | null;
+  account_resolution_status: string;
   detected_format: string | null;
   parser_name: string | null;
   rows_found: number;
@@ -1565,6 +1569,8 @@ export type ImportedTransactionRaw = {
   id: number;
   import_run_id: number;
   account_id: number | null;
+  selected_account_id: number | null;
+  final_account_id: number | null;
   raw_row_json: string;
   raw_text: string | null;
   parsed_date: string | null;

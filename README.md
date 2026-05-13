@@ -799,7 +799,7 @@ Supported file types:
 
 Ignored files include hidden files, `.DS_Store`, incomplete downloads such as `.part`, `.crdownload`, `.download`, `.tmp`, and unsupported extensions.
 
-Default accounts are seeded for TD Chequing, TD Infinite Visa, TD USD Visa, and American Express. Use **Account Mapping** to edit account names, currencies, institutions, and import aliases. If an import cannot be mapped confidently, it is marked `needs_mapping`, a Review Queue item is created, and no account is guessed silently.
+Default accounts are seeded for TD Chequing, TD Infinite Visa, TD USD Visa, and American Express. Use **Account Mapping** to edit account names, currencies, institutions, and import aliases. Filename detection is helpful but unreliable for generic TD and Amex downloads, so the production upload form lets you choose the account before upload. A selected account is the strongest signal and becomes the final account unless the file contains strong contradictory account or currency evidence. If an import cannot be mapped confidently, it is marked `needs_mapping`, a Review Queue item is created, and no account is guessed silently.
 
 File lifecycle:
 
@@ -814,7 +814,7 @@ File lifecycle:
 9. Duplicate files move to `archive/duplicates/YYYY/MM/`.
 10. Failed files move to `failed/YYYY/MM/` and are never auto-deleted by default.
 
-Use **Transaction Review** inside Finance Imports to approve, edit, exclude, bulk approve, bulk exclude, or create rules from parsed rows. Unknown files appear as unmapped import runs; add aliases on the Account Mapping section to map filename text, PDF text, account last 4, or manual hints to a financial account.
+Use **Transaction Review** inside Finance Imports to approve, edit, exclude, bulk approve, bulk exclude, or create rules from parsed rows. Unknown files appear as unmapped import runs; add aliases on the Account Mapping section to map filename text, PDF text, account last 4, or manual hints to a financial account. Import run detail shows selected account, detected account, final account, and account resolution status. If the selected account conflicts with strong file evidence, the run is marked `mismatch`/`needs_review`; confirm the selected account or change the final account before approving rows. Currency mismatches also require review, and TD USD Visa imports remain USD without automatic currency conversion.
 
 Import rules can match merchant text, description text, amount ranges, and account. Rules can suggest categories and transaction types for future imports, and the **Apply** action can apply a rule to uncategorized imported transactions and pending review rows.
 
@@ -1287,6 +1287,7 @@ In production:
 - Finance watcher is disabled by default.
 - **Open Finance Inbox** is disabled.
 - Use **Finance > Imports > Upload Finance File** to upload TD/Amex files.
+- Choose TD Chequing, TD Infinite Visa, TD USD Visa, or American Express before uploading when the downloaded filename is generic. Use **Auto-detect / Not sure** only when you want aliases/parser hints to decide.
 - Supported uploads are `.csv`, `.ofx`, `.qfx`, and `.pdf`.
 - Uploaded files are stored under `FINANCE_IMPORT_DIR`, then processed through the existing import pipeline.
 

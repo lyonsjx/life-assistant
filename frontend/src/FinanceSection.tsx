@@ -236,6 +236,7 @@ export default function FinanceSection() {
   const [reviewAccountFilter, setReviewAccountFilter] = useState("");
   const [reviewTypeFilter, setReviewTypeFilter] = useState("");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadAccountId, setUploadAccountId] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -330,6 +331,17 @@ export default function FinanceSection() {
 
   function accountName(accountId: number | null) {
     return accounts.find((account) => account.id === accountId)?.name ?? "No account";
+  }
+
+  function uploadAccountOptions() {
+    const preferred = ["TD Chequing", "TD Infinite Visa", "TD USD Visa", "American Express"];
+    return [...accounts]
+      .filter((account) => account.active)
+      .sort((left, right) => {
+        const leftIndex = preferred.indexOf(left.name);
+        const rightIndex = preferred.indexOf(right.name);
+        return (leftIndex === -1 ? 99 : leftIndex) - (rightIndex === -1 ? 99 : rightIndex) || left.name.localeCompare(right.name);
+      });
   }
 
   async function saveAccount(event: FormEvent<HTMLFormElement>) {
@@ -465,10 +477,14 @@ export default function FinanceSection() {
     if (!uploadFile) return;
     setIsSaving(true);
     try {
-      const run = await uploadFinanceImportFile(uploadFile);
+      const accountId = uploadAccountId ? Number(uploadAccountId) : null;
+      const run = await uploadFinanceImportFile(uploadFile, accountId, accountId ? "selected" : "auto");
       setUploadFile(null);
+      setUploadAccountId("");
+      setSelectedRunId(run.id);
       setImportRuns((runs) => [run, ...runs]);
       await loadFinance();
+      setSelectedRunRows(await getFinanceImportRunRows(run.id));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to upload finance file");
     } finally {
@@ -542,8 +558,9 @@ export default function FinanceSection() {
     setIsSaving(true);
     setError(null);
     try {
-      await mapFinanceImportRunAccount(runId, accountId);
+      const run = await mapFinanceImportRunAccount(runId, accountId);
       await loadFinance();
+      setSelectedRunRows(await getFinanceImportRunRows(run.id));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to map import run");
     } finally {
@@ -720,6 +737,7 @@ export default function FinanceSection() {
   });
   const failedRuns = importRuns.filter((run) => run.status === "failed");
   const unmappedRuns = importRuns.filter((run) => run.status === "needs_mapping");
+  const selectedRun = selectedRunId ? importRuns.find((run) => run.id === selectedRunId) ?? null : null;
 
   return (
     <section className="grid gap-6">
@@ -1117,6 +1135,20 @@ export default function FinanceSection() {
                 <p className="text-sm text-stone-600">
                   Upload TD or Amex exports here when the app is deployed. Supported files: CSV, OFX, QFX, and PDF.
                 </p>
+                <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  Choose the account if the downloaded file has a generic filename. This prevents imports from being mapped to the wrong account.
+                </p>
+                <label className="grid gap-2 text-sm font-medium text-slate-700">
+                  Import account
+                  <select className={inputClass} value={uploadAccountId} onChange={(event) => setUploadAccountId(event.target.value)}>
+                    <option value="">Auto-detect / Not sure</option>
+                    {uploadAccountOptions().map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <input
                   className={inputClass}
                   type="file"
@@ -1153,11 +1185,43 @@ export default function FinanceSection() {
           </div>
 
           <Panel title="Recent Import Runs">
-            <ImportRunTable runs={importRuns.slice(0, 10)} onSelect={selectImportRun} />
+            <ImportRunTable runs={importRuns.slice(0, 10)} onSelect={selectImportRun} accountName={accountName} />
           </Panel>
 
           {selectedRunId && selectedRunRows ? (
             <Panel title="Import Run Detail">
+              {selectedRun ? (
+                <div className="mb-4 grid gap-3 rounded-md border border-stone-200 bg-stone-50 p-3 text-sm md:grid-cols-4">
+                  <StatusPill label="Selected account" value={selectedRun.selected_account_name ?? "Auto-detect / Not sure"} />
+                  <StatusPill label="Detected account" value={selectedRun.detected_account_name ?? "Unmapped"} />
+                  <StatusPill label="Final account" value={accountName(selectedRun.final_account_id)} />
+                  <StatusPill label="Resolution" value={selectedRun.account_resolution_status} />
+                  {selectedRun.account_resolution_status === "mismatch" ? (
+                    <div className="md:col-span-4 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-rose-800">
+                      This import needs account confirmation before rows should be approved. {selectedRun.error_message ?? ""}
+                    </div>
+                  ) : null}
+                  {selectedRun.status === "needs_mapping" || selectedRun.account_resolution_status === "mismatch" || selectedRun.requires_review ? (
+                    <div className="md:col-span-4 flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <select
+                        className={inputClass}
+                        value={mappingAccountByRun[selectedRun.id] ?? selectedRun.final_account_id ?? selectedRun.selected_account_id ?? selectedRun.detected_account_id ?? ""}
+                        onChange={(event) => setMappingAccountByRun({ ...mappingAccountByRun, [selectedRun.id]: event.target.value })}
+                      >
+                        <option value="">Choose final account</option>
+                        {accounts.filter((account) => account.active).map((account) => (
+                          <option key={account.id} value={account.id}>
+                            {account.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button type="button" className={secondaryButtonClass} onClick={() => void mapRunToAccount(selectedRun.id)} disabled={isSaving}>
+                        Confirm / change account
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
               <SimpleList
                 empty="No rows for this run."
                 rows={[
@@ -1483,7 +1547,7 @@ function StatusPill({ label, value }: { label: string; value: string }) {
   );
 }
 
-function ImportRunTable({ runs, onSelect }: { runs: FinanceImportRun[]; onSelect: (runId: number) => void }) {
+function ImportRunTable({ runs, onSelect, accountName }: { runs: FinanceImportRun[]; onSelect: (runId: number) => void; accountName: (accountId: number | null) => string }) {
   if (runs.length === 0) {
     return <p className="text-sm text-stone-500">No import runs yet.</p>;
   }
@@ -1493,7 +1557,7 @@ function ImportRunTable({ runs, onSelect }: { runs: FinanceImportRun[]; onSelect
       <table className="min-w-full border-separate border-spacing-y-2 text-left text-sm">
         <thead className="text-xs uppercase text-stone-500">
           <tr>
-            {["File", "Account", "Status", "Rows", "Imported", "Duplicates", "Review", "Errors", "Started", "Finished"].map((header) => (
+            {["File", "Selected", "Detected", "Final", "Resolution", "Status", "Rows", "Imported", "Duplicates", "Review", "Errors", "Started", "Finished"].map((header) => (
               <th key={header} className="px-3 py-1 font-semibold">
                 {header}
               </th>
@@ -1508,7 +1572,10 @@ function ImportRunTable({ runs, onSelect }: { runs: FinanceImportRun[]; onSelect
                   {run.original_filename}
                 </button>
               </td>
+              <td className="border-y border-stone-200 px-3 py-2">{run.selected_account_name ?? "Auto"}</td>
               <td className="border-y border-stone-200 px-3 py-2">{run.detected_account_name ?? "Unmapped"}</td>
+              <td className="border-y border-stone-200 px-3 py-2">{accountName(run.final_account_id)}</td>
+              <td className="border-y border-stone-200 px-3 py-2">{run.account_resolution_status}</td>
               <td className="border-y border-stone-200 px-3 py-2">{run.status}</td>
               <td className="border-y border-stone-200 px-3 py-2">{run.rows_found}</td>
               <td className="border-y border-stone-200 px-3 py-2">{run.rows_imported}</td>

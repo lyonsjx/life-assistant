@@ -4,21 +4,22 @@ from datetime import timedelta
 
 from sqlmodel import Session, select
 
-from ..models import FinanceImportRun, ImportedTransactionRaw, StatementTransactionRaw, Transaction, utc_now
+from ..models import FinanceImportRun, FinancialAccount, ImportedTransactionRaw, StatementTransactionRaw, Transaction, utc_now
 
 
 def recent_import_exists(session: Session, account_name: str, *, days: int = 7) -> bool:
     cutoff = utc_now() - timedelta(days=days)
-    return (
-        session.exec(
-            select(FinanceImportRun).where(
-                FinanceImportRun.detected_account_name == account_name,
-                FinanceImportRun.status.in_(["imported", "imported_with_review"]),
-                FinanceImportRun.finished_at != None,  # noqa: E711
-                FinanceImportRun.finished_at >= cutoff,
-            )
-        ).first()
-        is not None
+    account = session.exec(select(FinancialAccount).where(FinancialAccount.name == account_name)).first()
+    runs = session.exec(
+        select(FinanceImportRun).where(
+            FinanceImportRun.status.in_(["imported", "imported_with_review"]),
+            FinanceImportRun.finished_at != None,  # noqa: E711
+            FinanceImportRun.finished_at >= cutoff,
+        )
+    ).all()
+    return any(
+        (account is not None and run.final_account_id == account.id) or run.detected_account_name == account_name
+        for run in runs
     )
 
 
@@ -32,4 +33,3 @@ def finance_review_counts(session: Session) -> dict[str, int]:
             list(session.exec(select(Transaction).where(Transaction.source == "file_import", Transaction.category_id == None)).all())  # noqa: E711
         ),
     }
-

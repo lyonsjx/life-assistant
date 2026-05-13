@@ -14,6 +14,7 @@ from ..models import (
     FinanceImportRun,
     FinanceImportSettings,
     FinanceImportSource,
+    FinancialAccount,
     FinancialStatement,
     ImportedTransactionRaw,
     StatementTransactionRaw,
@@ -113,11 +114,51 @@ def scan_inbox(session: Session, *, stable_seconds: int = 10) -> tuple[list[Fina
     return processed, ignored
 
 
-def process_file(session: Session, file_path: str | Path, *, stable_seconds: int = 10) -> FinanceImportRun:
+def _selected_account(session: Session, account_id: int | None) -> FinancialAccount | None:
+    if account_id is None:
+        return None
+    account = session.get(FinancialAccount, account_id)
+    if account is None or not account.active:
+        raise ValueError("Selected finance account was not found or is inactive.")
+    return account
+
+
+def _append_error(existing: str | None, message: str) -> str:
+    return f"{existing}; {message}" if existing else message
+
+
+def _parsed_currencies(result: ParsedResult) -> set[str]:
+    currencies = {row.parsed_currency.upper() for row in result.transactions if row.parsed_currency}
+    if result.statement and result.statement.currency:
+        currencies.add(result.statement.currency.upper())
+    return currencies
+
+
+def _currency_mismatch_reason(account: FinancialAccount, result: ParsedResult) -> str | None:
+    currencies = _parsed_currencies(result)
+    account_currency = account.currency.upper()
+    if currencies and any(currency != account_currency for currency in currencies):
+        return f"Selected account currency is {account_currency}, but parsed file currency was {', '.join(sorted(currencies))}."
+    return None
+
+
+def process_file(
+    session: Session,
+    file_path: str | Path,
+    *,
+    stable_seconds: int = 10,
+    account_hint_id: int | None = None,
+    account_mode: str = "auto",
+) -> FinanceImportRun:
     settings = get_import_settings(session)
     source = get_default_source(session, settings)
     folders = ensure_import_folders(settings.default_watch_folder)
     original_path = Path(file_path).expanduser()
+    selected_account = _selected_account(session, account_hint_id)
+    if account_mode not in {"auto", "selected"}:
+        raise ValueError("Finance import account_mode must be 'auto' or 'selected'.")
+    if account_mode == "selected" and selected_account is None:
+        raise ValueError("Choose an active financial account or use auto-detect.")
     path_key = str(original_path.resolve())
     if path_key in PROCESSING_PATHS:
         raise RuntimeError(f"{original_path.name} is already being processed")
@@ -131,6 +172,10 @@ def process_file(session: Session, file_path: str | Path, *, stable_seconds: int
         original_file_path=str(original_path),
         file_extension=original_path.suffix.lower(),
         status="processing",
+        selected_account_id=selected_account.id if selected_account else None,
+        selected_account_name=selected_account.name if selected_account else None,
+        final_account_id=selected_account.id if selected_account else None,
+        account_resolution_status="selected" if selected_account else "unresolved",
     )
     session.add(run)
     session.commit()
@@ -181,7 +226,7 @@ def process_file(session: Session, file_path: str | Path, *, stable_seconds: int
         if parser is None:
             raise RuntimeError("No parser could handle this supported file.")
 
-        result = parser.parse(processing_path)
+        result = parser.parse(processing_path, account_hint=selected_account.name if selected_account else None)
         run.parser_name = result.parser_name
         run.detected_institution = result.detected_institution
         run.detected_format = result.detected_format
@@ -196,17 +241,75 @@ def process_file(session: Session, file_path: str | Path, *, stable_seconds: int
             extracted_text=detection_text,
             account_hints=result.account_hints,
         )
-        account = account_detection.account
-        if account is not None:
-            run.detected_account_id = account.id
-            run.detected_account_name = account.name
+        detected_account = account_detection.account
+        if detected_account is not None:
+            run.detected_account_id = detected_account.id
+            run.detected_account_name = detected_account.name
+
+        account = selected_account or detected_account
+        account_review_reasons: list[str] = []
+        if selected_account is not None:
+            run.final_account_id = selected_account.id
+            run.account_resolution_status = "selected"
+            contradictory_detection = detect_account(
+                session,
+                Path("__uploaded_without_filename__"),
+                extracted_text=detection_text,
+                account_hints=result.account_hints,
+            )
+            if (
+                contradictory_detection.account is not None
+                and contradictory_detection.account.id != selected_account.id
+                and contradictory_detection.confidence >= 0.9
+            ):
+                run.account_resolution_status = "mismatch"
+                account_review_reasons.append(
+                    f"Selected account is {selected_account.name}, but the file content strongly matched {contradictory_detection.account.name}."
+                )
+            currency_warning = _currency_mismatch_reason(selected_account, result)
+            if currency_warning:
+                run.account_resolution_status = "mismatch"
+                account_review_reasons.append(currency_warning)
+        elif account is not None:
+            run.final_account_id = account.id
+            run.account_resolution_status = "auto_detected"
+        else:
+            run.account_resolution_status = "needs_mapping"
+            record_system_log(
+                session,
+                level="warning",
+                module="finance",
+                message="Finance import account mapping required",
+                details={"run_id": run.id, "filename": run.original_filename, "reason": account_detection.reason},
+            )
+
+        if account_review_reasons:
+            run.error_message = _append_error(run.error_message, "; ".join(account_review_reasons))
+            record_system_log(
+                session,
+                level="warning",
+                module="finance",
+                message="Finance import account mismatch detected",
+                details={"run_id": run.id, "filename": run.original_filename, "reasons": account_review_reasons},
+            )
 
         if processing_path.suffix.lower() == ".pdf":
             _save_statement_result(session, run, result, account_id=account.id if account else None, settings=settings)
         else:
-            _save_transaction_rows(session, run, result, account_id=account.id if account else None, settings=settings)
+            _save_transaction_rows(
+                session,
+                run,
+                result,
+                account_id=account.id if account else None,
+                settings=settings,
+                selected_account_id=selected_account.id if selected_account else None,
+                force_review=bool(account_review_reasons),
+            )
 
-        if account is None:
+        if account_review_reasons:
+            run.status = "needs_review"
+            run.requires_review = True
+        elif account is None:
             run.status = "needs_mapping"
             run.requires_review = True
         elif run.rows_failed:
@@ -281,7 +384,13 @@ def retry_import_run(session: Session, run_id: int) -> FinanceImportRun:
     source_path = run.archived_file_path or run.processing_file_path or run.original_file_path
     if not source_path or not Path(source_path).exists():
         raise FileNotFoundError("Import file is no longer available for retry")
-    return process_file(session, source_path, stable_seconds=0)
+    return process_file(
+        session,
+        source_path,
+        stable_seconds=0,
+        account_hint_id=run.selected_account_id or run.final_account_id,
+        account_mode="selected" if (run.selected_account_id or run.final_account_id) else "auto",
+    )
 
 
 def approve_raw_transaction(session: Session, raw_id: int) -> Transaction:
@@ -426,6 +535,89 @@ def reject_statement(session: Session, statement_id: int) -> FinancialStatement:
     return statement
 
 
+def resolve_import_run_account(
+    session: Session,
+    run_id: int,
+    *,
+    final_account_id: int,
+    confirm_mismatch: bool = False,
+) -> FinanceImportRun:
+    run = session.get(FinanceImportRun, run_id)
+    if run is None:
+        raise ValueError("Import run not found")
+    account = _selected_account(session, final_account_id)
+    if account is None:
+        raise ValueError("Financial account not found")
+    if run.account_resolution_status == "mismatch" and account.id == run.selected_account_id and not confirm_mismatch:
+        raise ValueError("Confirm the account mismatch before importing with the selected account.")
+
+    before = run.model_dump()
+    run.final_account_id = account.id
+    run.account_resolution_status = "selected"
+    if run.detected_account_name is None and run.detected_account_id == account.id:
+        run.detected_account_name = account.name
+    if run.status in {"needs_mapping", "failed"}:
+        run.status = "needs_review"
+    run.requires_review = True
+    run.error_message = None if run.account_resolution_status != "mismatch" else run.error_message
+
+    raw_rows = list(session.exec(select(ImportedTransactionRaw).where(ImportedTransactionRaw.import_run_id == run_id)).all())
+    for raw in raw_rows:
+        raw.account_id = account.id
+        raw.final_account_id = account.id
+        raw.source_row_hash = make_source_row_hash(
+            account.id,
+            raw.parsed_date,
+            raw.parsed_amount,
+            raw.parsed_description,
+            raw.parsed_currency,
+        )
+        if raw.status == "duplicate" and not is_duplicate_transaction(
+            session,
+            account_id=account.id,
+            parsed_date=raw.parsed_date,
+            parsed_amount=raw.parsed_amount,
+            description=raw.parsed_description,
+            source_row_hash=raw.source_row_hash,
+        ):
+            raw.status = "needs_review"
+        raw.updated_at = utc_now()
+        session.add(raw)
+
+    statement = session.exec(select(FinancialStatement).where(FinancialStatement.import_run_id == run_id)).first()
+    if statement is not None:
+        statement.account_id = account.id
+        statement.updated_at = utc_now()
+        session.add(statement)
+        statement_rows = list(session.exec(select(StatementTransactionRaw).where(StatementTransactionRaw.import_run_id == run_id)).all())
+        for row in statement_rows:
+            row.source_row_hash = make_source_row_hash(
+                account.id,
+                row.parsed_date,
+                row.parsed_amount,
+                row.parsed_description,
+                row.parsed_currency,
+            )
+            row.updated_at = utc_now()
+            session.add(row)
+
+    _recount_run(session, run_id)
+    session.add(run)
+    session.commit()
+    session.refresh(run)
+    record_audit_log(
+        session,
+        actor="user",
+        module="finance",
+        action="resolve_import_run_account",
+        object_type="finance_import_run",
+        object_id=run.id,
+        before=before,
+        after=run.model_dump(),
+    )
+    return run
+
+
 def _select_parser(file_path: Path, extracted_text: str | None) -> FinanceParser | None:
     scored = [(parser.can_parse(file_path, extracted_text=extracted_text, filename=file_path.name), parser) for parser in PARSERS]
     scored.sort(key=lambda item: item[0], reverse=True)
@@ -448,6 +640,8 @@ def _save_transaction_rows(
     *,
     account_id: int | None,
     settings: FinanceImportSettings,
+    selected_account_id: int | None = None,
+    force_review: bool = False,
 ) -> None:
     auto_import_enabled = (
         (run.file_extension == ".csv" and settings.auto_import_csv)
@@ -480,6 +674,8 @@ def _save_transaction_rows(
         raw = ImportedTransactionRaw(
             import_run_id=run.id,
             account_id=account_id,
+            selected_account_id=selected_account_id,
+            final_account_id=account_id,
             raw_row_json=json.dumps(row.raw_row, sort_keys=True),
             raw_text=row.raw_text,
             parsed_date=row.parsed_date,
@@ -498,6 +694,7 @@ def _save_transaction_rows(
         can_auto_import = (
             account_id is not None
             and auto_import_enabled
+            and not force_review
             and result.confidence_score >= 0.7
             and row.confidence_score >= 0.75
             and row.parsed_date is not None
@@ -616,7 +813,7 @@ def _save_statement_result(
 def _create_transaction_from_raw(session: Session, raw: ImportedTransactionRaw) -> Transaction:
     return _create_transaction(
         session,
-        account_id=raw.account_id,
+        account_id=raw.final_account_id or raw.account_id,
         import_run_id=raw.import_run_id,
         date=raw.parsed_date,
         posted_date=raw.parsed_posted_date,
@@ -752,7 +949,18 @@ def _recount_run(session: Session, run_id: int) -> None:
 
 
 def _create_attention_review_if_needed(session: Session, run: FinanceImportRun, *, account_detection_reason: str | None = None) -> None:
-    if run.status == "needs_mapping":
+    if run.account_resolution_status == "mismatch":
+        review = create_review_item(
+            session,
+            source_module="finance",
+            source_object_type="finance_import_run",
+            source_object_id=run.id,
+            title=f"Review finance import account mismatch: {run.original_filename}",
+            description=run.error_message or "The selected account conflicts with account or currency evidence found in the file.",
+            severity="important",
+            action_url="/finances/imports",
+        )
+    elif run.status == "needs_mapping":
         review = create_review_item(
             session,
             source_module="finance",

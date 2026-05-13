@@ -16,6 +16,7 @@ from ..models import (
     CalendarIntegration,
     CleaningJobChunk,
     FinanceImportRun,
+    FinancialAccount,
     FinancialStatement,
     LiftingWorkout,
     GoogleBusyEvent,
@@ -197,7 +198,8 @@ def get_today_dashboard(session: Session, target_date: date) -> TodayDashboardSu
         .order_by(FinanceImportRun.finished_at.desc())
     ).first()
     if latest_import is not None:
-        finance_reminders.append({"type": "latest_import", "id": latest_import.id, "name": latest_import.original_filename, "finished_at": latest_import.finished_at, "account": latest_import.detected_account_name})
+        final_account = session.get(FinancialAccount, latest_import.final_account_id) if latest_import.final_account_id is not None else None
+        finance_reminders.append({"type": "latest_import", "id": latest_import.id, "name": latest_import.original_filename, "finished_at": latest_import.finished_at, "account": final_account.name if final_account else latest_import.detected_account_name})
     raw_review_count = len(list(session.exec(select(ImportedTransactionRaw).where(ImportedTransactionRaw.status == "needs_review")).all()))
     statement_review_count = len(list(session.exec(select(StatementTransactionRaw).where(StatementTransactionRaw.status == "needs_review")).all()))
     if raw_review_count or statement_review_count:

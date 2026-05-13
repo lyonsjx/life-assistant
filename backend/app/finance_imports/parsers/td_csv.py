@@ -29,8 +29,10 @@ class TDCsvParser:
     def parse(self, file_path: Path, account_hint: str | None = None) -> ParsedResult:
         rows = self._read_rows(file_path)
         filename = file_path.name.lower()
-        is_credit_card = any(token in filename for token in ["visa", "infinite", "card", "amex"])
-        is_usd = "usd" in filename or (account_hint or "").lower().find("usd") >= 0
+        hint = (account_hint or "").lower()
+        account_context = f"{filename} {hint}"
+        is_credit_card = any(token in account_context for token in ["visa", "infinite", "card", "amex"])
+        is_usd = "usd" in account_context
         account_hints = []
         if "chequing" in filename or "checking" in filename:
             account_hints.append("TD Chequing")

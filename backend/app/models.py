@@ -2776,8 +2776,12 @@ class FinanceImportRunBase(SQLModel):
     file_extension: str = Field(max_length=20)
     status: str = Field(default="pending", max_length=60, index=True)
     detected_institution: str | None = Field(default=None, max_length=160)
+    selected_account_id: int | None = Field(default=None, foreign_key="financialaccount.id")
+    selected_account_name: str | None = Field(default=None, max_length=160)
     detected_account_id: int | None = Field(default=None, foreign_key="financialaccount.id")
     detected_account_name: str | None = Field(default=None, max_length=160)
+    final_account_id: int | None = Field(default=None, foreign_key="financialaccount.id")
+    account_resolution_status: str = Field(default="unresolved", max_length=60, index=True)
     detected_format: str | None = Field(default=None, max_length=80)
     parser_name: str | None = Field(default=None, max_length=120)
     rows_found: int = 0
@@ -2804,6 +2808,8 @@ class FinanceImportRunRead(FinanceImportRunBase):
 class ImportedTransactionRawBase(SQLModel):
     import_run_id: int = Field(foreign_key="financeimportrun.id", index=True)
     account_id: int | None = Field(default=None, foreign_key="financialaccount.id")
+    selected_account_id: int | None = Field(default=None, foreign_key="financialaccount.id")
+    final_account_id: int | None = Field(default=None, foreign_key="financialaccount.id")
     raw_row_json: str = Field(default="")
     raw_text: str | None = Field(default=None, max_length=4000)
     parsed_date: Date | None = None
@@ -3018,6 +3024,11 @@ class FinanceProcessFileRequest(SQLModel):
 
 class FinanceMapImportRunRequest(SQLModel):
     account_id: int
+
+
+class FinanceResolveImportRunAccountRequest(SQLModel):
+    final_account_id: int
+    confirm_mismatch: bool = False
 
 
 class FinanceCleanupResult(SQLModel):
