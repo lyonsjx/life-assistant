@@ -154,6 +154,10 @@ export default function PlannerCalendarPage({
   const visibleWeeks = useMemo(() => Object.values(loadedWeeks), [loadedWeeks]);
   const allBlocks = useMemo(() => scheduleWeekToBlocks(visibleWeeks), [visibleWeeks]);
   const calendarEvents = useMemo<EventInput[]>(() => allBlocks.map((block) => blockToEvent(block, conflicts)), [allBlocks, conflicts]);
+  const effectiveDayStart = useMemo(() => {
+    const hasEarlyGoogleCalendarBlock = allBlocks.some((block) => block.source_type === "google_calendar" && block.start_time.slice(0, 5) < "06:00");
+    return hasEarlyGoogleCalendarBlock ? "00:00" : dayStart;
+  }, [allBlocks, dayStart]);
   const openConflicts = useMemo(() => conflicts.filter((conflict) => conflict.status === "open"), [conflicts]);
   const pendingRequestCount = requests.filter((request) => request.status === "pending").length;
   const currentWeekStart = startOfWeekKey(rangeStart ?? new Date(`${weekDays[0]?.key ?? formatDateKey()}T00:00:00`));
@@ -395,7 +399,7 @@ export default function PlannerCalendarPage({
           calendarRef={calendarRef}
           events={calendarEvents}
           initialView={defaultView}
-          dayStart={dayStart}
+          dayStart={effectiveDayStart}
           dayEnd={dayEnd}
           slotDuration={slotDuration}
           showWeekends={showWeekends}

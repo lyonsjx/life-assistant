@@ -766,6 +766,46 @@ def test_busy_event_can_be_imported_as_fixed_time_block(session: Session) -> Non
     assert mapping.google_event_id == "busy-1"
 
 
+def test_overnight_google_event_imports_as_two_planner_segments(session: Session) -> None:
+    fake_client = FakeGoogleCalendarClient(
+        calendars=[
+            {"id": "city-pool", "summary": "City Pool Schedule"},
+            {"id": "life-calendar", "summary": "Life Assistant"},
+        ],
+        events_payload={
+            "items": [
+                {
+                    "id": "lumps-overnight",
+                    "summary": "Lumps",
+                    "status": "confirmed",
+                    "start": {"dateTime": "2026-05-15T22:00:00-04:00"},
+                    "end": {"dateTime": "2026-05-16T03:30:00-04:00"},
+                }
+            ],
+            "nextSyncToken": "sync-next",
+        },
+    )
+    import_google_busy_events(session, start=date(2026, 5, 15), end=date(2026, 5, 16), client=fake_client)
+
+    result = import_all_busy_events_as_time_blocks(session)
+
+    blocks = sorted(result.time_blocks, key=lambda block: (block.date, block.start_time))
+    assert result.imported == 2
+    assert [block.title for block in blocks] == ["Lumps", "Lumps"]
+    assert blocks[0].date == date(2026, 5, 15)
+    assert blocks[0].start_time == time(22, 0)
+    assert blocks[0].end_time == time(23, 59)
+    assert blocks[1].date == date(2026, 5, 16)
+    assert blocks[1].start_time == time(0, 0)
+    assert blocks[1].end_time == time(3, 30)
+
+    second_result = import_all_busy_events_as_time_blocks(session)
+    persisted_blocks = session.exec(select(TimeBlock).where(TimeBlock.source_type == "google_calendar")).all()
+    assert second_result.imported == 0
+    assert second_result.updated == 2
+    assert len(persisted_blocks) == 2
+
+
 def test_busy_event_import_to_time_block_is_idempotent(session: Session) -> None:
     fake_client = FakeGoogleCalendarClient(events_payload=google_event_payload())
     import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)

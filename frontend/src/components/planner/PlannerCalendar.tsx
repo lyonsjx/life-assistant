@@ -60,7 +60,7 @@ export function PlannerCalendar({
         slotMaxTime={normalizedDayEnd}
         slotDuration={slotDuration}
         snapDuration="00:15:00"
-        scrollTime="08:00:00"
+        scrollTime={normalizedDayStart === "00:00:00" ? "00:00:00" : "08:00:00"}
         dayMaxEvents={3}
         weekends={showWeekends}
         events={events}

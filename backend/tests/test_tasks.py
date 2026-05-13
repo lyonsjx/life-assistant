@@ -1,13 +1,14 @@
 from collections.abc import Generator
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
 from app.main import app, seed_default_schedule_data
+from app.models import ScheduleTemplate
 
 
 @pytest.fixture
@@ -252,6 +253,90 @@ def test_schedule_generation_and_block_edit_flow(client: TestClient) -> None:
 
     deleted_routine = client.delete(f"/routines/{routine_id}")
     assert deleted_routine.status_code == 204
+
+
+def test_default_sleep_templates_follow_work_nights(client: TestClient) -> None:
+    response = client.get("/schedule-templates")
+
+    assert response.status_code == 200
+    sleep_by_day = {
+        template["day_of_week"]: template
+        for template in response.json()
+        if template["title"] == "Sleep" and template["category"] == "rest"
+    }
+    assert sleep_by_day[3]["start_time"].startswith("00:00")
+    assert sleep_by_day[3]["end_time"].startswith("09:30")
+    assert sleep_by_day[4]["start_time"].startswith("04:00")
+    assert sleep_by_day[4]["end_time"].startswith("11:30")
+    assert sleep_by_day[6]["start_time"].startswith("04:00")
+    assert sleep_by_day[6]["end_time"].startswith("11:30")
+
+
+def test_seed_reconciles_old_default_sleep_templates() -> None:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        session.add_all(
+            [
+                ScheduleTemplate(
+                    title="Sleep",
+                    category="rest",
+                    day_of_week=3,
+                    start_time=time(4, 0),
+                    end_time=time(11, 30),
+                    estimated_minutes=450,
+                    priority="high",
+                    rigidity="fixed",
+                    recurrence="weekly",
+                ),
+                ScheduleTemplate(
+                    title="AM routine",
+                    category="routine",
+                    day_of_week=3,
+                    start_time=time(11, 30),
+                    end_time=time(12, 0),
+                    estimated_minutes=30,
+                    priority="high",
+                    rigidity="fixed",
+                    recurrence="weekly",
+                ),
+                ScheduleTemplate(
+                    title="Sleep",
+                    category="rest",
+                    day_of_week=6,
+                    start_time=time(0, 0),
+                    end_time=time(9, 30),
+                    estimated_minutes=570,
+                    priority="high",
+                    rigidity="fixed",
+                    recurrence="weekly",
+                ),
+            ]
+        )
+        session.commit()
+
+        seed_default_schedule_data(session)
+
+        thursday_sleep = session.exec(
+            select(ScheduleTemplate).where(ScheduleTemplate.title == "Sleep", ScheduleTemplate.category == "rest", ScheduleTemplate.day_of_week == 3)
+        ).one()
+        thursday_routine = session.exec(
+            select(ScheduleTemplate).where(ScheduleTemplate.title == "AM routine", ScheduleTemplate.category == "routine", ScheduleTemplate.day_of_week == 3)
+        ).one()
+        sunday_sleep = session.exec(
+            select(ScheduleTemplate).where(ScheduleTemplate.title == "Sleep", ScheduleTemplate.category == "rest", ScheduleTemplate.day_of_week == 6)
+        ).one()
+
+        assert thursday_sleep.start_time == time(0, 0)
+        assert thursday_sleep.end_time == time(9, 30)
+        assert thursday_routine.start_time == time(9, 30)
+        assert thursday_routine.end_time == time(10, 0)
+        assert sunday_sleep.start_time == time(4, 0)
+        assert sunday_sleep.end_time == time(11, 30)
 
 
 def test_finance_crud_and_dashboard_flow(client: TestClient) -> None:

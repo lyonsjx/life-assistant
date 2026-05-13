@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 import json
 from zoneinfo import ZoneInfo
 
@@ -28,18 +28,20 @@ def _minutes_between(start: datetime, end: datetime) -> int:
     return min(1440, max(1, minutes))
 
 
-def _existing_imported_block(session: Session, busy_event: GoogleBusyEvent) -> TimeBlock | None:
+def _existing_imported_blocks(session: Session, busy_event: GoogleBusyEvent) -> list[TimeBlock]:
+    blocks: dict[int, TimeBlock] = {}
     if busy_event.id is not None:
-        direct = session.exec(
+        direct_blocks = session.exec(
             select(TimeBlock).where(
                 TimeBlock.source_type == "google_calendar",
                 TimeBlock.source_id == busy_event.id,
             )
-        ).first()
-        if direct is not None:
-            return direct
+        ).all()
+        for block in direct_blocks:
+            if block.id is not None:
+                blocks[block.id] = block
 
-    mapping = session.exec(
+    mappings = session.exec(
         select(CalendarSyncMapping).where(
             CalendarSyncMapping.provider == "google",
             CalendarSyncMapping.google_calendar_id == busy_event.google_calendar_id,
@@ -48,10 +50,12 @@ def _existing_imported_block(session: Session, busy_event: GoogleBusyEvent) -> T
             CalendarSyncMapping.local_object_type == "time_block",
             CalendarSyncMapping.status.in_(["imported", "active"]),
         )
-    ).first()
-    if mapping is None:
-        return None
-    return session.get(TimeBlock, mapping.local_object_id)
+    ).all()
+    for mapping in mappings:
+        block = session.get(TimeBlock, mapping.local_object_id)
+        if block is not None and block.id is not None:
+            blocks[block.id] = block
+    return sorted(blocks.values(), key=lambda item: (item.date, item.start_time, item.id or 0))
 
 
 def _raw_event_hash(busy_event: GoogleBusyEvent) -> str | None:
@@ -90,86 +94,81 @@ def _is_holiday_or_birthday_calendar_event(busy_event: GoogleBusyEvent) -> bool:
     return "holiday" in calendar_name or "holidays" in calendar_name
 
 
-def busy_event_to_time_block(
-    session: Session,
-    busy_event: GoogleBusyEvent,
-    *,
-    timezone_name: str = DEFAULT_TIMEZONE,
-) -> TimeBlock:
-    integration = get_google_integration(session)
-    if integration and busy_event.google_calendar_id == integration.life_assistant_calendar_id:
-        raise ValueError("Events from the Life Assistant Google Calendar cannot be imported back into Planner.")
-    if busy_event.status == "cancelled":
-        raise ValueError("Cancelled Google events cannot be imported into Planner.")
-    if busy_event.transparency == "transparent" and _is_holiday_or_birthday_calendar_event(busy_event):
-        raise ValueError("Holiday/birthday calendar events marked free are not imported as Planner blocks.")
-    allowed, reason = google_busy_event_allowed_by_import_filters(session, busy_event)
-    if not allowed:
-        raise ValueError(reason or "Google event is filtered out by calendar import rules.")
+def _segment_title(busy_event: GoogleBusyEvent) -> str:
+    return busy_event.summary or "Google calendar event"
 
-    start = _to_local(busy_event.start_time, timezone_name)
-    end = _to_local(busy_event.end_time, timezone_name)
+
+def _time_without_seconds(value: datetime) -> time:
+    return value.time().replace(second=0, microsecond=0)
+
+
+def _busy_event_segments(busy_event: GoogleBusyEvent, start: datetime, end: datetime) -> list[dict]:
+    title = _segment_title(busy_event)
     if busy_event.all_day:
-        block_start = time(0, 0)
-        block_end = time(23, 59)
-        estimated_minutes = 1440
-    elif end.date() != start.date() or end <= start:
-        block_start = start.time().replace(second=0, microsecond=0)
-        block_end = time(23, 59)
-        estimated_minutes = _minutes_between(start, start.replace(hour=23, minute=59, second=0, microsecond=0))
-    else:
-        block_start = start.time().replace(second=0, microsecond=0)
-        block_end = end.time().replace(second=0, microsecond=0)
-        estimated_minutes = _minutes_between(start, end)
+        return [
+            {
+                "title": title,
+                "date": start.date(),
+                "start_time": time(0, 0),
+                "end_time": time(23, 59),
+                "estimated_minutes": 1440,
+            }
+        ]
 
-    existing = _existing_imported_block(session, busy_event)
-    now = utc_now()
-    if existing is None:
-        block = TimeBlock(
-            title=busy_event.summary or "Google calendar event",
-            category="calendar",
-            day_of_week=start.date().weekday(),
-            date=start.date(),
-            start_time=block_start,
-            end_time=block_end,
-            estimated_minutes=estimated_minutes,
-            priority="medium",
-            rigidity="fixed",
-            recurrence="none",
-            status="scheduled",
-            source_type="google_calendar",
-            source_id=busy_event.id,
-            sync_to_google_calendar=False,
-            google_sync_status="imported",
-            google_calendar_event_id=busy_event.google_event_id,
-            last_google_sync_at=busy_event.last_seen_at,
+    if end <= start:
+        end = end + timedelta(days=1)
+
+    if end.date() == start.date():
+        return [
+            {
+                "title": title,
+                "date": start.date(),
+                "start_time": _time_without_seconds(start),
+                "end_time": _time_without_seconds(end),
+                "estimated_minutes": _minutes_between(start, end),
+            }
+        ]
+
+    segments: list[dict] = []
+    first_end = datetime.combine(start.date(), time(23, 59))
+    segments.append(
+        {
+            "title": title,
+            "date": start.date(),
+            "start_time": _time_without_seconds(start),
+            "end_time": time(23, 59),
+            "estimated_minutes": _minutes_between(start, first_end),
+        }
+    )
+
+    cursor_date = start.date() + timedelta(days=1)
+    while cursor_date < end.date():
+        segments.append(
+            {
+                "title": title,
+                "date": cursor_date,
+                "start_time": time(0, 0),
+                "end_time": time(23, 59),
+                "estimated_minutes": 1440,
+            }
         )
-        session.add(block)
-        session.commit()
-        session.refresh(block)
-    else:
-        block = existing
-        block.title = busy_event.summary or block.title
-        block.category = block.category or "calendar"
-        block.day_of_week = start.date().weekday()
-        block.date = start.date()
-        block.start_time = block_start
-        block.end_time = block_end
-        block.estimated_minutes = estimated_minutes
-        block.rigidity = "fixed"
-        block.source_type = "google_calendar"
-        block.source_id = busy_event.id
-        block.sync_to_google_calendar = False
-        block.google_sync_status = "imported"
-        block.google_calendar_event_id = busy_event.google_event_id
-        block.last_google_sync_at = busy_event.last_seen_at
-        if block.status == "cancelled":
-            block.status = "scheduled"
-        block.updated_at = now
-        session.add(block)
-        session.commit()
-        session.refresh(block)
+        cursor_date += timedelta(days=1)
 
+    if end.time().replace(second=0, microsecond=0) != time(0, 0):
+        final_start = datetime.combine(end.date(), time(0, 0))
+        segments.append(
+            {
+                "title": title,
+                "date": end.date(),
+                "start_time": time(0, 0),
+                "end_time": _time_without_seconds(end),
+                "estimated_minutes": _minutes_between(final_start, end),
+            }
+        )
+    return segments
+
+
+def _upsert_import_mapping(session: Session, block: TimeBlock, busy_event: GoogleBusyEvent, now: datetime) -> None:
     mapping = session.exec(
         select(CalendarSyncMapping).where(
             CalendarSyncMapping.provider == "google",
@@ -193,30 +192,121 @@ def busy_event_to_time_block(
     mapping.error_message = None
     mapping.updated_at = now
     session.add(mapping)
+
+
+def busy_event_to_time_blocks(
+    session: Session,
+    busy_event: GoogleBusyEvent,
+    *,
+    timezone_name: str = DEFAULT_TIMEZONE,
+) -> list[TimeBlock]:
+    integration = get_google_integration(session)
+    if integration and busy_event.google_calendar_id == integration.life_assistant_calendar_id:
+        raise ValueError("Events from the Life Assistant Google Calendar cannot be imported back into Planner.")
+    if busy_event.status == "cancelled":
+        raise ValueError("Cancelled Google events cannot be imported into Planner.")
+    if busy_event.transparency == "transparent" and _is_holiday_or_birthday_calendar_event(busy_event):
+        raise ValueError("Holiday/birthday calendar events marked free are not imported as Planner blocks.")
+    allowed, reason = google_busy_event_allowed_by_import_filters(session, busy_event)
+    if not allowed:
+        raise ValueError(reason or "Google event is filtered out by calendar import rules.")
+
+    start = _to_local(busy_event.start_time, timezone_name)
+    end = _to_local(busy_event.end_time, timezone_name)
+    segments = _busy_event_segments(busy_event, start, end)
+    existing_blocks = _existing_imported_blocks(session, busy_event)
+    now = utc_now()
+    blocks: list[TimeBlock] = []
+    for index, segment in enumerate(segments):
+        existing = existing_blocks[index] if index < len(existing_blocks) else None
+        if existing is None:
+            block = TimeBlock(
+                title=segment["title"],
+                category="calendar",
+                day_of_week=segment["date"].weekday(),
+                date=segment["date"],
+                start_time=segment["start_time"],
+                end_time=segment["end_time"],
+                estimated_minutes=segment["estimated_minutes"],
+                priority="medium",
+                rigidity="fixed",
+                recurrence="none",
+                status="scheduled",
+                source_type="google_calendar",
+                source_id=busy_event.id,
+                sync_to_google_calendar=False,
+                google_sync_status="imported",
+                google_calendar_event_id=busy_event.google_event_id,
+                last_google_sync_at=busy_event.last_seen_at,
+            )
+        else:
+            block = existing
+            block.title = segment["title"]
+            block.updated_at = now
+        block.category = block.category or "calendar"
+        block.day_of_week = segment["date"].weekday()
+        block.date = segment["date"]
+        block.start_time = segment["start_time"]
+        block.end_time = segment["end_time"]
+        block.estimated_minutes = segment["estimated_minutes"]
+        block.rigidity = "fixed"
+        block.source_type = "google_calendar"
+        block.source_id = busy_event.id
+        block.sync_to_google_calendar = False
+        block.google_sync_status = "imported"
+        block.google_calendar_event_id = busy_event.google_event_id
+        block.last_google_sync_at = busy_event.last_seen_at
+        if block.status == "cancelled":
+            block.status = "scheduled"
+        session.add(block)
+        blocks.append(block)
+
+    for stale_block in existing_blocks[len(segments):]:
+        stale_block.status = "cancelled"
+        stale_block.google_sync_status = "stale"
+        stale_block.google_sync_error = "Google calendar event no longer needs this continuation segment"
+        stale_block.updated_at = now
+        session.add(stale_block)
+
+    session.commit()
+    for block in blocks:
+        session.refresh(block)
+        _upsert_import_mapping(session, block, busy_event, now)
     session.commit()
 
-    record_audit_log(
-        session,
-        actor="user",
-        module="calendar",
-        action="import_google_event_to_planner",
-        object_type="time_block",
-        object_id=block.id,
-        after={
-            "google_calendar_id": busy_event.google_calendar_id,
-            "google_event_id": busy_event.google_event_id,
-            "busy_event_id": busy_event.id,
-            "title": block.title,
-        },
-    )
+    for block in blocks:
+        record_audit_log(
+            session,
+            actor="user",
+            module="calendar",
+            action="import_google_event_to_planner",
+            object_type="time_block",
+            object_id=block.id,
+            after={
+                "google_calendar_id": busy_event.google_calendar_id,
+                "google_event_id": busy_event.google_event_id,
+                "busy_event_id": busy_event.id,
+                "title": block.title,
+            },
+        )
     record_system_log(
         session,
         level="info",
         module="calendar",
         message="Google event imported into Planner",
-        details={"time_block_id": block.id, "busy_event_id": busy_event.id, "google_event_id": busy_event.google_event_id},
+        details={"time_block_ids": [block.id for block in blocks], "busy_event_id": busy_event.id, "google_event_id": busy_event.google_event_id},
     )
-    return block
+    return blocks
+
+
+def busy_event_to_time_block(
+    session: Session,
+    busy_event: GoogleBusyEvent,
+    *,
+    timezone_name: str = DEFAULT_TIMEZONE,
+) -> TimeBlock:
+    blocks = busy_event_to_time_blocks(session, busy_event, timezone_name=timezone_name)
+    return blocks[0]
 
 
 def import_busy_event_as_time_block(session: Session, busy_event_id: int) -> TimeBlock:
@@ -235,9 +325,9 @@ def import_all_busy_events_as_time_blocks(session: Session) -> GooglePlannerImpo
     ).all()
 
     for busy_event in busy_events:
-        existing = _existing_imported_block(session, busy_event)
+        existing_count = len(_existing_imported_blocks(session, busy_event))
         try:
-            block = busy_event_to_time_block(session, busy_event)
+            blocks = busy_event_to_time_blocks(session, busy_event)
         except ValueError as exc:
             result.skipped += 1
             result.errors.append(f"{busy_event.summary or busy_event.google_event_id}: {exc}")
@@ -247,11 +337,9 @@ def import_all_busy_events_as_time_blocks(session: Session) -> GooglePlannerImpo
             result.errors.append(f"{busy_event.summary or busy_event.google_event_id}: {exc}")
             continue
 
-        if existing is None:
-            result.imported += 1
-        else:
-            result.updated += 1
-        result.time_blocks.append(TimeBlockRead.model_validate(block))
+        result.imported += max(0, len(blocks) - existing_count)
+        result.updated += min(existing_count, len(blocks))
+        result.time_blocks.extend(TimeBlockRead.model_validate(block) for block in blocks)
 
     record_system_log(
         session,

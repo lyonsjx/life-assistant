@@ -9,17 +9,34 @@ from ..models import ScheduleAnchor, ScheduleAnchorCreate, ScheduleAnchorUpdate,
 
 
 DEFAULT_ANCHORS = [
-    ("Sleep", "sleep", 0, time(0, 0), time(9, 30), "weekly", "fixed", "Sun-Wed default sleep anchor."),
-    ("Sleep", "sleep", 1, time(0, 0), time(9, 30), "weekly", "fixed", "Sun-Wed default sleep anchor."),
-    ("Sleep", "sleep", 2, time(0, 0), time(9, 30), "weekly", "fixed", "Sun-Wed default sleep anchor."),
-    ("Sleep", "sleep", 3, time(4, 0), time(11, 30), "weekly", "fixed", "Thu-Sat default sleep anchor."),
-    ("Sleep", "sleep", 4, time(4, 0), time(11, 30), "weekly", "fixed", "Thu-Sat default sleep anchor."),
-    ("Sleep", "sleep", 5, time(4, 0), time(11, 30), "weekly", "fixed", "Thu-Sat default sleep anchor."),
-    ("Sleep", "sleep", 6, time(0, 0), time(9, 30), "weekly", "fixed", "Sunday default sleep anchor."),
+    ("Sleep", "sleep", 0, time(0, 0), time(9, 30), "weekly", "fixed", "Mon-Thu default sleep anchor."),
+    ("Sleep", "sleep", 1, time(0, 0), time(9, 30), "weekly", "fixed", "Mon-Thu default sleep anchor."),
+    ("Sleep", "sleep", 2, time(0, 0), time(9, 30), "weekly", "fixed", "Mon-Thu default sleep anchor."),
+    ("Sleep", "sleep", 3, time(0, 0), time(9, 30), "weekly", "fixed", "Mon-Thu default sleep anchor."),
+    ("Sleep", "sleep", 4, time(4, 0), time(11, 30), "weekly", "fixed", "Fri-Sun default sleep anchor after work nights."),
+    ("Sleep", "sleep", 5, time(4, 0), time(11, 30), "weekly", "fixed", "Fri-Sun default sleep anchor after work nights."),
+    ("Sleep", "sleep", 6, time(4, 0), time(11, 30), "weekly", "fixed", "Fri-Sun default sleep anchor after work nights."),
 ]
 
 
+def reconcile_default_sleep_anchors(session: Session) -> None:
+    default_windows = {(time(0, 0), time(9, 30)), (time(4, 0), time(11, 30))}
+    desired_by_day = {day: (start, end, notes) for _, _, day, start, end, _, _, notes in DEFAULT_ANCHORS}
+    for anchor in session.exec(select(ScheduleAnchor).where(ScheduleAnchor.title == "Sleep", ScheduleAnchor.anchor_type == "sleep", ScheduleAnchor.active == True)).all():  # noqa: E712
+        if anchor.day_of_week is None or anchor.day_of_week not in desired_by_day:
+            continue
+        if (anchor.start_time, anchor.end_time) not in default_windows:
+            continue
+        start, end, notes = desired_by_day[anchor.day_of_week]
+        anchor.start_time = start
+        anchor.end_time = end
+        anchor.notes = notes
+        anchor.updated_at = utc_now()
+        session.add(anchor)
+
+
 def seed_default_schedule_anchors(session: Session) -> list[ScheduleAnchor]:
+    reconcile_default_sleep_anchors(session)
     for title, anchor_type, day, start, end, recurrence, rigidity, notes in DEFAULT_ANCHORS:
         existing = session.exec(
             select(ScheduleAnchor).where(

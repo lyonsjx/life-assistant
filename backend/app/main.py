@@ -232,20 +232,78 @@ def conflicts_from_json(value: str) -> list[str]:
     return loaded if isinstance(loaded, list) else [str(loaded)]
 
 
+NORMAL_SLEEP_DAYS = {0, 1, 2, 3}  # Monday-Thursday mornings.
+LATE_SLEEP_DAYS = {4, 5, 6}  # Friday-Sunday mornings after work nights.
+
+
+def default_sleep_window_for_day(day_of_week: int) -> tuple[time, time, int, time, time]:
+    if day_of_week in LATE_SLEEP_DAYS:
+        return time(4, 0), time(11, 30), 450, time(11, 30), time(12, 0)
+    return time(0, 0), time(9, 30), 570, time(9, 30), time(10, 0)
+
+
+def reconcile_default_sleep_templates(session: Session) -> None:
+    """Move old default late-sleep templates from Thu-Sat mornings to Fri-Sun mornings."""
+    sleep_windows = {(time(0, 0), time(9, 30)), (time(4, 0), time(11, 30))}
+    routine_windows = {(time(9, 30), time(10, 0)), (time(11, 30), time(12, 0))}
+    for day in range(7):
+        sleep_start, sleep_end, sleep_minutes, routine_start, routine_end = default_sleep_window_for_day(day)
+        sleep_templates = session.exec(
+            select(ScheduleTemplate).where(
+                ScheduleTemplate.title == "Sleep",
+                ScheduleTemplate.category == "rest",
+                ScheduleTemplate.day_of_week == day,
+                ScheduleTemplate.status == "active",
+            )
+        ).all()
+        for template in sleep_templates:
+            if (template.start_time, template.end_time) not in sleep_windows:
+                continue
+            template.start_time = sleep_start
+            template.end_time = sleep_end
+            template.estimated_minutes = sleep_minutes
+            template.priority = "high"
+            template.rigidity = "fixed"
+            template.recurrence = "weekly"
+            template.updated_at = utc_now()
+            session.add(template)
+
+        am_routines = session.exec(
+            select(ScheduleTemplate).where(
+                ScheduleTemplate.title == "AM routine",
+                ScheduleTemplate.category == "routine",
+                ScheduleTemplate.day_of_week == day,
+                ScheduleTemplate.status == "active",
+            )
+        ).all()
+        for template in am_routines:
+            if (template.start_time, template.end_time) not in routine_windows:
+                continue
+            template.start_time = routine_start
+            template.end_time = routine_end
+            template.estimated_minutes = 30
+            template.priority = "high"
+            template.rigidity = "fixed"
+            template.recurrence = "weekly"
+            template.updated_at = utc_now()
+            session.add(template)
+
+
 def seed_default_schedule_data(session: Session) -> None:
     existing_template = session.exec(select(ScheduleTemplate)).first()
     if existing_template is None:
         template_rows: list[ScheduleTemplate] = []
-        for day in [6, 0, 1, 2]:
+        for day in sorted(NORMAL_SLEEP_DAYS):
+            sleep_start, sleep_end, sleep_minutes, routine_start, routine_end = default_sleep_window_for_day(day)
             template_rows.extend(
                 [
                     ScheduleTemplate(
                         title="Sleep",
                         category="rest",
                         day_of_week=day,
-                        start_time=time(0, 0),
-                        end_time=time(9, 30),
-                        estimated_minutes=570,
+                        start_time=sleep_start,
+                        end_time=sleep_end,
+                        estimated_minutes=sleep_minutes,
                         priority="high",
                         rigidity="fixed",
                         recurrence="weekly",
@@ -254,8 +312,8 @@ def seed_default_schedule_data(session: Session) -> None:
                         title="AM routine",
                         category="routine",
                         day_of_week=day,
-                        start_time=time(9, 30),
-                        end_time=time(10, 0),
+                        start_time=routine_start,
+                        end_time=routine_end,
                         estimated_minutes=30,
                         priority="high",
                         rigidity="fixed",
@@ -275,16 +333,17 @@ def seed_default_schedule_data(session: Session) -> None:
                 ]
             )
 
-        for day in [3, 4, 5]:
+        for day in sorted(LATE_SLEEP_DAYS):
+            sleep_start, sleep_end, sleep_minutes, routine_start, routine_end = default_sleep_window_for_day(day)
             template_rows.extend(
                 [
                     ScheduleTemplate(
                         title="Sleep",
                         category="rest",
                         day_of_week=day,
-                        start_time=time(4, 0),
-                        end_time=time(11, 30),
-                        estimated_minutes=450,
+                        start_time=sleep_start,
+                        end_time=sleep_end,
+                        estimated_minutes=sleep_minutes,
                         priority="high",
                         rigidity="fixed",
                         recurrence="weekly",
@@ -293,8 +352,8 @@ def seed_default_schedule_data(session: Session) -> None:
                         title="AM routine",
                         category="routine",
                         day_of_week=day,
-                        start_time=time(11, 30),
-                        end_time=time(12, 0),
+                        start_time=routine_start,
+                        end_time=routine_end,
                         estimated_minutes=30,
                         priority="high",
                         rigidity="fixed",
@@ -328,6 +387,8 @@ def seed_default_schedule_data(session: Session) -> None:
             )
         )
         session.add_all(template_rows)
+
+    reconcile_default_sleep_templates(session)
 
     existing_routine = session.exec(select(Routine)).first()
     if existing_routine is None:
