@@ -1120,95 +1120,6 @@ function AppContent() {
           />
         ) : activeView === "today" ? (
           <>
-            <form onSubmit={handleCaptureSubmit} className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
-              <div className="mb-3">
-                <h2 className="text-lg font-semibold text-slate-950">Quick Capture</h2>
-                <p className="mt-1 text-sm text-stone-500">Drop something here without deciding where it belongs yet.</p>
-              </div>
-              <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-                <label className="sr-only" htmlFor="quick-capture">
-                  Quick capture
-                </label>
-                <input
-                  id="quick-capture"
-                  className="min-h-11 flex-1 rounded-md border border-stone-300 px-3 py-2 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-                  value={capture}
-                  onChange={(event) => setCapture(event.target.value)}
-                  placeholder="Capture a thought, reminder, link, or decision"
-                />
-                <label className="sr-only" htmlFor="capture-type">
-                  Capture type
-                </label>
-                <select
-                  id="capture-type"
-                  className="min-h-11 rounded-md border border-stone-300 px-3 py-2 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-                  value={captureType}
-                  onChange={(event) => setCaptureType(event.target.value)}
-                >
-                  <option value="note">Note</option>
-                  <option value="action">Action</option>
-                  <option value="schedule">Schedule request</option>
-                  <option value="task">Task</option>
-                  <option value="idea">Idea</option>
-                  <option value="link">Link</option>
-                </select>
-                <button
-                  type="submit"
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:cursor-not-allowed disabled:bg-stone-400"
-                  disabled={isCapturing}
-                >
-                  {isCapturing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Send className="h-4 w-4" aria-hidden="true" />}
-                  Capture
-                </button>
-              </div>
-            </form>
-
-            <section className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <h2 className="text-lg font-semibold">Assistant and Commands</h2>
-                  <p className="mt-1 text-sm text-stone-500">Ask about local app data or run deterministic commands from one place.</p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className="inline-flex min-h-10 items-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white hover:bg-cyan-900"
-                    onClick={() => navigate("assistant")}
-                  >
-                    <Bot className="h-4 w-4" aria-hidden="true" />
-                    Ask Assistant
-                  </button>
-                  <button
-                    type="button"
-                    className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-                    onClick={() => setIsCommandPaletteOpen(true)}
-                  >
-                    <Command className="h-4 w-4" aria-hidden="true" />
-                    Command Palette
-                  </button>
-                </div>
-              </div>
-            </section>
-
-            {error ? <ActionNotice message={error} onDismiss={() => setError(null)} onRefresh={() => void loadData()} isRefreshing={isLoading} compact onOpenPlanner={() => navigate("planner")} /> : null}
-
-            <section className="sticky top-2 z-20 rounded-lg border border-cyan-100 bg-white/95 p-3 shadow-sm backdrop-blur md:hidden">
-              <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                <div>
-                  <p className="font-semibold text-slate-950">{todayDashboard?.today_time_blocks[0]?.title ?? "No block"}</p>
-                  <p className="text-stone-500">next</p>
-                </div>
-                <div>
-                  <p className="font-semibold text-slate-950">{todayDashboard?.open_review_items.length ?? 0}</p>
-                  <p className="text-stone-500">review</p>
-                </div>
-                <div>
-                  <p className="font-semibold text-slate-950">{todayDashboard?.overdue_reminders.length ?? 0}</p>
-                  <p className="text-stone-500">overdue</p>
-                </div>
-              </div>
-            </section>
-
             <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
               <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                 <div>
@@ -1254,6 +1165,88 @@ function AppContent() {
                   <p className="text-xs font-semibold uppercase text-stone-500">Top signal</p>
                   <p className="mt-1 line-clamp-2 font-semibold text-slate-950">{todayDashboard?.top_insights[0]?.title ?? "No active insight"}</p>
                   <p className="mt-1 text-xs capitalize text-stone-500">{todayDashboard?.top_insights[0]?.source_module?.replace("_", " ") ?? "Quiet for now"}</p>
+                </div>
+              </div>
+            </section>
+
+            {error ? <ActionNotice message={error} onDismiss={() => setError(null)} onRefresh={() => void loadData()} isRefreshing={isLoading} compact onOpenPlanner={() => navigate("planner")} /> : null}
+
+            <section className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <h2 className="text-lg font-semibold">Quick Capture</h2>
+                  <p className="mt-1 text-sm text-stone-500">Drop something here without deciding where it belongs yet.</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
+                    onClick={() => setIsCommandPaletteOpen(true)}
+                  >
+                    <Command className="h-4 w-4" aria-hidden="true" />
+                    Search / Commands
+                  </button>
+                  <button
+                    type="button"
+                    className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
+                    onClick={() => navigate("assistant")}
+                  >
+                    <Bot className="h-4 w-4" aria-hidden="true" />
+                    Ask Assistant
+                  </button>
+                </div>
+              </div>
+              <form onSubmit={handleCaptureSubmit} className="mt-4 flex flex-col gap-3 lg:flex-row lg:items-center">
+                <label className="sr-only" htmlFor="quick-capture">
+                  Quick capture
+                </label>
+                <input
+                  id="quick-capture"
+                  className="min-h-11 flex-1 rounded-md border border-stone-300 px-3 py-2 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                  value={capture}
+                  onChange={(event) => setCapture(event.target.value)}
+                  placeholder="Capture a thought, reminder, link, or decision"
+                />
+                <label className="sr-only" htmlFor="capture-type">
+                  Capture type
+                </label>
+                <select
+                  id="capture-type"
+                  className="min-h-11 rounded-md border border-stone-300 px-3 py-2 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                  value={captureType}
+                  onChange={(event) => setCaptureType(event.target.value)}
+                >
+                  <option value="note">Note</option>
+                  <option value="action">Action</option>
+                  <option value="schedule">Schedule request</option>
+                  <option value="task">Task</option>
+                  <option value="idea">Idea</option>
+                  <option value="link">Link</option>
+                </select>
+                <button
+                  type="submit"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:cursor-not-allowed disabled:bg-stone-400"
+                  disabled={isCapturing}
+                >
+                  {isCapturing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Send className="h-4 w-4" aria-hidden="true" />}
+                  Capture
+                </button>
+              </form>
+            </section>
+
+            <section className="sticky top-2 z-20 rounded-lg border border-cyan-100 bg-white/95 p-3 shadow-sm backdrop-blur md:hidden">
+              <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                <div>
+                  <p className="font-semibold text-slate-950">{todayDashboard?.today_time_blocks[0]?.title ?? "No block"}</p>
+                  <p className="text-stone-500">next</p>
+                </div>
+                <div>
+                  <p className="font-semibold text-slate-950">{todayDashboard?.open_review_items.length ?? 0}</p>
+                  <p className="text-stone-500">review</p>
+                </div>
+                <div>
+                  <p className="font-semibold text-slate-950">{todayDashboard?.overdue_reminders.length ?? 0}</p>
+                  <p className="text-stone-500">overdue</p>
                 </div>
               </div>
             </section>

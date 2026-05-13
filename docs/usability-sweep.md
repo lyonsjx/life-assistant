@@ -610,3 +610,13 @@ Changes applied:
 
 Remaining friction:
 - The System page still mixes everyday status, production deployment, developer tooling, backups, and logs in one long page. A later information architecture pass should split it into focused sections or tabs.
+
+## Follow-Up Sweep Notes - Today Landing Order
+
+Changes applied:
+- Today now opens with the Today Brief instead of utility forms and action/error notices.
+- Quick Capture, Assistant, and command access remain available, but they now sit below the summary so the first read is "what matters today" instead of "tools and warnings."
+- Today-specific error notices now appear after the brief, keeping warnings visible without making them the first thing on the page.
+
+Remaining friction:
+- Today still has many module cards below the fold. A later pass should add stronger section grouping or collapsible lower-priority panels.
