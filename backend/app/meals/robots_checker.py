@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+import ipaddress
+import socket
+from dataclasses import dataclass, field
+from urllib.parse import urljoin, urlparse, urlunparse
+from urllib.robotparser import RobotFileParser
+
+import httpx
+
+from ..config import is_production
+
+
+USER_AGENT = "LifeAssistantRecipeImporter/0.2 (+local-first user-triggered import)"
+BLOCKED_PATH_HINTS = ("/login", "/signin", "/sign-in", "/account", "/checkout", "/cart", "/wp-admin")
+
+
+@dataclass
+class RobotsResult:
+    robots_url: str
+    checked: bool = False
+    allowed: bool = True
+    sitemaps: list[str] = field(default_factory=list)
+    error_message: str | None = None
+    parser: RobotFileParser | None = None
+
+
+def normalize_source_url(source_url: str) -> str:
+    parsed = urlparse(source_url.strip())
+    if not parsed.scheme:
+        parsed = urlparse(f"https://{source_url.strip()}")
+    if parsed.scheme not in {"http", "https"}:
+        raise ValueError("Only http and https recipe sites can be imported.")
+    if not parsed.netloc:
+        raise ValueError("Recipe site URL must include a domain.")
+    normalized_path = parsed.path or "/"
+    return urlunparse((parsed.scheme.lower(), parsed.netloc.lower(), normalized_path, "", "", ""))
+
+
+def normalized_domain(source_url: str) -> str:
+    return urlparse(normalize_source_url(source_url)).netloc.lower()
+
+
+def normalized_url(value: str) -> str:
+    parsed = urlparse(normalize_source_url(value))
+    path = parsed.path.rstrip("/") or "/"
+    return urlunparse((parsed.scheme.lower(), parsed.netloc.lower(), path, "", parsed.query, ""))
+
+
+def same_domain(url: str, domain: str) -> bool:
+    return urlparse(url).netloc.lower() == domain.lower()
+
+
+def block_private_target(url: str, *, allow_private: bool = False) -> None:
+    parsed = urlparse(normalize_source_url(url))
+    host = parsed.hostname or ""
+    if allow_private or not is_production():
+        return
+    try:
+        addresses = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            addresses = [ipaddress.ip_address(info[4][0]) for info in socket.getaddrinfo(host, None)]
+        except socket.gaierror as exc:
+            raise ValueError(f"Could not resolve recipe site host: {host}") from exc
+    for address in addresses:
+        if address.is_private or address.is_loopback or address.is_link_local or address.is_reserved or address.is_multicast:
+            raise ValueError("Private, localhost, and internal network recipe import targets are blocked in production.")
+
+
+def fetch_text(url: str, *, timeout: float = 15) -> tuple[str, str, str]:
+    response = httpx.get(url, follow_redirects=True, timeout=timeout, headers={"User-Agent": USER_AGENT})
+    if response.status_code in {401, 402, 403}:
+        raise RuntimeError("Page appears restricted, blocked, or login-required.")
+    response.raise_for_status()
+    return response.text, str(response.url), response.headers.get("content-type", "")
+
+
+def fetch_robots(source_url: str) -> RobotsResult:
+    normalized = normalize_source_url(source_url)
+    robots_url = urljoin(normalized, "/robots.txt")
+    result = RobotsResult(robots_url=robots_url)
+    try:
+        text, final_url, _ = fetch_text(robots_url, timeout=10)
+        parser = RobotFileParser()
+        parser.set_url(final_url)
+        parser.parse(text.splitlines())
+        result.checked = True
+        result.allowed = parser.can_fetch(USER_AGENT, normalized)
+        result.sitemaps = list(parser.site_maps() or [])
+        result.parser = parser
+    except Exception as exc:
+        result.checked = True
+        result.allowed = True
+        result.error_message = str(exc)
+    return result
+
+
+def path_is_allowed(url: str, robots: RobotsResult | None) -> bool:
+    path = urlparse(url).path.lower()
+    if any(hint in path for hint in BLOCKED_PATH_HINTS):
+        return False
+    if robots and robots.parser is not None:
+        return robots.parser.can_fetch(USER_AGENT, url)
+    return True

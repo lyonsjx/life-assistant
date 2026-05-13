@@ -319,6 +319,8 @@ def parse_recipe_json(recipe_json: dict, source_url: str) -> dict:
         "title": title or "Imported recipe",
         "description": recipe_json.get("description"),
         "source_url": source_url,
+        "canonical_url": source_url,
+        "source_domain": urlparse(source_url).netloc.lower(),
         "source_site_name": source_site_name,
         "image_url": image,
         "servings": servings or 1,
@@ -350,6 +352,8 @@ def create_recipe_from_parsed(session: Session, parsed: dict, source_type: str =
         description=parsed.get("description"),
         source_type=source_type,
         source_url=parsed.get("source_url"),
+        canonical_url=parsed.get("canonical_url") or parsed.get("source_url"),
+        source_domain=parsed.get("source_domain") or urlparse(parsed.get("source_url") or "").netloc.lower() or None,
         source_site_name=parsed.get("source_site_name"),
         image_url=parsed.get("image_url"),
         servings=parsed.get("servings") or 1,
@@ -365,6 +369,8 @@ def create_recipe_from_parsed(session: Session, parsed: dict, source_type: str =
         fiber_grams=nutrition.get("fiber_grams"),
         sugar_grams=nutrition.get("sugar_grams"),
         sodium_mg=nutrition.get("sodium_mg"),
+        user_status="candidate" if source_type == "site_import" else "imported",
+        imported_at=utc_now() if source_type in {"url_import", "site_import"} else None,
         active=True,
     )
     session.add(recipe)

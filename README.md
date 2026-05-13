@@ -408,7 +408,7 @@ Useful endpoints:
 
 ## Meals
 
-The Meals section is local-first and manual-friendly. It supports recipes, URL recipe imports, weekly meal plans, grocery list generation, pantry tracking, grocery shopping scheduling, meal prep scheduling, and weekly review checks.
+The Meals section is local-first and manual-friendly. It supports recipes, single URL imports, conservative site-wide recipe discovery, bulk recipe import, weekly meal plans, grocery list generation, pantry tracking, grocery shopping scheduling, meal prep scheduling, recipe feedback, deterministic recommendations, and weekly review checks.
 
 Manual recipes:
 
@@ -424,14 +424,42 @@ Recipe URL imports:
 4. High-confidence imports create a recipe. Low-confidence or failed parses create an import run for review.
 5. The app stores source attribution and the original source URL.
 
-The importer does not crawl recipe sites, scrape entire websites, bypass paywalls, bypass logins, bypass anti-bot systems, or call any AI service. If structured recipe metadata is missing or unclear, review the import instead of relying on a guess.
+Site-wide recipe imports:
+
+1. Open **Meals > Recipe Imports**.
+2. Paste a recipe site, recipe index, category URL, homepage, or sitemap URL.
+3. The app checks `robots.txt`, prefers sitemap URLs, stays on the same domain, and discovers likely recipe URLs up to the configured page limit.
+4. The app parses previews only for pages that clearly expose schema.org `Recipe` JSON-LD metadata.
+5. Review the preview list, select the recipes you want, and import selected recipes in bulk.
+6. Imported site recipes start as `candidate` recipes and are immediately available in the recipe library, meal plan generator, and grocery list generation.
+
+The importer is intentionally conservative. It does not build a general-purpose scraper, crawl endlessly, bypass paywalls, bypass login-only pages, bypass CAPTCHAs or anti-bot systems, send cookies, call AI services, or store full blog/article body text. It stores recipe metadata, source URL, canonical URL when available, source domain/site attribution, ingredients, instructions, and nutrition metadata when the page provides it. Not every recipe site will work; sites without structured recipe metadata may show `not_recipe`, `needs_review`, or failed import items.
+
+Site import limits and safety:
+
+- Default max pages is 50, with a hard cap of 250.
+- Default crawl delay is 1.5 seconds.
+- Production blocks localhost/private/internal network targets to avoid SSRF-style imports.
+- Discovery is same-domain only.
+- Duplicate detection checks canonical URL, source URL, and normalized title plus source domain.
+- Failed, robots-blocked, uncertain, duplicate-heavy, or ingredient-empty imports surface as Review Queue items or Insights where useful.
 
 Meal plans:
 
 - Create a weekly meal plan manually from **Meals > Meal Plan**.
 - Add recipes to breakfast, lunch, dinner, snack, or meal prep slots.
-- Mark planned meals as cooked, skipped, or moved.
-- Duplicate a previous plan or generate a simple plan from stored favorite recipes and filters such as high protein, quick meals, vegetarian, meal prep friendly, and max cooking time. This generator is deterministic and does not use AI.
+- Mark planned meals as made, skipped, or moved.
+- Duplicate a previous plan or generate a simple plan from stored recipes and filters such as high protein, quick meals, vegetarian, meal prep friendly, and max cooking time.
+- Generated plans use deterministic recommendation scores. Highly rated, favorite, repeat-worthy, easy, and not-recently-made recipes move up; `do not suggest`, low-rated, repeated-skip, too-much-effort, recently-made, and too-long recipes move down.
+- The exploration ratio defaults to 25%, so generated plans can include a small number of untried candidate recipes while mostly preferring repeat-worthy recipes.
+
+Recipe feedback and recommendations:
+
+- When a meal is marked made, you can add quick feedback on the recipe detail page.
+- Feedback can track overall, taste, ease, satiety, meal prep suitability, cost, whether you would make it again, leftovers, effort, modifications, and notes.
+- Aggregate ratings are stored on the recipe and improve future suggestions.
+- Poorly rated recipes are not deleted. You can mark a recipe **do not suggest** to keep it out of future generated plans.
+- Recommendation reasons are stored as explainable JSON with positive and negative factors such as high rating, favorite, good leftovers, made recently, or longer than requested.
 
 Grocery lists:
 
@@ -457,7 +485,13 @@ Shopping and meal prep scheduling:
 
 Today shows today's meals, grocery status, meal-related Review Queue items, and meal schedule requests. Weekly Review includes meal checks for next week's meal plan, grocery list, shopping trip, meal prep session, low-stock pantry staples, meals that worked, and meals skipped.
 
-AI recipe generation is not implemented yet. The UI includes a disabled **Recipe Ideas** placeholder so an AI layer can be added later without changing the Meals data model.
+Troubleshooting recipe imports:
+
+- If a site import finds no candidates, try a sitemap URL or a recipe index/category URL.
+- If previews fail, the site may not expose schema.org Recipe metadata or may block automated requests.
+- If many duplicates appear, the recipes are probably already in your library under matching source/canonical URLs.
+- If imported recipes have missing ingredients, open the recipe and add ingredients manually before generating grocery lists.
+- AI recipe generation is not implemented.
 
 ## Housework
 

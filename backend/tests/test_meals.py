@@ -11,6 +11,8 @@ from sqlmodel import Session, SQLModel, create_engine
 
 from app.database import get_session
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
+from app.meals.robots_checker import RobotsResult, block_private_target, normalize_source_url
+from app.meals.sitemap_parser import parse_sitemap_xml
 from app.meals.seed import seed_default_meals_data
 
 
@@ -319,3 +321,207 @@ def test_conflict_detection_finds_grocery_shopping_without_grocery_list(client: 
         and conflict["title"] == "Grocery shopping needs a grocery list"
         for conflict in conflicts
     )
+
+
+def test_recipe_site_source_url_normalization() -> None:
+    assert normalize_source_url("example.com/recipes?ignored=1#frag") == "https://example.com/recipes"
+
+
+def test_private_recipe_site_url_blocked_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "production")
+    with pytest.raises(ValueError):
+        block_private_target("http://127.0.0.1/recipes")
+
+
+def test_sitemap_index_is_parsed() -> None:
+    result = parse_sitemap_xml(
+        """<?xml version="1.0"?>
+        <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+          <sitemap><loc>https://example.com/recipe-sitemap.xml</loc></sitemap>
+        </sitemapindex>"""
+    )
+    assert result.sitemap_indexes == ["https://example.com/recipe-sitemap.xml"]
+
+
+def test_site_import_respects_robots_disallow(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = client.post("/meals/site-imports", json={"source_url": "https://example.com/recipes", "crawl_delay_seconds": 0}).json()
+
+    def fake_robots(url: str) -> RobotsResult:
+        return RobotsResult(robots_url="https://example.com/robots.txt", checked=True, allowed=False)
+
+    monkeypatch.setattr("app.meals.recipe_discovery.fetch_robots", fake_robots)
+    response = client.post(f"/meals/site-imports/{run['id']}/discover")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "needs_review"
+    assert payload["robots_allowed"] is False
+
+
+def test_sitemap_discovers_recipe_candidates(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = client.post("/meals/site-imports", json={"source_url": "https://example.com/recipes", "crawl_delay_seconds": 0}).json()
+
+    def fake_robots(url: str) -> RobotsResult:
+        return RobotsResult(robots_url="https://example.com/robots.txt", checked=True, allowed=True, sitemaps=["https://example.com/sitemap.xml"])
+
+    def fake_fetch(url: str, timeout: float = 15) -> tuple[str, str, str]:
+        return (
+            """<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+            <url><loc>https://example.com/recipes/test-quinoa-bowl</loc></url>
+            <url><loc>https://example.com/about</loc></url>
+            </urlset>""",
+            url,
+            "application/xml",
+        )
+
+    monkeypatch.setattr("app.meals.recipe_discovery.fetch_robots", fake_robots)
+    monkeypatch.setattr("app.meals.recipe_discovery.fetch_text", fake_fetch)
+    response = client.post(f"/meals/site-imports/{run['id']}/discover", params={"sitemap_only": True})
+    candidates = client.get(f"/meals/site-imports/{run['id']}/candidates").json()
+
+    assert response.status_code == 200
+    assert response.json()["candidate_urls_found"] == 1
+    assert candidates[0]["normalized_url"] == "https://example.com/recipes/test-quinoa-bowl"
+
+
+def create_discovered_site_import(client: TestClient) -> dict:
+    run = client.post("/meals/site-imports", json={"source_url": "https://example.com/recipes", "crawl_delay_seconds": 0}).json()
+    # Create the candidate through the normal discovery endpoint in tests that monkeypatch fetches.
+    return run
+
+
+def test_site_import_parses_jsonld_preview_and_imports_candidate(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = (FIXTURES / "recipe_jsonld_page.html").read_text()
+    run = create_discovered_site_import(client)
+
+    monkeypatch.setattr(
+        "app.meals.recipe_discovery.fetch_robots",
+        lambda url: RobotsResult(robots_url="https://example.com/robots.txt", checked=True, allowed=True, sitemaps=["https://example.com/sitemap.xml"]),
+    )
+    monkeypatch.setattr(
+        "app.meals.recipe_discovery.fetch_text",
+        lambda url, timeout=15: (
+            """<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://example.com/recipes/test-quinoa-bowl</loc></url></urlset>""",
+            url,
+            "application/xml",
+        ),
+    )
+    client.post(f"/meals/site-imports/{run['id']}/discover", params={"sitemap_only": True})
+    monkeypatch.setattr("app.meals.bulk_import_service.fetch_text", lambda url, timeout=15: (html, url, "text/html"))
+
+    preview = client.post(f"/meals/site-imports/{run['id']}/parse-previews")
+    items = client.get(f"/meals/site-imports/{run['id']}/items").json()
+    imported = client.post(f"/meals/site-imports/{run['id']}/import-selected", json={"item_ids": [items[0]["id"]]}).json()
+    recipe = client.get(f"/meals/recipes/{imported[0]['recipe_id']}").json()["recipe"]
+
+    assert preview.status_code == 200
+    assert items[0]["status"] == "previewed"
+    assert recipe["title"] == "Test Quinoa Bowl"
+    assert recipe["source_type"] == "site_import"
+    assert recipe["user_status"] == "candidate"
+
+
+def test_site_import_marks_non_recipe_page_not_recipe(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = create_discovered_site_import(client)
+    monkeypatch.setattr(
+        "app.meals.recipe_discovery.fetch_robots",
+        lambda url: RobotsResult(robots_url="https://example.com/robots.txt", checked=True, allowed=True, sitemaps=["https://example.com/sitemap.xml"]),
+    )
+    monkeypatch.setattr(
+        "app.meals.recipe_discovery.fetch_text",
+        lambda url, timeout=15: (
+            """<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://example.com/recipes/not-recipe</loc></url></urlset>""",
+            url,
+            "application/xml",
+        ),
+    )
+    client.post(f"/meals/site-imports/{run['id']}/discover", params={"sitemap_only": True})
+    monkeypatch.setattr("app.meals.bulk_import_service.fetch_text", lambda url, timeout=15: ("<html><title>No recipe</title></html>", url, "text/html"))
+
+    client.post(f"/meals/site-imports/{run['id']}/parse-previews")
+    candidates = client.get(f"/meals/site-imports/{run['id']}/candidates").json()
+
+    assert candidates[0]["status"] == "not_recipe"
+
+
+def test_site_import_duplicate_canonical_url_skipped(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    existing = client.post("/meals/recipes", json={"title": "Test Quinoa Bowl", "servings": 2, "canonical_url": "https://example.com/recipes/test-quinoa-bowl", "source_domain": "example.com"}).json()
+    html = (FIXTURES / "recipe_jsonld_page.html").read_text()
+    run = create_discovered_site_import(client)
+    monkeypatch.setattr(
+        "app.meals.recipe_discovery.fetch_robots",
+        lambda url: RobotsResult(robots_url="https://example.com/robots.txt", checked=True, allowed=True, sitemaps=["https://example.com/sitemap.xml"]),
+    )
+    monkeypatch.setattr(
+        "app.meals.recipe_discovery.fetch_text",
+        lambda url, timeout=15: (
+            """<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://example.com/recipes/test-quinoa-bowl</loc></url></urlset>""",
+            url,
+            "application/xml",
+        ),
+    )
+    client.post(f"/meals/site-imports/{run['id']}/discover", params={"sitemap_only": True})
+    monkeypatch.setattr("app.meals.bulk_import_service.fetch_text", lambda url, timeout=15: (html, url, "text/html"))
+
+    client.post(f"/meals/site-imports/{run['id']}/parse-previews")
+    items = client.get(f"/meals/site-imports/{run['id']}/items").json()
+
+    assert items[0]["status"] == "duplicate"
+    assert items[0]["recipe_id"] == existing["id"]
+
+
+def test_site_imported_recipe_feeds_grocery_list(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = (FIXTURES / "recipe_jsonld_page.html").read_text()
+    run = create_discovered_site_import(client)
+    monkeypatch.setattr("app.meals.recipe_discovery.fetch_robots", lambda url: RobotsResult(robots_url="https://example.com/robots.txt", checked=True, allowed=True, sitemaps=["https://example.com/sitemap.xml"]))
+    monkeypatch.setattr("app.meals.recipe_discovery.fetch_text", lambda url, timeout=15: ("""<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://example.com/recipes/test-quinoa-bowl</loc></url></urlset>""", url, "application/xml"))
+    client.post(f"/meals/site-imports/{run['id']}/discover", params={"sitemap_only": True})
+    monkeypatch.setattr("app.meals.bulk_import_service.fetch_text", lambda url, timeout=15: (html, url, "text/html"))
+    client.post(f"/meals/site-imports/{run['id']}/parse-previews")
+    item = client.get(f"/meals/site-imports/{run['id']}/items").json()[0]
+    recipe_id = client.post(f"/meals/site-imports/{run['id']}/import-selected", json={"item_ids": [item["id"]]}).json()[0]["recipe_id"]
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Imported recipe week"}).json()
+    client.post(f"/meals/plans/{plan['id']}/entries", json={"meal_plan_id": plan["id"], "recipe_id": recipe_id, "date": date.today().isoformat(), "meal_slot": "dinner"})
+
+    grocery = client.post("/meals/grocery-lists/generate", json={"meal_plan_id": plan["id"]}).json()
+    detail = client.get(f"/meals/grocery-lists/{grocery['id']}").json()
+
+    assert any(item["normalized_ingredient_name"] for item in detail["items"])
+
+
+def test_recipe_feedback_updates_aggregate_ratings(client: TestClient) -> None:
+    recipe = client.post("/meals/recipes", json={"title": "Feedback soup", "servings": 2}).json()
+    feedback = client.post(
+        f"/meals/recipes/{recipe['id']}/feedback",
+        json={"recipe_id": recipe["id"], "overall_rating": 5, "taste_rating": 4, "would_make_again": "yes", "good_leftovers": True},
+    )
+    updated = client.get(f"/meals/recipes/{recipe['id']}").json()["recipe"]
+
+    assert feedback.status_code == 201
+    assert updated["average_overall_rating"] == 5
+    assert updated["would_make_again_score"] == 1
+
+
+def test_recommendation_score_favors_highly_rated_and_penalizes_do_not_suggest(client: TestClient) -> None:
+    good = client.post("/meals/recipes", json={"title": "Excellent bowl", "servings": 2, "meal_type": "dinner"}).json()
+    skipped = client.post("/meals/recipes", json={"title": "Do not suggest bowl", "servings": 2, "meal_type": "dinner", "do_not_suggest": True}).json()
+    client.post(f"/meals/recipes/{good['id']}/feedback", json={"recipe_id": good["id"], "overall_rating": 5, "would_make_again": "yes"})
+    response = client.post("/meals/recommendations/generate", json={"meal_type": "dinner", "limit": 5, "exploration_ratio": 0.25})
+    recommendations = client.get("/meals/recommendations").json()
+
+    assert response.status_code == 201
+    assert any(item["recipe_id"] == good["id"] for item in recommendations)
+    assert all(item["recipe_id"] != skipped["id"] for item in recommendations)
+
+
+def test_meal_plan_generator_uses_recommendation_scores(client: TestClient) -> None:
+    good = client.post("/meals/recipes", json={"title": "Top dinner", "servings": 2, "meal_type": "dinner"}).json()
+    client.post("/meals/recipes", json={"title": "Plain dinner", "servings": 2, "meal_type": "dinner"}).json()
+    client.post(f"/meals/recipes/{good['id']}/feedback", json={"recipe_id": good["id"], "overall_rating": 5, "would_make_again": "yes"})
+    plan = client.post(
+        "/meals/plans/generate",
+        json={"week_start_date": date.today().isoformat(), "breakfasts": 0, "lunches": 0, "dinners": 1, "snacks": 0},
+    ).json()
+    detail = client.get(f"/meals/plans/{plan['id']}").json()
+
+    assert detail["entries"][0]["recipe_id"] == good["id"]

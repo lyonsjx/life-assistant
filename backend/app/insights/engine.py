@@ -43,6 +43,9 @@ from ..models import (
     MealPlanEntry,
     MealPlan,
     PantryItem,
+    Recipe,
+    RecipeIngredient,
+    RecipeSiteImportRun,
     ReviewItem,
     RunLog,
     RunningWorkout,
@@ -473,6 +476,50 @@ def rule_low_pantry_staples(session: Session, start: date, end: date) -> list[In
     return []
 
 
+def rule_recipe_site_import_failed(session: Session, start: date, end: date) -> list[InsightPayload]:
+    failed_runs = list(session.exec(select(RecipeSiteImportRun).where(RecipeSiteImportRun.status.in_(["failed", "needs_review"])).order_by(RecipeSiteImportRun.created_at.desc()).limit(5)).all())
+    return [
+        InsightPayload(
+            rule_key="recipe_site_import_failed",
+            title=f"Recipe site import needs review: {run.normalized_domain}",
+            description=run.error_message or "A site-wide recipe import could not complete cleanly.",
+            insight_type="warning",
+            source_module="meals",
+            severity="medium",
+            related_object_id=run.id,
+            action_url="/meals/imports",
+            context={"status": run.status, "source_url": run.source_url},
+            create_review=True,
+        )
+        for run in failed_runs
+        if run.id is not None
+    ]
+
+
+def rule_imported_recipe_missing_ingredients(session: Session, start: date, end: date) -> list[InsightPayload]:
+    payloads: list[InsightPayload] = []
+    imported = list(session.exec(select(Recipe).where(Recipe.source_type.in_(["url_import", "site_import"]), Recipe.active == True).order_by(Recipe.created_at.desc()).limit(50)).all())  # noqa: E712
+    for recipe in imported:
+        if recipe.id is None:
+            continue
+        ingredients = list(session.exec(select(RecipeIngredient).where(RecipeIngredient.recipe_id == recipe.id).limit(1)).all())
+        if not ingredients:
+            payloads.append(
+                InsightPayload(
+                    rule_key="imported_recipe_missing_ingredients",
+                    title=f"Imported recipe needs ingredients: {recipe.title}",
+                    description="This imported recipe has no ingredient rows, so grocery lists will miss it until it is reviewed.",
+                    insight_type="missing_data",
+                    source_module="meals",
+                    severity="low",
+                    related_object_id=recipe.id,
+                    action_url="/meals",
+                    context={"recipe": recipe.title, "source_url": recipe.source_url},
+                )
+            )
+    return payloads
+
+
 def rule_stale_finance_import(session: Session, start: date, end: date) -> list[InsightPayload]:
     cutoff = utc_now() - timedelta(days=7)
     expected = ["TD Chequing", "TD Infinite Visa", "TD USD Visa", "American Express"]
@@ -752,6 +799,8 @@ RULE_FUNCTIONS: dict[str, RuleFunction] = {
     "meal_plan_without_grocery_list": rule_meal_plan_without_grocery_list,
     "grocery_list_without_trip": rule_grocery_list_without_trip,
     "low_pantry_staples": rule_low_pantry_staples,
+    "recipe_site_import_failed": rule_recipe_site_import_failed,
+    "imported_recipe_missing_ingredients": rule_imported_recipe_missing_ingredients,
     "stale_finance_import": rule_stale_finance_import,
     "failed_finance_imports": rule_failed_finance_imports,
     "old_transactions_needing_review": rule_old_transactions_needing_review,

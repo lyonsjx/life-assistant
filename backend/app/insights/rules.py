@@ -20,6 +20,8 @@ DEFAULT_INSIGHT_RULES: list[InsightRuleCreate] = [
     InsightRuleCreate(key="meal_plan_without_grocery_list", name="Meal plan without grocery list", source_module="meals", severity="medium", cooldown_days=2),
     InsightRuleCreate(key="grocery_list_without_trip", name="Grocery list without shopping trip", source_module="meals", severity="low", cooldown_days=2),
     InsightRuleCreate(key="low_pantry_staples", name="Low pantry staples", source_module="meals", severity="low", cooldown_days=2),
+    InsightRuleCreate(key="recipe_site_import_failed", name="Recipe site import failed", source_module="meals", severity="medium", cooldown_days=1),
+    InsightRuleCreate(key="imported_recipe_missing_ingredients", name="Imported recipe missing ingredients", source_module="meals", severity="low", cooldown_days=3),
     InsightRuleCreate(key="stale_finance_import", name="Stale finance import", source_module="finance", severity="high", cooldown_days=2),
     InsightRuleCreate(key="failed_finance_imports", name="Failed finance imports", source_module="finance", severity="high", cooldown_days=1),
     InsightRuleCreate(key="old_transactions_needing_review", name="Old finance rows needing review", source_module="finance", severity="medium", cooldown_days=2),

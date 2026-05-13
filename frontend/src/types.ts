@@ -1726,7 +1726,10 @@ export type Recipe = {
   description: string | null;
   source_type: string;
   source_url: string | null;
+  canonical_url: string | null;
+  source_domain: string | null;
   source_site_name: string | null;
+  source_import_run_id: number | null;
   image_url: string | null;
   servings: number;
   prep_minutes: number | null;
@@ -1746,6 +1749,25 @@ export type Recipe = {
   notes: string | null;
   favorite: boolean;
   active: boolean;
+  user_status: string;
+  times_planned: number;
+  times_made: number;
+  times_skipped: number;
+  last_planned_at: string | null;
+  last_made_at: string | null;
+  last_skipped_at: string | null;
+  average_overall_rating: number | null;
+  average_taste_rating: number | null;
+  average_ease_rating: number | null;
+  average_satiety_rating: number | null;
+  average_meal_prep_rating: number | null;
+  average_cost_rating: number | null;
+  would_make_again_score: number | null;
+  recommendation_score: number;
+  do_not_suggest: boolean;
+  needs_modification: boolean;
+  user_notes: string | null;
+  imported_at: string | null;
   created_at: string;
   updated_at: string | null;
 };
@@ -1823,6 +1845,11 @@ export type MealPlanEntry = {
   leftovers_expected: boolean;
   status: string;
   notes: string | null;
+  feedback_id: number | null;
+  was_made: boolean;
+  was_skipped: boolean;
+  made_at: string | null;
+  skipped_at: string | null;
   created_at: string;
   updated_at: string | null;
 };
@@ -1976,6 +2003,130 @@ export type RecipeImportDetail = {
   raw: RecipeImportRaw | null;
 };
 
+export type RecipeSiteImportRun = {
+  id: number;
+  source_url: string;
+  normalized_domain: string;
+  status: string;
+  discovery_method: string;
+  robots_checked: boolean;
+  robots_allowed: boolean;
+  sitemap_urls_found: number;
+  candidate_urls_found: number;
+  recipe_urls_found: number;
+  recipes_imported: number;
+  recipes_skipped_duplicate: number;
+  recipes_failed: number;
+  max_pages: number;
+  crawl_delay_seconds: number;
+  error_message: string | null;
+  review_item_id: number | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+  updated_at: string | null;
+};
+
+export type RecipeSiteImportCreateRequest = {
+  source_url: string;
+  max_pages?: number | null;
+  crawl_delay_seconds?: number | null;
+  discovery_method?: string | null;
+  sitemap_only?: boolean;
+};
+
+export type RecipeSiteCandidateUrl = {
+  id: number;
+  import_run_id: number;
+  url: string;
+  normalized_url: string;
+  status: string;
+  discovery_source: string;
+  title: string | null;
+  canonical_url: string | null;
+  recipe_title: string | null;
+  confidence_score: number | null;
+  parser_name: string | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string | null;
+};
+
+export type RecipeBulkImportItem = {
+  id: number;
+  import_run_id: number;
+  candidate_url_id: number | null;
+  recipe_id: number | null;
+  status: string;
+  parsed_title: string | null;
+  parsed_servings: number | null;
+  parsed_time_minutes: number | null;
+  parsed_image_url: string | null;
+  parsed_ingredients_json: string | null;
+  parsed_instructions_json: string | null;
+  parsed_nutrition_json: string | null;
+  raw_metadata_json: string | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string | null;
+};
+
+export type RecipeFeedback = {
+  id: number;
+  recipe_id: number;
+  meal_plan_entry_id: number | null;
+  date_made: string | null;
+  overall_rating: number | null;
+  taste_rating: number | null;
+  ease_rating: number | null;
+  satiety_rating: number | null;
+  meal_prep_rating: number | null;
+  cost_rating: number | null;
+  would_make_again: string | null;
+  good_leftovers: boolean | null;
+  too_much_effort: boolean | null;
+  would_modify: boolean | null;
+  modification_notes: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string | null;
+};
+
+export type NewRecipeFeedback = Omit<RecipeFeedback, "id" | "created_at" | "updated_at">;
+export type RecipeFeedbackUpdate = Partial<Omit<NewRecipeFeedback, "recipe_id" | "meal_plan_entry_id">>;
+
+export type RecipeRecommendationRun = {
+  id: number;
+  week_start_date: string | null;
+  status: string;
+  candidate_count: number;
+  recommended_count: number;
+  filters_json: string | null;
+  created_at: string;
+  updated_at: string | null;
+};
+
+export type RecipeRecommendation = {
+  id: number;
+  recommendation_run_id: number;
+  recipe_id: number;
+  meal_type: string | null;
+  recommendation_score: number;
+  reason_json: string | null;
+  status: string;
+  created_at: string;
+  updated_at: string | null;
+};
+
+export type RecipeRecommendationGenerateRequest = {
+  week_start_date?: string | null;
+  meal_type?: string | null;
+  max_cooking_time?: number | null;
+  include_untried_recipes?: boolean;
+  exploration_ratio?: number;
+  limit?: number;
+};
+
 export type MealPlanGenerateRequest = {
   week_start_date: string;
   breakfasts?: number;
@@ -1988,6 +2139,7 @@ export type MealPlanGenerateRequest = {
   vegetarian?: boolean;
   max_cooking_time?: number | null;
   avoid_repeated_recipes?: boolean;
+  exploration_ratio?: number;
 };
 
 export type GroceryListGenerateRequest = {

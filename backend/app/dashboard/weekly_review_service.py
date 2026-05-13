@@ -238,8 +238,8 @@ def get_weekly_review_dashboard(session: Session, week_start: date) -> Dashboard
     ]
     meals_summary = {
         "planned": len(meal_entries),
-        "cooked": len([entry for entry in meal_entries if entry.status == "cooked"]),
-        "skipped": len([entry for entry in meal_entries if entry.status == "skipped"]),
+        "cooked": len([entry for entry in meal_entries if entry.status in {"cooked", "made"} or entry.was_made]),
+        "skipped": len([entry for entry in meal_entries if entry.status == "skipped" or entry.was_skipped]),
         "next_week_has_meal_plan": next_week_plan is not None,
         "next_week_has_grocery_list": next_week_grocery is not None,
         "grocery_shopping_requested_or_scheduled": any(trip.schedule_request_id or trip.planner_time_block_id for trip in next_week_shopping_trips)

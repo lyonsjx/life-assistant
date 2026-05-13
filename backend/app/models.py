@@ -1667,7 +1667,10 @@ class RecipeBase(SQLModel):
     description: str | None = Field(default=None, max_length=2000)
     source_type: str = Field(default="manual", max_length=40)
     source_url: str | None = Field(default=None, max_length=1000)
+    canonical_url: str | None = Field(default=None, max_length=1000)
+    source_domain: str | None = Field(default=None, max_length=240, index=True)
     source_site_name: str | None = Field(default=None, max_length=200)
+    source_import_run_id: int | None = Field(default=None, foreign_key="recipesiteimportrun.id")
     image_url: str | None = Field(default=None, max_length=1000)
     servings: float = Field(default=1, gt=0)
     prep_minutes: int | None = Field(default=None, ge=0)
@@ -1687,6 +1690,25 @@ class RecipeBase(SQLModel):
     notes: str | None = Field(default=None, max_length=4000)
     favorite: bool = False
     active: bool = True
+    user_status: str = Field(default="imported", max_length=40, index=True)
+    times_planned: int = Field(default=0, ge=0)
+    times_made: int = Field(default=0, ge=0)
+    times_skipped: int = Field(default=0, ge=0)
+    last_planned_at: datetime | None = None
+    last_made_at: datetime | None = None
+    last_skipped_at: datetime | None = None
+    average_overall_rating: float | None = Field(default=None, ge=0, le=5)
+    average_taste_rating: float | None = Field(default=None, ge=0, le=5)
+    average_ease_rating: float | None = Field(default=None, ge=0, le=5)
+    average_satiety_rating: float | None = Field(default=None, ge=0, le=5)
+    average_meal_prep_rating: float | None = Field(default=None, ge=0, le=5)
+    average_cost_rating: float | None = Field(default=None, ge=0, le=5)
+    would_make_again_score: float | None = Field(default=None, ge=0, le=1)
+    recommendation_score: float = Field(default=0, ge=0)
+    do_not_suggest: bool = False
+    needs_modification: bool = False
+    user_notes: str | None = Field(default=None, max_length=4000)
+    imported_at: datetime | None = None
 
 
 class Recipe(RecipeBase, table=True):
@@ -1710,7 +1732,10 @@ class RecipeUpdate(SQLModel):
     description: str | None = Field(default=None, max_length=2000)
     source_type: str | None = Field(default=None, max_length=40)
     source_url: str | None = Field(default=None, max_length=1000)
+    canonical_url: str | None = Field(default=None, max_length=1000)
+    source_domain: str | None = Field(default=None, max_length=240)
     source_site_name: str | None = Field(default=None, max_length=200)
+    source_import_run_id: int | None = None
     image_url: str | None = Field(default=None, max_length=1000)
     servings: float | None = Field(default=None, gt=0)
     prep_minutes: int | None = Field(default=None, ge=0)
@@ -1730,6 +1755,10 @@ class RecipeUpdate(SQLModel):
     notes: str | None = Field(default=None, max_length=4000)
     favorite: bool | None = None
     active: bool | None = None
+    user_status: str | None = Field(default=None, max_length=40)
+    do_not_suggest: bool | None = None
+    needs_modification: bool | None = None
+    user_notes: str | None = Field(default=None, max_length=4000)
 
 
 class RecipeIngredientBase(SQLModel):
@@ -1871,6 +1900,11 @@ class MealPlanEntryBase(SQLModel):
     leftovers_expected: bool = False
     status: str = Field(default="planned", max_length=40)
     notes: str | None = Field(default=None, max_length=1000)
+    feedback_id: int | None = Field(default=None, foreign_key="recipefeedback.id")
+    was_made: bool = False
+    was_skipped: bool = False
+    made_at: datetime | None = None
+    skipped_at: datetime | None = None
 
 
 class MealPlanEntry(MealPlanEntryBase, table=True):
@@ -1897,6 +1931,11 @@ class MealPlanEntryUpdate(SQLModel):
     leftovers_expected: bool | None = None
     status: str | None = Field(default=None, max_length=40)
     notes: str | None = Field(default=None, max_length=1000)
+    feedback_id: int | None = None
+    was_made: bool | None = None
+    was_skipped: bool | None = None
+    made_at: datetime | None = None
+    skipped_at: datetime | None = None
 
 
 class MealPlanDetail(SQLModel):
@@ -2180,6 +2219,210 @@ class RecipeImportUrlRequest(SQLModel):
     source_url: str = Field(min_length=1, max_length=1000)
 
 
+class RecipeSiteImportRunBase(SQLModel):
+    source_url: str = Field(max_length=1000)
+    normalized_domain: str = Field(max_length=240, index=True)
+    status: str = Field(default="pending", max_length=40, index=True)
+    discovery_method: str = Field(default="sitemap", max_length=60)
+    robots_checked: bool = False
+    robots_allowed: bool = True
+    sitemap_urls_found: int = 0
+    candidate_urls_found: int = 0
+    recipe_urls_found: int = 0
+    recipes_imported: int = 0
+    recipes_skipped_duplicate: int = 0
+    recipes_failed: int = 0
+    max_pages: int = Field(default=50, ge=1, le=250)
+    crawl_delay_seconds: float = Field(default=1.5, ge=0, le=30)
+    error_message: str | None = Field(default=None, max_length=4000)
+    review_item_id: int | None = Field(default=None, foreign_key="reviewitem.id")
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+class RecipeSiteImportRun(RecipeSiteImportRunBase, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    created_at: datetime = Field(default_factory=utc_now, nullable=False)
+    updated_at: datetime | None = None
+
+
+class RecipeSiteImportRunRead(RecipeSiteImportRunBase):
+    id: int
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class RecipeSiteImportCreateRequest(SQLModel):
+    source_url: str = Field(min_length=1, max_length=1000)
+    max_pages: int | None = Field(default=None, ge=1, le=250)
+    crawl_delay_seconds: float | None = Field(default=None, ge=0, le=30)
+    discovery_method: str | None = Field(default=None, max_length=60)
+    sitemap_only: bool = False
+
+
+class RecipeSiteCandidateUrlBase(SQLModel):
+    import_run_id: int = Field(foreign_key="recipesiteimportrun.id", index=True)
+    url: str = Field(max_length=1000)
+    normalized_url: str = Field(max_length=1000, index=True)
+    status: str = Field(default="discovered", max_length=40, index=True)
+    discovery_source: str = Field(default="sitemap", max_length=60)
+    title: str | None = Field(default=None, max_length=240)
+    canonical_url: str | None = Field(default=None, max_length=1000)
+    recipe_title: str | None = Field(default=None, max_length=240)
+    confidence_score: float | None = Field(default=None, ge=0, le=1)
+    parser_name: str | None = Field(default=None, max_length=120)
+    error_message: str | None = Field(default=None, max_length=4000)
+
+
+class RecipeSiteCandidateUrl(RecipeSiteCandidateUrlBase, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    created_at: datetime = Field(default_factory=utc_now, nullable=False)
+    updated_at: datetime | None = None
+
+
+class RecipeSiteCandidateUrlRead(RecipeSiteCandidateUrlBase):
+    id: int
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class RecipeBulkImportItemBase(SQLModel):
+    import_run_id: int = Field(foreign_key="recipesiteimportrun.id", index=True)
+    candidate_url_id: int | None = Field(default=None, foreign_key="recipesitecandidateurl.id", index=True)
+    recipe_id: int | None = Field(default=None, foreign_key="recipe.id")
+    status: str = Field(default="pending", max_length=40, index=True)
+    parsed_title: str | None = Field(default=None, max_length=240)
+    parsed_servings: float | None = None
+    parsed_time_minutes: int | None = None
+    parsed_image_url: str | None = Field(default=None, max_length=1000)
+    parsed_ingredients_json: str | None = None
+    parsed_instructions_json: str | None = None
+    parsed_nutrition_json: str | None = None
+    raw_metadata_json: str | None = None
+    error_message: str | None = Field(default=None, max_length=4000)
+
+
+class RecipeBulkImportItem(RecipeBulkImportItemBase, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    created_at: datetime = Field(default_factory=utc_now, nullable=False)
+    updated_at: datetime | None = None
+
+
+class RecipeBulkImportItemRead(RecipeBulkImportItemBase):
+    id: int
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class RecipeSiteImportSelectedRequest(SQLModel):
+    candidate_ids: list[int] = Field(default_factory=list)
+    item_ids: list[int] = Field(default_factory=list)
+
+
+class RecipeFeedbackBase(SQLModel):
+    recipe_id: int = Field(foreign_key="recipe.id", index=True)
+    meal_plan_entry_id: int | None = Field(default=None, foreign_key="mealplanentry.id", index=True)
+    date_made: Date | None = None
+    overall_rating: int | None = Field(default=None, ge=1, le=5)
+    taste_rating: int | None = Field(default=None, ge=1, le=5)
+    ease_rating: int | None = Field(default=None, ge=1, le=5)
+    satiety_rating: int | None = Field(default=None, ge=1, le=5)
+    meal_prep_rating: int | None = Field(default=None, ge=1, le=5)
+    cost_rating: int | None = Field(default=None, ge=1, le=5)
+    would_make_again: str | None = Field(default=None, max_length=20)
+    good_leftovers: bool | None = None
+    too_much_effort: bool | None = None
+    would_modify: bool | None = None
+    modification_notes: str | None = Field(default=None, max_length=2000)
+    notes: str | None = Field(default=None, max_length=3000)
+
+
+class RecipeFeedback(RecipeFeedbackBase, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    created_at: datetime = Field(default_factory=utc_now, nullable=False)
+    updated_at: datetime | None = None
+
+
+class RecipeFeedbackCreate(RecipeFeedbackBase):
+    pass
+
+
+class RecipeFeedbackRead(RecipeFeedbackBase):
+    id: int
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class RecipeFeedbackUpdate(SQLModel):
+    date_made: Date | None = None
+    overall_rating: int | None = Field(default=None, ge=1, le=5)
+    taste_rating: int | None = Field(default=None, ge=1, le=5)
+    ease_rating: int | None = Field(default=None, ge=1, le=5)
+    satiety_rating: int | None = Field(default=None, ge=1, le=5)
+    meal_prep_rating: int | None = Field(default=None, ge=1, le=5)
+    cost_rating: int | None = Field(default=None, ge=1, le=5)
+    would_make_again: str | None = Field(default=None, max_length=20)
+    good_leftovers: bool | None = None
+    too_much_effort: bool | None = None
+    would_modify: bool | None = None
+    modification_notes: str | None = Field(default=None, max_length=2000)
+    notes: str | None = Field(default=None, max_length=3000)
+
+
+class MealPlanEntryFeedbackRequest(SQLModel):
+    feedback: RecipeFeedbackCreate | None = None
+
+
+class RecipeRecommendationRunBase(SQLModel):
+    week_start_date: Date | None = None
+    status: str = Field(default="pending", max_length=40)
+    candidate_count: int = 0
+    recommended_count: int = 0
+    filters_json: str | None = None
+
+
+class RecipeRecommendationRun(RecipeRecommendationRunBase, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    created_at: datetime = Field(default_factory=utc_now, nullable=False)
+    updated_at: datetime | None = None
+
+
+class RecipeRecommendationRunRead(RecipeRecommendationRunBase):
+    id: int
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class RecipeRecommendationBase(SQLModel):
+    recommendation_run_id: int = Field(foreign_key="reciperecommendationrun.id", index=True)
+    recipe_id: int = Field(foreign_key="recipe.id", index=True)
+    meal_type: str | None = Field(default=None, max_length=40)
+    recommendation_score: float = 0
+    reason_json: str | None = None
+    status: str = Field(default="suggested", max_length=40)
+
+
+class RecipeRecommendation(RecipeRecommendationBase, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    created_at: datetime = Field(default_factory=utc_now, nullable=False)
+    updated_at: datetime | None = None
+
+
+class RecipeRecommendationRead(RecipeRecommendationBase):
+    id: int
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class RecipeRecommendationGenerateRequest(SQLModel):
+    week_start_date: Date | None = None
+    meal_type: str | None = Field(default=None, max_length=40)
+    max_cooking_time: int | None = Field(default=None, ge=1)
+    include_untried_recipes: bool = True
+    exploration_ratio: float = Field(default=0.25, ge=0, le=1)
+    limit: int = Field(default=12, ge=1, le=50)
+
+
 class MealPlanGenerateRequest(SQLModel):
     week_start_date: Date
     breakfasts: int = Field(default=2, ge=0, le=14)
@@ -2192,6 +2435,7 @@ class MealPlanGenerateRequest(SQLModel):
     vegetarian: bool = False
     max_cooking_time: int | None = Field(default=None, ge=1)
     avoid_repeated_recipes: bool = True
+    exploration_ratio: float = Field(default=0.25, ge=0, le=1)
 
 
 class GroceryListGenerateRequest(SQLModel):

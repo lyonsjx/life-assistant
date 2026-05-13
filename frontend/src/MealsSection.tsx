@@ -26,8 +26,10 @@ import {
   createMealPrepSession,
   createPantryItem,
   createRecipe,
+  createRecipeFeedback,
   createRecipeIngredient,
   createRecipeInstruction,
+  createRecipeSiteImport,
   createRecipeTag,
   createShoppingTrip,
   deleteGroceryListItem,
@@ -37,8 +39,11 @@ import {
   deleteRecipeIngredient,
   deleteRecipeInstruction,
   duplicateMealPlan,
+  discoverRecipeSiteImport,
+  dismissRecipeRecommendation,
   generateGroceryList,
   generateMealPlan,
+  generateRecipeRecommendations,
   getGroceryList,
   getGroceryLists,
   getGroceryStores,
@@ -50,13 +55,25 @@ import {
   getMealsDashboard,
   getPantryItems,
   getRecipe,
+  getRecipeFeedback,
   getRecipeImport,
   getRecipeImports,
+  getRecipeRecommendations,
+  getRecipeSiteImportCandidates,
+  getRecipeSiteImportItems,
+  getRecipeSiteImports,
   getRecipeTags,
   getRecipes,
   getShoppingTrips,
   importRecipeUrl,
+  importSelectedSiteRecipes,
+  markMealPlanEntryMade,
+  markMealPlanEntrySkipped,
   markGroceryListCompleted,
+  markRecipeDoNotSuggest,
+  markRecipeFavorite,
+  markRecipeNeedsModification,
+  parseRecipeSiteImportPreviews,
   rejectRecipeImport,
   requestMealPrepSchedule,
   requestShoppingTripSchedule,
@@ -95,9 +112,14 @@ import type {
   NewShoppingTrip,
   PantryItem,
   Recipe,
+  RecipeBulkImportItem,
   RecipeDetail,
+  RecipeFeedback,
   RecipeImportDetail,
   RecipeImportRun,
+  RecipeRecommendation,
+  RecipeSiteCandidateUrl,
+  RecipeSiteImportRun,
   RecipeTag,
   ShoppingTrip,
 } from "./types";
@@ -161,7 +183,10 @@ const initialRecipe: NewRecipe = {
   description: "",
   source_type: "manual",
   source_url: null,
+  canonical_url: null,
+  source_domain: null,
   source_site_name: null,
+  source_import_run_id: null,
   image_url: null,
   servings: 2,
   prep_minutes: null,
@@ -181,6 +206,25 @@ const initialRecipe: NewRecipe = {
   notes: "",
   favorite: false,
   active: true,
+  user_status: "imported",
+  times_planned: 0,
+  times_made: 0,
+  times_skipped: 0,
+  last_planned_at: null,
+  last_made_at: null,
+  last_skipped_at: null,
+  average_overall_rating: null,
+  average_taste_rating: null,
+  average_ease_rating: null,
+  average_satiety_rating: null,
+  average_meal_prep_rating: null,
+  average_cost_rating: null,
+  would_make_again_score: null,
+  recommendation_score: 0,
+  do_not_suggest: false,
+  needs_modification: false,
+  user_notes: null,
+  imported_at: null,
 };
 
 const initialPlan: NewMealPlan = {
@@ -199,6 +243,11 @@ const initialEntry: NewMealPlanEntry = {
   leftovers_expected: false,
   status: "planned",
   notes: "",
+  feedback_id: null,
+  was_made: false,
+  was_skipped: false,
+  made_at: null,
+  skipped_at: null,
 };
 
 const initialPantryItem: NewPantryItem = {
@@ -305,6 +354,15 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [mealPrepSessions, setMealPrepSessions] = useState<MealPrepSession[]>([]);
   const [imports, setImports] = useState<RecipeImportRun[]>([]);
   const [selectedImport, setSelectedImport] = useState<RecipeImportDetail | null>(null);
+  const [siteImports, setSiteImports] = useState<RecipeSiteImportRun[]>([]);
+  const [selectedSiteImportId, setSelectedSiteImportId] = useState<number | null>(null);
+  const [siteCandidates, setSiteCandidates] = useState<RecipeSiteCandidateUrl[]>([]);
+  const [bulkItems, setBulkItems] = useState<RecipeBulkImportItem[]>([]);
+  const [selectedBulkItemIds, setSelectedBulkItemIds] = useState<number[]>([]);
+  const [siteImportForm, setSiteImportForm] = useState({ source_url: "", max_pages: 50, crawl_delay_seconds: 1.5, sitemap_only: true });
+  const [recommendations, setRecommendations] = useState<RecipeRecommendation[]>([]);
+  const [recipeFeedback, setRecipeFeedback] = useState<Record<number, RecipeFeedback[]>>({});
+  const [feedbackDrafts, setFeedbackDrafts] = useState<Record<number, { overall_rating: string; would_make_again: string; notes: string }>>({});
   const [recipeForm, setRecipeForm] = useState<NewRecipe>(initialRecipe);
   const [ingredientLines, setIngredientLines] = useState("");
   const [instructionLines, setInstructionLines] = useState("");
@@ -358,7 +416,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     setError(null);
 
     try {
-      const [summary, recipeList, tagList, categoryList, planList, groceryListList, pantryList, lowStockList, storeList, tripList, prepList, importList] =
+      const [summary, recipeList, tagList, categoryList, planList, groceryListList, pantryList, lowStockList, storeList, tripList, prepList, importList, siteImportList, recommendationList] =
         await Promise.all([
           getMealsDashboard(weekStart()),
           getRecipes(),
@@ -372,6 +430,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
           getShoppingTrips(),
           getMealPrepSessions(),
           getRecipeImports(),
+          getRecipeSiteImports(),
+          getRecipeRecommendations(),
         ]);
 
       const detailPairs = await Promise.all(
@@ -408,6 +468,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setShoppingTrips(tripList);
       setMealPrepSessions(prepList);
       setImports(importList);
+      setSiteImports(siteImportList);
+      setRecommendations(recommendationList);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to load meals data");
     } finally {
@@ -482,6 +544,12 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     setSelectedRecipeId(recipeId);
     const detail = await getRecipe(recipeId);
     setSelectedRecipe(detail);
+    try {
+      const feedback = await getRecipeFeedback(recipeId);
+      setRecipeFeedback((current) => ({ ...current, [recipeId]: feedback }));
+    } catch {
+      // Feedback is helpful but should not block opening a recipe.
+    }
   }
 
   async function selectPlan(planId: number) {
@@ -668,6 +736,107 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await loadMeals();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to reject import");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function refreshSiteImport(runId: number) {
+    const [candidates, items] = await Promise.all([getRecipeSiteImportCandidates(runId), getRecipeSiteImportItems(runId)]);
+    setSelectedSiteImportId(runId);
+    setSiteCandidates(candidates);
+    setBulkItems(items);
+    setSelectedBulkItemIds(items.filter((item) => item.status === "previewed").map((item) => item.id));
+  }
+
+  async function runSiteImport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!siteImportForm.source_url.trim()) return;
+    setIsSaving(true);
+    setError(null);
+    try {
+      let run = await createRecipeSiteImport({
+        source_url: siteImportForm.source_url.trim(),
+        max_pages: siteImportForm.max_pages,
+        crawl_delay_seconds: siteImportForm.crawl_delay_seconds,
+        discovery_method: siteImportForm.sitemap_only ? "sitemap" : "mixed",
+        sitemap_only: siteImportForm.sitemap_only,
+      });
+      run = await discoverRecipeSiteImport(run.id, siteImportForm.sitemap_only);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+      await refreshSiteImport(run.id);
+      setSiteImportForm({ ...siteImportForm, source_url: "" });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to discover recipes from site");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function parseSelectedSitePreviews(runId: number) {
+    setIsSaving(true);
+    try {
+      await parseRecipeSiteImportPreviews(runId);
+      await refreshSiteImport(runId);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to parse recipe previews");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function importSelectedBulkRecipes(runId: number) {
+    setIsSaving(true);
+    try {
+      await importSelectedSiteRecipes(runId, { item_ids: selectedBulkItemIds });
+      await refreshSiteImport(runId);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to import selected recipes");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function runRecipeRecommendations() {
+    setIsSaving(true);
+    try {
+      await generateRecipeRecommendations({ week_start_date: generatorForm.week_start_date, exploration_ratio: 0.25, limit: 12 });
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to generate recipe suggestions");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveRecipeFeedback(recipeId: number, entryId?: number) {
+    const draft = feedbackDrafts[entryId ?? recipeId] ?? { overall_rating: "", would_make_again: "maybe", notes: "" };
+    setIsSaving(true);
+    try {
+      await createRecipeFeedback(recipeId, {
+        recipe_id: recipeId,
+        meal_plan_entry_id: entryId ?? null,
+        date_made: localDate(),
+        overall_rating: draft.overall_rating ? Number(draft.overall_rating) : null,
+        taste_rating: null,
+        ease_rating: null,
+        satiety_rating: null,
+        meal_prep_rating: null,
+        cost_rating: null,
+        would_make_again: draft.would_make_again,
+        good_leftovers: null,
+        too_much_effort: null,
+        would_modify: null,
+        modification_notes: null,
+        notes: draft.notes || null,
+      });
+      setFeedbackDrafts((current) => ({ ...current, [entryId ?? recipeId]: { overall_rating: "", would_make_again: "maybe", notes: "" } }));
+      await loadMeals(selectedPlanId, selectedGroceryListId, recipeId);
+      await selectRecipe(recipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save recipe feedback");
     } finally {
       setIsSaving(false);
     }
@@ -1048,7 +1217,13 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 entries={dashboard?.todays_meals ?? []}
                 recipeName={recipeName}
                 empty="No meals planned today."
-                onStatus={(entry, status) => patchMealEntry(entry.id, { status })}
+                onStatus={(entry, status) =>
+                  status === "cooked"
+                    ? markMealPlanEntryMade(entry.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId))
+                    : status === "skipped"
+                      ? markMealPlanEntrySkipped(entry.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId))
+                      : patchMealEntry(entry.id, { status })
+                }
               />
             </Panel>
             <Panel title="This Week's Meal Plan">
@@ -1100,8 +1275,29 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
               />
             </Panel>
             <Panel title="Recipe Ideas">
-              <div className="rounded-md border border-dashed border-stone-300 bg-stone-50 p-4 text-sm text-stone-600">
-                AI recipe generation will be added later. For now, use manual recipes, favorites, tags, and URL imports.
+              <div className="grid gap-3">
+                <button type="button" className={secondaryButtonClass} onClick={runRecipeRecommendations} disabled={isSaving}>
+                  Generate suggestions
+                </button>
+                <SimpleList
+                  empty="No suggestions generated yet."
+                  rows={recommendations.slice(0, 5).map((recommendation) => {
+                    const recipe = recipes.find((item) => item.id === recommendation.recipe_id);
+                    const reasons = recommendation.reason_json ? JSON.parse(recommendation.reason_json) : null;
+                    return {
+                      key: String(recommendation.id),
+                      title: recipe?.title ?? `Recipe ${recommendation.recipe_id}`,
+                      meta: `${Math.round(recommendation.recommendation_score)} score${reasons?.positive?.length ? ` - ${reasons.positive.slice(0, 2).join(", ")}` : ""}`,
+                      actionLabel: "Open",
+                      action: () => {
+                        setView("recipes");
+                        void selectRecipe(recommendation.recipe_id);
+                      },
+                      secondaryActionLabel: "Dismiss",
+                      secondaryAction: () => dismissRecipeRecommendation(recommendation.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId)),
+                    };
+                  })}
+                />
               </div>
             </Panel>
           </div>
@@ -1242,6 +1438,9 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                         <Pill>{recipe.protein_grams ?? 0}g protein</Pill>
                         <Pill>{recipe.fiber_grams ?? 0}g fiber</Pill>
                         <Pill>{recipe.calories_per_serving ?? "?"} cal</Pill>
+                        <Pill>{recipe.user_status}</Pill>
+                        {recipe.average_overall_rating ? <Pill>{recipe.average_overall_rating}/5</Pill> : null}
+                        {recipe.do_not_suggest ? <Pill>do not suggest</Pill> : null}
                         {(recipeDetails[recipe.id]?.tags ?? []).slice(0, 3).map((tag) => (
                           <Pill key={tag.id}>{tag.name}</Pill>
                         ))}
@@ -1252,6 +1451,9 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                         </button>
                         <button type="button" className={secondaryButtonClass} onClick={() => beginRecipeEdit(recipe)}>
                           Edit
+                        </button>
+                        <button type="button" className={secondaryButtonClass} onClick={() => markRecipeDoNotSuggest(recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, recipe.id))}>
+                          Do not suggest
                         </button>
                         <button
                           type="button"
@@ -1288,6 +1490,13 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 onAddInstruction={() => saveInstruction(selectedRecipe.recipe.id)}
                 onDeleteInstruction={(instructionId) => deleteRecipeInstruction(instructionId).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
                 onUpdateInstruction={(instructionId, instructionText) => updateRecipeInstruction(instructionId, { instruction_text: instructionText }).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
+                feedback={recipeFeedback[selectedRecipe.recipe.id] ?? []}
+                feedbackDraft={feedbackDrafts[selectedRecipe.recipe.id] ?? { overall_rating: "", would_make_again: "maybe", notes: "" }}
+                onFeedbackDraft={(draft) => setFeedbackDrafts((current) => ({ ...current, [selectedRecipe.recipe.id]: draft }))}
+                onSaveFeedback={() => saveRecipeFeedback(selectedRecipe.recipe.id)}
+                onMarkFavorite={() => markRecipeFavorite(selectedRecipe.recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
+                onDoNotSuggest={() => markRecipeDoNotSuggest(selectedRecipe.recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
+                onNeedsModification={() => markRecipeNeedsModification(selectedRecipe.recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
                 onDeleteRecipe={() => deleteRecipe(selectedRecipe.recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, null))}
               />
             ) : null}
@@ -1395,7 +1604,18 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                               <p className="mt-1 text-xs text-stone-500">{entry.status} - {entry.servings_planned} serving{entry.servings_planned === 1 ? "" : "s"}</p>
                               <div className="mt-2 flex flex-wrap gap-1">
                                 {["cooked", "skipped", "moved"].map((status) => (
-                                  <button key={status} type="button" className="rounded border border-stone-300 px-2 py-1 text-xs capitalize" onClick={() => patchMealEntry(entry.id, { status })}>
+                                  <button
+                                    key={status}
+                                    type="button"
+                                    className="rounded border border-stone-300 px-2 py-1 text-xs capitalize"
+                                    onClick={() =>
+                                      status === "cooked"
+                                        ? markMealPlanEntryMade(entry.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId))
+                                        : status === "skipped"
+                                          ? markMealPlanEntrySkipped(entry.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId))
+                                          : patchMealEntry(entry.id, { status })
+                                    }
+                                  >
                                     {status}
                                   </button>
                                 ))}
@@ -1646,6 +1866,23 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
             </div>
           </Panel>
 
+          <Panel title="Recipe Site Import">
+            <form onSubmit={runSiteImport} className="grid gap-3">
+              <input className={inputClass} placeholder="https://example.com/recipes" value={siteImportForm.source_url} onChange={(event) => setSiteImportForm({ ...siteImportForm, source_url: event.target.value })} />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <NumberInput label="Max pages" value={siteImportForm.max_pages} onChange={(value) => setSiteImportForm({ ...siteImportForm, max_pages: value ?? 50 })} />
+                <NumberInput label="Crawl delay sec" value={siteImportForm.crawl_delay_seconds} onChange={(value) => setSiteImportForm({ ...siteImportForm, crawl_delay_seconds: value ?? 1.5 })} />
+              </div>
+              <Checkbox label="Sitemap only" checked={siteImportForm.sitemap_only} onChange={(checked) => setSiteImportForm({ ...siteImportForm, sitemap_only: checked })} />
+              <button type="submit" className={buttonClass} disabled={isSaving}>
+                Discover recipes
+              </button>
+            </form>
+            <div className="mt-5 rounded-md border border-stone-200 bg-stone-50 p-4 text-sm text-stone-600">
+              This uses robots.txt and sitemaps first, stays on the same domain, imports only pages with structured Recipe data, and previews everything before saving.
+            </div>
+          </Panel>
+
           <Panel title="Recipe Imports">
             <SimpleList
               empty="No recipe imports yet."
@@ -1658,6 +1895,67 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
               }))}
             />
           </Panel>
+
+          <Panel title="Site Import Runs">
+            <SimpleList
+              empty="No site imports yet."
+              rows={siteImports.map((run) => ({
+                key: String(run.id),
+                title: run.normalized_domain,
+                meta: `${run.status} - ${run.candidate_urls_found} candidates - ${run.recipes_imported} imported${run.error_message ? ` - ${run.error_message}` : ""}`,
+                actionLabel: "Open",
+                action: () => refreshSiteImport(run.id),
+                secondaryActionLabel: "Parse previews",
+                secondaryAction: () => parseSelectedSitePreviews(run.id),
+              }))}
+            />
+          </Panel>
+
+          {selectedSiteImportId ? (
+            <Panel title="Bulk Recipe Preview">
+              <div className="mb-4 flex flex-wrap gap-2">
+                <button type="button" className={secondaryButtonClass} onClick={() => parseSelectedSitePreviews(selectedSiteImportId)} disabled={isSaving}>
+                  Parse previews
+                </button>
+                <button type="button" className={buttonClass} onClick={() => importSelectedBulkRecipes(selectedSiteImportId)} disabled={isSaving || selectedBulkItemIds.length === 0}>
+                  Import selected ({selectedBulkItemIds.length})
+                </button>
+              </div>
+              {bulkItems.length === 0 ? (
+                <SimpleList
+                  empty="No previews parsed yet."
+                  rows={siteCandidates.slice(0, 12).map((candidate) => ({
+                    key: String(candidate.id),
+                    title: candidate.recipe_title ?? candidate.title ?? candidate.url,
+                    meta: `${candidate.status} - ${candidate.discovery_source}`,
+                  }))}
+                />
+              ) : (
+                <div className="grid gap-3">
+                  {bulkItems.map((item) => (
+                    <label key={item.id} className="flex gap-3 rounded-lg border border-stone-200 bg-stone-50 p-3">
+                      <input
+                        type="checkbox"
+                        className="mt-1 h-5 w-5"
+                        checked={selectedBulkItemIds.includes(item.id)}
+                        disabled={item.status === "duplicate" || item.status === "imported" || item.status === "failed"}
+                        onChange={(event) =>
+                          setSelectedBulkItemIds((current) => (event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id)))
+                        }
+                      />
+                      <span>
+                        <span className="block font-semibold text-slate-900">{item.parsed_title ?? `Import item ${item.id}`}</span>
+                        <span className="mt-1 block text-sm text-stone-500">
+                          {item.status} - {item.parsed_servings ?? "?"} servings - {item.parsed_time_minutes ?? "?"} min
+                          {item.error_message ? ` - ${item.error_message}` : ""}
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </Panel>
+          ) : null}
 
           {selectedImport ? (
             <Panel title="Import Review">
@@ -1750,6 +2048,13 @@ function RecipeDetailPanel({
   onAddInstruction,
   onDeleteInstruction,
   onUpdateInstruction,
+  feedback,
+  feedbackDraft,
+  onFeedbackDraft,
+  onSaveFeedback,
+  onMarkFavorite,
+  onDoNotSuggest,
+  onNeedsModification,
   onDeleteRecipe,
 }: {
   detail: RecipeDetail;
@@ -1768,6 +2073,13 @@ function RecipeDetailPanel({
   onAddInstruction: () => void;
   onDeleteInstruction: (instructionId: number) => void;
   onUpdateInstruction: (instructionId: number, instructionText: string) => void;
+  feedback: RecipeFeedback[];
+  feedbackDraft: { overall_rating: string; would_make_again: string; notes: string };
+  onFeedbackDraft: (draft: { overall_rating: string; would_make_again: string; notes: string }) => void;
+  onSaveFeedback: () => void;
+  onMarkFavorite: () => void;
+  onDoNotSuggest: () => void;
+  onNeedsModification: () => void;
   onDeleteRecipe: () => void;
 }) {
   const recipe = detail.recipe;
@@ -1780,6 +2092,9 @@ function RecipeDetailPanel({
             <p className="mt-1 text-sm capitalize text-stone-500">
               {recipe.meal_type.replace("_", " ")} - {recipe.servings} servings - {recipe.total_minutes ?? "?"} min
             </p>
+            <p className="mt-1 text-sm text-stone-500">
+              {recipe.source_domain ?? recipe.source_site_name ?? "manual"} - {recipe.user_status} - planned {recipe.times_planned} / made {recipe.times_made} / skipped {recipe.times_skipped}
+            </p>
             {recipe.source_url ? (
               <a className="mt-2 inline-block text-sm font-semibold text-cyan-800 hover:text-cyan-900" href={recipe.source_url} target="_blank" rel="noreferrer">
                 Original recipe
@@ -1789,7 +2104,7 @@ function RecipeDetailPanel({
           <div className="grid grid-cols-3 gap-2 text-sm">
             <MetricCard label="Calories" value={String(recipe.calories_per_serving ?? "?")} />
             <MetricCard label="Protein" value={`${recipe.protein_grams ?? 0}g`} />
-            <MetricCard label="Fiber" value={`${recipe.fiber_grams ?? 0}g`} />
+            <MetricCard label="Rating" value={recipe.average_overall_rating ? `${recipe.average_overall_rating}/5` : "unrated"} />
           </div>
         </div>
 
@@ -1857,6 +2172,47 @@ function RecipeDetailPanel({
               </button>
             </div>
           </div>
+        </div>
+
+        <div className="grid gap-4 rounded-lg border border-stone-200 bg-stone-50 p-4">
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={secondaryButtonClass} onClick={onMarkFavorite}>
+              Mark favorite
+            </button>
+            <button type="button" className={secondaryButtonClass} onClick={onDoNotSuggest}>
+              Do not suggest
+            </button>
+            <button type="button" className={secondaryButtonClass} onClick={onNeedsModification}>
+              Needs modification
+            </button>
+          </div>
+          <div className="grid gap-3 md:grid-cols-[120px_160px_1fr_auto]">
+            <select className={inputClass} value={feedbackDraft.overall_rating} onChange={(event) => onFeedbackDraft({ ...feedbackDraft, overall_rating: event.target.value })}>
+              <option value="">Rating</option>
+              {[5, 4, 3, 2, 1].map((rating) => (
+                <option key={rating} value={rating}>
+                  {rating}/5
+                </option>
+              ))}
+            </select>
+            <select className={inputClass} value={feedbackDraft.would_make_again} onChange={(event) => onFeedbackDraft({ ...feedbackDraft, would_make_again: event.target.value })}>
+              <option value="yes">Make again</option>
+              <option value="maybe">Maybe</option>
+              <option value="no">No</option>
+            </select>
+            <input className={inputClass} placeholder="Notes after making it" value={feedbackDraft.notes} onChange={(event) => onFeedbackDraft({ ...feedbackDraft, notes: event.target.value })} />
+            <button type="button" className={buttonClass} onClick={onSaveFeedback}>
+              Add feedback
+            </button>
+          </div>
+          <SimpleList
+            empty="No feedback yet."
+            rows={feedback.slice(0, 5).map((item) => ({
+              key: String(item.id),
+              title: `${item.overall_rating ?? "?"}/5 - ${item.would_make_again ?? "maybe"}`,
+              meta: `${item.date_made ?? item.created_at.slice(0, 10)}${item.notes ? ` - ${item.notes}` : ""}`,
+            }))}
+          />
         </div>
 
         <button type="button" className="inline-flex min-h-10 w-fit items-center gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800 transition hover:bg-rose-100" onClick={onDeleteRecipe}>

@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 from ..core.audit_log import record_audit_log
 from ..core.review_queue import create_review_item
 from ..models import MealPlan, MealPlanEntry, MealPlanGenerateRequest, Recipe, RecipeTag, RecipeTagLink, utc_now
+from .recipe_recommendations import score_recipe
 
 
 MEAL_SLOT_ORDER = ["breakfast", "lunch", "dinner", "snack"]
@@ -66,6 +67,11 @@ def generate_simple_meal_plan(session: Session, request: MealPlanGenerateRequest
             recipe_cursor += 1
             if recipe.id is not None:
                 used_ids.add(recipe.id)
+                recipe.times_planned += 1
+                recipe.last_planned_at = utc_now()
+                recipe.user_status = "planned" if recipe.user_status in {"candidate", "imported"} else recipe.user_status
+                recipe.updated_at = utc_now()
+                session.add(recipe)
             session.add(
                 MealPlanEntry(
                     meal_plan_id=meal_plan.id,
@@ -93,7 +99,7 @@ def generate_simple_meal_plan(session: Session, request: MealPlanGenerateRequest
 
 
 def filter_recipes(session: Session, request: MealPlanGenerateRequest) -> list[Recipe]:
-    recipes = list(session.exec(select(Recipe).where(Recipe.active == True)).all())  # noqa: E712
+    recipes = list(session.exec(select(Recipe).where(Recipe.active == True, Recipe.do_not_suggest == False)).all())  # noqa: E712
     recipe_tags = recipe_tag_lookup(session)
 
     def matches(recipe: Recipe) -> bool:
@@ -110,9 +116,15 @@ def filter_recipes(session: Session, request: MealPlanGenerateRequest) -> list[R
             return False
         return True
 
-    favorites = [recipe for recipe in recipes if recipe.favorite and matches(recipe)]
-    others = [recipe for recipe in recipes if not recipe.favorite and matches(recipe)]
-    return sorted(favorites, key=lambda recipe: recipe.title) + sorted(others, key=lambda recipe: recipe.title)
+    matched = [recipe for recipe in recipes if matches(recipe)]
+    scored: list[tuple[Recipe, float]] = []
+    for recipe in matched:
+        score, _ = score_recipe(recipe, max_cooking_time=request.max_cooking_time, exploration_ratio=request.exploration_ratio)
+        recipe.recommendation_score = score
+        session.add(recipe)
+        scored.append((recipe, score))
+    session.flush()
+    return [recipe for recipe, _ in sorted(scored, key=lambda item: (-item[1], item[0].title.lower()))]
 
 
 def recipe_tag_lookup(session: Session) -> dict[int | None, set[str]]:

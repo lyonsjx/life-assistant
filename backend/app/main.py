@@ -1412,12 +1412,12 @@ def get_weekly_review_summary(session: Session = Depends(get_session)) -> Weekly
     recipes_worked_well = [
         recipe_by_id.get(entry.recipe_id, "Recipe")
         for entry in meal_entries_this_week
-        if entry.status == "cooked"
+        if entry.status in {"cooked", "made"} or entry.was_made
     ]
     meals_skipped = [
         recipe_by_id.get(entry.recipe_id, "Recipe")
         for entry in meal_entries_this_week
-        if entry.status == "skipped"
+        if entry.status == "skipped" or entry.was_skipped
     ]
     rooms_by_id = {
         room.id: room.name

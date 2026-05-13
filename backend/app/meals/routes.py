@@ -27,6 +27,7 @@ from ..models import (
     MealPlanDetail,
     MealPlanEntry,
     MealPlanEntryCreate,
+    MealPlanEntryFeedbackRequest,
     MealPlanEntryRead,
     MealPlanEntryUpdate,
     MealPlanGenerateRequest,
@@ -43,8 +44,14 @@ from ..models import (
     PantryItemUpdate,
     PantryStaplesToGroceryListRequest,
     Recipe,
+    RecipeBulkImportItem,
+    RecipeBulkImportItemRead,
     RecipeCreate,
     RecipeDetail,
+    RecipeFeedback,
+    RecipeFeedbackCreate,
+    RecipeFeedbackRead,
+    RecipeFeedbackUpdate,
     RecipeImportRaw,
     RecipeImportRun,
     RecipeImportRunRead,
@@ -58,6 +65,17 @@ from ..models import (
     RecipeInstructionRead,
     RecipeInstructionUpdate,
     RecipeRead,
+    RecipeRecommendation,
+    RecipeRecommendationGenerateRequest,
+    RecipeRecommendationRead,
+    RecipeRecommendationRun,
+    RecipeRecommendationRunRead,
+    RecipeSiteCandidateUrl,
+    RecipeSiteCandidateUrlRead,
+    RecipeSiteImportCreateRequest,
+    RecipeSiteImportRun,
+    RecipeSiteImportRunRead,
+    RecipeSiteImportSelectedRequest,
     RecipeTag,
     RecipeTagCreate,
     RecipeTagRead,
@@ -72,10 +90,14 @@ from ..models import (
     ShoppingTripUpdate,
     utc_now,
 )
+from .bulk_import_service import import_selected_recipes, parse_site_import_previews
 from .grocery import add_low_stock_staples_to_grocery_list, generate_grocery_list_from_meal_plan, grocery_list_as_text
 from .importer import approve_recipe_import, import_recipe_url, reject_recipe_import
 from .meal_planning import duplicate_meal_plan, generate_simple_meal_plan
 from .normalization import GROCERY_CATEGORIES, normalize_ingredient_name, parse_ingredient_line
+from .recipe_discovery import create_site_import_run, discover_recipe_candidates
+from .recipe_feedback import create_recipe_feedback, mark_meal_entry_made, mark_meal_entry_skipped, update_recipe_feedback
+from .recipe_recommendations import generate_recipe_recommendations
 from .scheduling_hooks import create_grocery_shopping_request, create_meal_prep_request
 
 
@@ -264,6 +286,14 @@ def create_recipe(recipe: RecipeCreate, session: Session = Depends(get_session))
     return db_recipe
 
 
+@router.patch("/recipes/feedback/{feedback_id}", response_model=RecipeFeedbackRead)
+def patch_recipe_feedback(feedback_id: int, feedback_update: RecipeFeedbackUpdate, session: Session = Depends(get_session)) -> RecipeFeedback:
+    try:
+        return update_recipe_feedback(session, feedback_id, feedback_update)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
 @router.get("/recipes/{recipe_id}", response_model=RecipeDetail)
 def get_recipe(recipe_id: int, session: Session = Depends(get_session)) -> RecipeDetail:
     return build_recipe_detail(session, get_recipe_or_404(session, recipe_id))
@@ -388,6 +418,59 @@ def toggle_recipe_favorite(recipe_id: int, session: Session = Depends(get_sessio
     return recipe
 
 
+@router.post("/recipes/{recipe_id}/mark-favorite", response_model=RecipeRead)
+def mark_recipe_favorite(recipe_id: int, session: Session = Depends(get_session)) -> Recipe:
+    recipe = get_recipe_or_404(session, recipe_id)
+    recipe.favorite = True
+    recipe.user_status = "favorite"
+    recipe.updated_at = utc_now()
+    session.add(recipe)
+    session.commit()
+    session.refresh(recipe)
+    record_audit_log(session, actor="user", module="meals", action="mark_recipe_favorite", object_type="recipe", object_id=recipe.id, after=recipe.model_dump())
+    return recipe
+
+
+@router.post("/recipes/{recipe_id}/do-not-suggest", response_model=RecipeRead)
+def mark_recipe_do_not_suggest(recipe_id: int, session: Session = Depends(get_session)) -> Recipe:
+    recipe = get_recipe_or_404(session, recipe_id)
+    recipe.do_not_suggest = True
+    recipe.user_status = "do_not_suggest"
+    recipe.updated_at = utc_now()
+    session.add(recipe)
+    session.commit()
+    session.refresh(recipe)
+    record_audit_log(session, actor="user", module="meals", action="mark_recipe_do_not_suggest", object_type="recipe", object_id=recipe.id, after=recipe.model_dump())
+    return recipe
+
+
+@router.post("/recipes/{recipe_id}/needs-modification", response_model=RecipeRead)
+def mark_recipe_needs_modification(recipe_id: int, session: Session = Depends(get_session)) -> Recipe:
+    recipe = get_recipe_or_404(session, recipe_id)
+    recipe.needs_modification = True
+    recipe.updated_at = utc_now()
+    session.add(recipe)
+    session.commit()
+    session.refresh(recipe)
+    record_audit_log(session, actor="user", module="meals", action="mark_recipe_needs_modification", object_type="recipe", object_id=recipe.id, after=recipe.model_dump())
+    return recipe
+
+
+@router.post("/recipes/{recipe_id}/feedback", response_model=RecipeFeedbackRead, status_code=status.HTTP_201_CREATED)
+def add_recipe_feedback(recipe_id: int, feedback: RecipeFeedbackCreate, session: Session = Depends(get_session)) -> RecipeFeedback:
+    try:
+        feedback.recipe_id = recipe_id
+        return create_recipe_feedback(session, feedback)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/recipes/{recipe_id}/feedback", response_model=list[RecipeFeedbackRead])
+def list_recipe_feedback(recipe_id: int, session: Session = Depends(get_session)) -> list[RecipeFeedback]:
+    get_recipe_or_404(session, recipe_id)
+    return list(session.exec(select(RecipeFeedback).where(RecipeFeedback.recipe_id == recipe_id).order_by(RecipeFeedback.created_at.desc())).all())
+
+
 @router.post("/recipes/{recipe_id}/tags/{tag_id}", response_model=RecipeDetail)
 def add_recipe_tag(recipe_id: int, tag_id: int, session: Session = Depends(get_session)) -> RecipeDetail:
     recipe = get_recipe_or_404(session, recipe_id)
@@ -441,6 +524,101 @@ def approve_import(import_run_id: int, session: Session = Depends(get_session)) 
 def reject_import(import_run_id: int, session: Session = Depends(get_session)) -> RecipeImportRun:
     try:
         return reject_recipe_import(session, import_run_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/site-imports", response_model=RecipeSiteImportRunRead, status_code=status.HTTP_201_CREATED)
+def create_site_import(request: RecipeSiteImportCreateRequest, session: Session = Depends(get_session)) -> RecipeSiteImportRun:
+    try:
+        return create_site_import_run(
+            session,
+            request.source_url,
+            max_pages=request.max_pages,
+            crawl_delay_seconds=request.crawl_delay_seconds,
+            discovery_method=request.discovery_method,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.get("/site-imports", response_model=list[RecipeSiteImportRunRead])
+def list_site_imports(session: Session = Depends(get_session)) -> list[RecipeSiteImportRun]:
+    return list(session.exec(select(RecipeSiteImportRun).order_by(RecipeSiteImportRun.created_at.desc())).all())
+
+
+@router.get("/site-imports/{run_id}", response_model=RecipeSiteImportRunRead)
+def get_site_import(run_id: int, session: Session = Depends(get_session)) -> RecipeSiteImportRun:
+    run = session.get(RecipeSiteImportRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe site import run not found")
+    return run
+
+
+@router.post("/site-imports/{run_id}/discover", response_model=RecipeSiteImportRunRead)
+def discover_site_import(run_id: int, sitemap_only: bool = Query(default=False), session: Session = Depends(get_session)) -> RecipeSiteImportRun:
+    try:
+        return discover_recipe_candidates(session, run_id, sitemap_only=sitemap_only)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/site-imports/{run_id}/parse-previews", response_model=RecipeSiteImportRunRead)
+def parse_site_import_previews_endpoint(run_id: int, limit: int | None = Query(default=None, ge=1, le=250), session: Session = Depends(get_session)) -> RecipeSiteImportRun:
+    try:
+        return parse_site_import_previews(session, run_id, limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/site-imports/{run_id}/candidates", response_model=list[RecipeSiteCandidateUrlRead])
+def list_site_import_candidates(run_id: int, session: Session = Depends(get_session)) -> list[RecipeSiteCandidateUrl]:
+    if session.get(RecipeSiteImportRun, run_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe site import run not found")
+    return list(session.exec(select(RecipeSiteCandidateUrl).where(RecipeSiteCandidateUrl.import_run_id == run_id).order_by(RecipeSiteCandidateUrl.id)).all())
+
+
+@router.get("/site-imports/{run_id}/items", response_model=list[RecipeBulkImportItemRead])
+def list_site_import_items(run_id: int, session: Session = Depends(get_session)) -> list[RecipeBulkImportItem]:
+    if session.get(RecipeSiteImportRun, run_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe site import run not found")
+    return list(session.exec(select(RecipeBulkImportItem).where(RecipeBulkImportItem.import_run_id == run_id).order_by(RecipeBulkImportItem.id)).all())
+
+
+@router.post("/site-imports/{run_id}/import-selected", response_model=list[RecipeBulkImportItemRead])
+def import_selected_site_recipes(run_id: int, request: RecipeSiteImportSelectedRequest, session: Session = Depends(get_session)) -> list[RecipeBulkImportItem]:
+    try:
+        return import_selected_recipes(session, run_id, candidate_ids=request.candidate_ids, item_ids=request.item_ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/site-imports/{run_id}/cancel", response_model=RecipeSiteImportRunRead)
+def cancel_site_import(run_id: int, session: Session = Depends(get_session)) -> RecipeSiteImportRun:
+    run = session.get(RecipeSiteImportRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe site import run not found")
+    run.status = "cancelled"
+    run.finished_at = utc_now()
+    run.updated_at = utc_now()
+    session.add(run)
+    session.commit()
+    session.refresh(run)
+    record_audit_log(session, actor="user", module="meals", action="cancel_recipe_site_import", object_type="recipe_site_import_run", object_id=run.id, after=run.model_dump())
+    return run
+
+
+@router.post("/site-imports/{run_id}/retry-failed", response_model=RecipeSiteImportRunRead)
+def retry_failed_site_import_items(run_id: int, session: Session = Depends(get_session)) -> RecipeSiteImportRun:
+    candidates = session.exec(select(RecipeSiteCandidateUrl).where(RecipeSiteCandidateUrl.import_run_id == run_id, RecipeSiteCandidateUrl.status == "failed")).all()
+    for candidate in candidates:
+        candidate.status = "discovered"
+        candidate.error_message = None
+        candidate.updated_at = utc_now()
+        session.add(candidate)
+    session.commit()
+    try:
+        return parse_site_import_previews(session, run_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
@@ -529,6 +707,22 @@ def delete_meal_plan_entry(entry_id: int, session: Session = Depends(get_session
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.post("/plans/entries/{entry_id}/mark-made", response_model=MealPlanEntryRead)
+def mark_plan_entry_made(entry_id: int, request: MealPlanEntryFeedbackRequest | None = None, session: Session = Depends(get_session)) -> MealPlanEntry:
+    try:
+        return mark_meal_entry_made(session, entry_id, feedback_payload=request.feedback if request else None)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/plans/entries/{entry_id}/mark-skipped", response_model=MealPlanEntryRead)
+def mark_plan_entry_skipped(entry_id: int, session: Session = Depends(get_session)) -> MealPlanEntry:
+    try:
+        return mark_meal_entry_skipped(session, entry_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
 @router.post("/plans/generate", response_model=MealPlanRead, status_code=status.HTTP_201_CREATED)
 def generate_meal_plan(request: MealPlanGenerateRequest, session: Session = Depends(get_session)) -> MealPlan:
     return generate_simple_meal_plan(session, request)
@@ -540,6 +734,48 @@ def duplicate_plan(meal_plan_id: int, session: Session = Depends(get_session)) -
         return duplicate_meal_plan(session, meal_plan_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/recommendations/generate", response_model=RecipeRecommendationRunRead, status_code=status.HTTP_201_CREATED)
+def generate_recommendations(request: RecipeRecommendationGenerateRequest, session: Session = Depends(get_session)) -> RecipeRecommendationRun:
+    return generate_recipe_recommendations(session, request)
+
+
+@router.get("/recommendations", response_model=list[RecipeRecommendationRead])
+def list_recommendations(session: Session = Depends(get_session)) -> list[RecipeRecommendation]:
+    return list(session.exec(select(RecipeRecommendation).order_by(RecipeRecommendation.created_at.desc(), RecipeRecommendation.recommendation_score.desc()).limit(100)).all())
+
+
+@router.post("/recommendations/{recommendation_id}/plan", response_model=RecipeRecommendationRead)
+def mark_recommendation_planned(recommendation_id: int, session: Session = Depends(get_session)) -> RecipeRecommendation:
+    recommendation = session.get(RecipeRecommendation, recommendation_id)
+    if recommendation is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe recommendation not found")
+    recommendation.status = "planned"
+    recommendation.updated_at = utc_now()
+    session.add(recommendation)
+    recipe = session.get(Recipe, recommendation.recipe_id)
+    if recipe is not None:
+        recipe.times_planned += 1
+        recipe.last_planned_at = utc_now()
+        recipe.updated_at = utc_now()
+        session.add(recipe)
+    session.commit()
+    session.refresh(recommendation)
+    return recommendation
+
+
+@router.post("/recommendations/{recommendation_id}/dismiss", response_model=RecipeRecommendationRead)
+def dismiss_recommendation(recommendation_id: int, session: Session = Depends(get_session)) -> RecipeRecommendation:
+    recommendation = session.get(RecipeRecommendation, recommendation_id)
+    if recommendation is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe recommendation not found")
+    recommendation.status = "dismissed"
+    recommendation.updated_at = utc_now()
+    session.add(recommendation)
+    session.commit()
+    session.refresh(recommendation)
+    return recommendation
 
 
 @router.get("/grocery-lists", response_model=list[GroceryListRead])

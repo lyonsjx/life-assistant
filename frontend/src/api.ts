@@ -161,6 +161,7 @@ import type {
   NewMealPrepSession,
   NewPantryItem,
   NewRecipe,
+  NewRecipeFeedback,
   NewRecipeIngredient,
   NewRecipeInstruction,
   NewRecipeTag,
@@ -203,13 +204,22 @@ import type {
   PantryItemUpdate,
   ProductionHealthSummary,
   Recipe,
+  RecipeBulkImportItem,
   RecipeDetail,
+  RecipeFeedback,
+  RecipeFeedbackUpdate,
   RecipeImportDetail,
   RecipeImportRun,
   RecipeIngredient,
   RecipeIngredientUpdate,
   RecipeInstruction,
   RecipeInstructionUpdate,
+  RecipeRecommendation,
+  RecipeRecommendationGenerateRequest,
+  RecipeRecommendationRun,
+  RecipeSiteCandidateUrl,
+  RecipeSiteImportCreateRequest,
+  RecipeSiteImportRun,
   RecipeTag,
   RecipeUpdate,
   NotificationEvent,
@@ -1642,6 +1652,117 @@ export function approveRecipeImport(importRunId: number): Promise<Recipe> {
 
 export function rejectRecipeImport(importRunId: number): Promise<RecipeImportRun> {
   return request<RecipeImportRun>(`/meals/imports/${importRunId}/reject`, {
+    method: "POST",
+  });
+}
+
+export function createRecipeSiteImport(payload: RecipeSiteImportCreateRequest): Promise<RecipeSiteImportRun> {
+  return request<RecipeSiteImportRun>("/meals/site-imports", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getRecipeSiteImports(): Promise<RecipeSiteImportRun[]> {
+  return request<RecipeSiteImportRun[]>("/meals/site-imports");
+}
+
+export function discoverRecipeSiteImport(runId: number, sitemapOnly = false): Promise<RecipeSiteImportRun> {
+  return request<RecipeSiteImportRun>(`/meals/site-imports/${runId}/discover?sitemap_only=${String(sitemapOnly)}`, {
+    method: "POST",
+  });
+}
+
+export function parseRecipeSiteImportPreviews(runId: number, limit?: number | null): Promise<RecipeSiteImportRun> {
+  const query = limit ? `?limit=${encodeURIComponent(String(limit))}` : "";
+  return request<RecipeSiteImportRun>(`/meals/site-imports/${runId}/parse-previews${query}`, {
+    method: "POST",
+  });
+}
+
+export function getRecipeSiteImportCandidates(runId: number): Promise<RecipeSiteCandidateUrl[]> {
+  return request<RecipeSiteCandidateUrl[]>(`/meals/site-imports/${runId}/candidates`);
+}
+
+export function getRecipeSiteImportItems(runId: number): Promise<RecipeBulkImportItem[]> {
+  return request<RecipeBulkImportItem[]>(`/meals/site-imports/${runId}/items`);
+}
+
+export function importSelectedSiteRecipes(runId: number, payload: { candidate_ids?: number[]; item_ids?: number[] }): Promise<RecipeBulkImportItem[]> {
+  return request<RecipeBulkImportItem[]>(`/meals/site-imports/${runId}/import-selected`, {
+    method: "POST",
+    body: JSON.stringify({ candidate_ids: payload.candidate_ids ?? [], item_ids: payload.item_ids ?? [] }),
+  });
+}
+
+export function createRecipeFeedback(recipeId: number, payload: NewRecipeFeedback): Promise<RecipeFeedback> {
+  return request<RecipeFeedback>(`/meals/recipes/${recipeId}/feedback`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getRecipeFeedback(recipeId: number): Promise<RecipeFeedback[]> {
+  return request<RecipeFeedback[]>(`/meals/recipes/${recipeId}/feedback`);
+}
+
+export function updateRecipeFeedback(feedbackId: number, payload: RecipeFeedbackUpdate): Promise<RecipeFeedback> {
+  return request<RecipeFeedback>(`/meals/recipes/feedback/${feedbackId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function markRecipeFavorite(recipeId: number): Promise<Recipe> {
+  return request<Recipe>(`/meals/recipes/${recipeId}/mark-favorite`, {
+    method: "POST",
+  });
+}
+
+export function markRecipeDoNotSuggest(recipeId: number): Promise<Recipe> {
+  return request<Recipe>(`/meals/recipes/${recipeId}/do-not-suggest`, {
+    method: "POST",
+  });
+}
+
+export function markRecipeNeedsModification(recipeId: number): Promise<Recipe> {
+  return request<Recipe>(`/meals/recipes/${recipeId}/needs-modification`, {
+    method: "POST",
+  });
+}
+
+export function markMealPlanEntryMade(entryId: number, payload?: { feedback?: NewRecipeFeedback | null }): Promise<MealPlanEntry> {
+  return request<MealPlanEntry>(`/meals/plans/entries/${entryId}/mark-made`, {
+    method: "POST",
+    body: JSON.stringify(payload ?? {}),
+  });
+}
+
+export function markMealPlanEntrySkipped(entryId: number): Promise<MealPlanEntry> {
+  return request<MealPlanEntry>(`/meals/plans/entries/${entryId}/mark-skipped`, {
+    method: "POST",
+  });
+}
+
+export function generateRecipeRecommendations(payload: RecipeRecommendationGenerateRequest): Promise<RecipeRecommendationRun> {
+  return request<RecipeRecommendationRun>("/meals/recommendations/generate", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getRecipeRecommendations(): Promise<RecipeRecommendation[]> {
+  return request<RecipeRecommendation[]>("/meals/recommendations");
+}
+
+export function planRecipeRecommendation(recommendationId: number): Promise<RecipeRecommendation> {
+  return request<RecipeRecommendation>(`/meals/recommendations/${recommendationId}/plan`, {
+    method: "POST",
+  });
+}
+
+export function dismissRecipeRecommendation(recommendationId: number): Promise<RecipeRecommendation> {
+  return request<RecipeRecommendation>(`/meals/recommendations/${recommendationId}/dismiss`, {
     method: "POST",
   });
 }
