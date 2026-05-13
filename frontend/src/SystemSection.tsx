@@ -447,13 +447,27 @@ export default function SystemSection() {
             </div>
             <div className="rounded-md bg-white/70 p-3">
               <p className="text-xs font-semibold uppercase text-indigo-700">Auth</p>
-              <p className="mt-1 text-sm text-indigo-950">{productionHealth?.auth_enabled ? "enabled" : "needs setup"}</p>
+              <p className="mt-1 text-sm text-indigo-950">{productionHealth?.auth_enabled ? "enabled" : productionHealth?.auth_required ? "required / needs setup" : "optional"}</p>
+            </div>
+            <div className="rounded-md bg-white/70 p-3">
+              <p className="text-xs font-semibold uppercase text-indigo-700">CORS</p>
+              <p className="mt-1 text-sm text-indigo-950">{productionHealth?.cors_configured ? "locked to frontend" : "needs review"}</p>
+            </div>
+            <div className="rounded-md bg-white/70 p-3">
+              <p className="text-xs font-semibold uppercase text-indigo-700">Finance watcher</p>
+              <p className="mt-1 text-sm text-indigo-950">{productionHealth?.finance_watcher_enabled ? "enabled" : "disabled"}</p>
+            </div>
+            <div className="rounded-md bg-white/70 p-3">
+              <p className="text-xs font-semibold uppercase text-indigo-700">Google redirect</p>
+              <p className="mt-1 text-sm text-indigo-950">{productionHealth?.google_redirect_matches_backend === false ? "mismatch" : productionHealth?.google_calendar_configured ? "configured" : "not configured"}</p>
             </div>
           </div>
           <div className="mt-3 grid gap-2 text-sm text-indigo-950">
-            <p className="break-all">Data dir: {productionHealth?.data_dir ?? "not reported"}</p>
+            <p className="break-all">Storage: {productionHealth?.storage_base_path ?? productionHealth?.data_dir ?? "not reported"}</p>
             {productionHealth?.frontend_public_url ? <p className="break-all">Frontend: {productionHealth.frontend_public_url}</p> : null}
             {productionHealth?.backend_public_url ? <p className="break-all">Backend: {productionHealth.backend_public_url}</p> : null}
+            {productionHealth?.google_redirect_uri ? <p className="break-all">Google redirect URI: {productionHealth.google_redirect_uri}</p> : null}
+            <p>Backups: {productionHealth?.backup_dir_writable ?? productionHealth?.backup_folder_writable ? "writable" : "not writable"} - Railway volume backups are not offsite backups.</p>
           </div>
           {productionHealth?.warnings.length ? (
             <div className="mt-3 grid gap-2">

@@ -20,6 +20,13 @@ def is_production() -> bool:
     return app_env() == "production"
 
 
+def bool_env(name: str, default: bool = False) -> bool:
+    value = env(name)
+    if value is None:
+        return default
+    return value.lower() in {"1", "true", "yes", "on"}
+
+
 def normalize_database_url(value: str) -> str:
     if value.startswith("postgres://"):
         return "postgresql+psycopg://" + value.removeprefix("postgres://")
@@ -33,7 +40,9 @@ def database_url() -> str:
     if configured:
         return normalize_database_url(configured)
     if is_production():
-        return f"sqlite:///{data_dir() / 'life_assistant.db'}"
+        if bool_env("ALLOW_SQLITE_IN_PRODUCTION", False):
+            return f"sqlite:///{data_dir() / 'life_assistant.db'}"
+        raise RuntimeError("DATABASE_URL is required when APP_ENV=production. Set it to the Railway Postgres DATABASE_URL.")
     return "sqlite:///./life_assistant.db"
 
 
@@ -67,7 +76,19 @@ def recipe_import_dir() -> Path:
 
 
 def scheduler_enabled() -> bool:
-    return (env("SCHEDULER_ENABLED", "true") or "true").lower() in {"1", "true", "yes", "on"}
+    return bool_env("SCHEDULER_ENABLED", True)
+
+
+def auth_required() -> bool:
+    return bool_env("AUTH_REQUIRED", is_production())
+
+
+def local_file_watcher_enabled() -> bool:
+    return bool_env("LOCAL_FILE_WATCHER_ENABLED", not is_production())
+
+
+def finance_file_watcher_enabled() -> bool:
+    return bool_env("FINANCE_FILE_WATCHER_ENABLED", local_file_watcher_enabled())
 
 
 def frontend_public_url() -> str | None:
@@ -90,6 +111,10 @@ def cors_allowed_origins() -> set[str]:
 
 def google_calendar_configured() -> bool:
     return bool(env("GOOGLE_CLIENT_ID") and env("GOOGLE_CLIENT_SECRET"))
+
+
+def google_redirect_uri() -> str | None:
+    return env("GOOGLE_REDIRECT_URI")
 
 
 def garmin_configured() -> bool:

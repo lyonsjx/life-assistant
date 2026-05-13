@@ -51,6 +51,7 @@ from ..models import (
     ScheduleConflict,
     SecuritySetting,
     UserAuth,
+    utc_now,
 )
 from .action_items import complete_action_item, create_action_item, skip_action_item, update_action_item
 from .audit_log import record_audit_log
@@ -375,14 +376,22 @@ def core_production_health(session: Session = Depends(get_session)) -> Productio
 
 @router.get("/health/mobile-summary", response_model=MobileHealthSummary)
 def core_mobile_health_summary(session: Session = Depends(get_session)) -> MobileHealthSummary:
-    today = date.today()
+    now = utc_now()
+    today = now.date()
     open_reviews = list(session.exec(select(ReviewItem).where(ReviewItem.status == "open")).all())
     today_reminders = list(session.exec(select(Reminder).where(Reminder.status.in_(["pending", "triggered", "snoozed"]))).all())
+
+    def is_due(value) -> bool:
+        if value is None:
+            return False
+        comparable = value if value.tzinfo else value.replace(tzinfo=now.tzinfo)
+        return comparable <= now
+
     today_reminder_count = len(
         [
             reminder
             for reminder in today_reminders
-            if (reminder.trigger_at and reminder.trigger_at.date() <= today) or (reminder.due_at and reminder.due_at.date() <= today)
+            if is_due(reminder.trigger_at) or is_due(reminder.due_at)
         ]
     )
     today_conflicts = list(

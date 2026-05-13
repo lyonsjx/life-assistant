@@ -1093,9 +1093,15 @@ export default function FinanceSection() {
                   <StatusPill label="Processing" value={String(importStatus?.processing_count ?? 0)} />
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" className={buttonClass} onClick={openInbox} disabled={!importStatus?.watcher_enabled}>
-                    Open Finance Inbox
-                  </button>
+                  {importStatus?.watcher_enabled ? (
+                    <button type="button" className={buttonClass} onClick={openInbox}>
+                      Open Finance Inbox
+                    </button>
+                  ) : (
+                    <span className="inline-flex min-h-10 items-center rounded-md border border-stone-200 bg-stone-100 px-3 py-2 text-sm font-semibold text-stone-600">
+                      Local folder watcher disabled
+                    </span>
+                  )}
                   <button type="button" className={secondaryButtonClass} onClick={runScanNow} disabled={isSaving}>
                     Scan Now
                   </button>

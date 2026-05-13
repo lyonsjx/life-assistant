@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from sqlmodel import Session, select
 
+from ..config import is_production
 from ..core.audit_log import record_audit_log
 from ..core.feature_flags import is_feature_enabled
 from ..models import CommandRegistryItem, CommandRegistryItemCreate, CommandRegistryItemRead, utc_now
@@ -60,6 +61,8 @@ def seed_command_registry(session: Session) -> None:
 def command_available(session: Session, command: CommandRegistryItem) -> tuple[bool, str | None]:
     if not command.enabled:
         return False, "Command disabled"
+    if is_production() and command.command_key == "finance.open_inbox":
+        return False, "Open Finance Inbox is local-only in production. Upload finance files through the app."
     if command.required_feature_flag and not is_feature_enabled(session, command.required_feature_flag, default=True):
         return False, f"Feature flag disabled: {command.required_feature_flag}"
     return True, None

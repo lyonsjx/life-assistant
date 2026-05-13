@@ -194,6 +194,7 @@ def google_calendar_status(session: Session = Depends(get_session)) -> GoogleCal
     return GoogleCalendarStatus(
         configured=config.configured,
         scopes=config.scopes,
+        redirect_uri=config.redirect_uri,
         integration=read_integration(get_google_integration(session)),
     )
 

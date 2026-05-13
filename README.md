@@ -1202,6 +1202,9 @@ RECIPE_IMPORT_DIR=/data/life-assistant/recipe-imports
 AUTH_TOKEN_SECRET=generate-a-long-random-secret
 ENCRYPTION_KEY=generate-a-long-random-secret
 CALENDAR_TOKEN_ENCRYPTION_KEY=generate-a-long-random-secret
+AUTH_REQUIRED=true
+LOCAL_FILE_WATCHER_ENABLED=false
+FINANCE_FILE_WATCHER_ENABLED=false
 
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
@@ -1318,6 +1321,30 @@ SCHEDULER_ENABLED=false
 
 The production health check warns if it can detect scheduler settings that look unsafe for multiple replicas.
 
+### Railway Production Fix Checklist
+
+Use this checklist when stabilizing or repairing an existing Railway deployment:
+
+1. Add a Railway Postgres service.
+2. Set backend `DATABASE_URL=${{ Postgres.DATABASE_URL }}`.
+3. Add a backend Railway volume mounted at `/data/life-assistant`.
+4. Set `LIFE_ASSISTANT_DATA_DIR=/data/life-assistant`.
+5. Set `FINANCE_IMPORT_DIR`, `HOUSEWORK_PHOTO_DIR`, `BACKUP_DIR`, and `RECIPE_IMPORT_DIR` under `/data/life-assistant`.
+6. Set `BACKEND_PUBLIC_URL` to the backend Railway domain.
+7. Set `FRONTEND_PUBLIC_URL` to the frontend Railway domain.
+8. Set `CORS_ALLOWED_ORIGINS` to the frontend Railway domain only.
+9. Set `AUTH_REQUIRED=true` plus long random auth/encryption secrets.
+10. Set `LOCAL_FILE_WATCHER_ENABLED=false` and `FINANCE_FILE_WATCHER_ENABLED=false`.
+11. Set frontend `VITE_API_BASE_URL` to the backend Railway domain.
+12. Set `GOOGLE_REDIRECT_URI=BACKEND_PUBLIC_URL + /calendar/google/callback`.
+13. Add the same Google redirect URI to the Google Cloud OAuth client.
+14. Run or let the backend Dockerfile run `alembic upgrade head`.
+15. Verify `GET /core/health/production`.
+16. Upload a test finance file through the Finance Import Upload UI.
+17. Upload a test housework photo.
+18. Run a full backup and confirm it writes under the Railway volume.
+19. Log in from a phone/PWA and confirm API calls use the production backend.
+
 ### Production Health and System Page
 
 The backend exposes:
@@ -1330,10 +1357,13 @@ It returns deployment-safe status only:
 
 - app env
 - database status and database type
-- storage writable
+- storage base path and writable status
 - auth enabled
+- CORS configured
 - scheduler enabled
+- finance watcher enabled/disabled
 - Google/Garmin configured flags
+- Google redirect URI and redirect match status
 - backup folder writable
 - frontend/backend public URLs
 - deployment warnings

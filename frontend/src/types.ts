@@ -428,6 +428,7 @@ export type CalendarIntegration = {
 export type GoogleCalendarStatus = {
   configured: boolean;
   scopes: string[];
+  redirect_uri: string | null;
   integration: CalendarIntegration | null;
 };
 
@@ -1245,11 +1246,18 @@ export type ProductionHealthSummary = {
   production_mode: boolean;
   database_status: string;
   database_type: string;
+  storage_base_path: string;
   storage_writable: boolean;
   auth_enabled: boolean;
+  auth_required: boolean;
+  cors_configured: boolean;
   scheduler_enabled: boolean;
+  finance_watcher_enabled: boolean;
   google_calendar_configured: boolean;
+  google_redirect_uri: string | null;
+  google_redirect_matches_backend: boolean | null;
   garmin_configured: boolean;
+  backup_dir_writable: boolean;
   backup_folder_writable: boolean;
   frontend_public_url: string | null;
   backend_public_url: string | null;

@@ -566,6 +566,7 @@ class GoogleBusyEventRead(SQLModel):
 class GoogleCalendarStatus(SQLModel):
     configured: bool
     scopes: list[str]
+    redirect_uri: str | None = None
     integration: CalendarIntegrationRead | None = None
 
 
@@ -4626,11 +4627,18 @@ class ProductionHealthSummary(SQLModel):
     production_mode: bool
     database_status: str
     database_type: str
+    storage_base_path: str
     storage_writable: bool
     auth_enabled: bool
+    auth_required: bool
+    cors_configured: bool
     scheduler_enabled: bool
+    finance_watcher_enabled: bool
     google_calendar_configured: bool
+    google_redirect_uri: str | None = None
+    google_redirect_matches_backend: bool | None = None
     garmin_configured: bool
+    backup_dir_writable: bool
     backup_folder_writable: bool
     frontend_public_url: str | None = None
     backend_public_url: str | None = None

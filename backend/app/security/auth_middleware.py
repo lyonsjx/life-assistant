@@ -9,7 +9,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
 
 from ..auth.sessions import auth_is_enabled, has_recent_reauth, validate_access_token
-from ..config import is_production
+from ..config import auth_required
 from .settings import get_security_setting
 
 
@@ -73,7 +73,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         with self.session_factory(request) as session:
             if not auth_is_enabled(session):
-                if is_production():
+                if auth_required():
                     return JSONResponse({"detail": "Authentication setup required"}, status_code=401)
                 return await call_next(request)
 

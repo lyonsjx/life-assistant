@@ -64,6 +64,14 @@ def test_local_sqlite_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     assert config.database_type() == "sqlite"
 
 
+def test_production_requires_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("APP_ENV", "production")
+
+    with pytest.raises(RuntimeError, match="DATABASE_URL is required"):
+        config.database_url()
+
+
 def test_production_requires_auth_for_protected_routes(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_ENV", "production")
 
@@ -86,6 +94,9 @@ def test_production_rejects_wildcard_cors(session: Session, monkeypatch: pytest.
 def test_storage_path_creation_and_writable_health(tmp_path: Path, session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     data_dir = tmp_path / "life-assistant"
     monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("DATABASE_URL", "postgres://user:pass@example.railway.internal:5432/railway")
+    monkeypatch.setenv("FRONTEND_PUBLIC_URL", "https://frontend.example")
+    monkeypatch.setenv("CORS_ALLOWED_ORIGINS", "https://frontend.example")
     monkeypatch.setenv("LIFE_ASSISTANT_DATA_DIR", str(data_dir))
     paths = config.ensure_storage_dirs()
 
@@ -95,6 +106,8 @@ def test_storage_path_creation_and_writable_health(tmp_path: Path, session: Sess
     health = build_production_health(session)
     assert health.storage_writable is True
     assert health.backup_folder_writable is True
+    assert health.storage_base_path == str(data_dir)
+    assert health.cors_configured is True
 
 
 def test_finance_upload_stores_file_in_configured_directory(client: TestClient, session: Session) -> None:
@@ -130,6 +143,14 @@ def test_production_disables_local_watcher(tmp_path: Path, monkeypatch: pytest.M
         assert review is not None
 
 
+def test_finance_watcher_env_flag_defaults_off_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("LOCAL_FILE_WATCHER_ENABLED", raising=False)
+    monkeypatch.delenv("FINANCE_FILE_WATCHER_ENABLED", raising=False)
+
+    assert config.finance_file_watcher_enabled() is False
+
+
 def test_production_health_excludes_secrets(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("DATABASE_URL", "postgres://user:secret-password@example:5432/app")
@@ -143,6 +164,20 @@ def test_production_health_excludes_secrets(session: Session, monkeypatch: pytes
     assert "database_status" in health
 
 
+def test_google_redirect_mismatch_creates_warning(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("DATABASE_URL", "postgres://user:pass@example:5432/app")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "client")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "secret")
+    monkeypatch.setenv("BACKEND_PUBLIC_URL", "https://backend.up.railway.app")
+    monkeypatch.setenv("GOOGLE_REDIRECT_URI", "https://wrong.example/calendar/google/callback")
+
+    warnings = validate_production_configuration(session)
+
+    assert any("GOOGLE_REDIRECT_URI" in warning for warning in warnings)
+    assert session.exec(select(ReviewItem).where(ReviewItem.source_object_type == "google_redirect_uri_mismatch")).first() is not None
+
+
 def test_review_item_created_for_production_misconfiguration(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.delenv("DATABASE_URL", raising=False)
@@ -153,4 +188,3 @@ def test_review_item_created_for_production_misconfiguration(session: Session, m
 
     assert any("DATABASE_URL" in warning for warning in warnings)
     assert session.exec(select(ReviewItem).where(ReviewItem.source_module == "deployment")).first() is not None
-

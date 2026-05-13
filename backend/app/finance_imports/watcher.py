@@ -5,7 +5,7 @@ from typing import Any
 
 from sqlmodel import Session, select
 
-from ..config import is_production
+from ..config import finance_file_watcher_enabled, is_production
 from ..core.review_queue import create_review_item
 from ..core.system_log import record_system_log
 from ..models import FinanceImportSettings, FinanceImportStatus, ReviewItem
@@ -21,7 +21,7 @@ def start_finance_watcher(engine) -> None:
     global _observer, _watcher_error
     if _observer is not None:
         return
-    if is_production():
+    if is_production() or not finance_file_watcher_enabled():
         with Session(engine) as session:
             existing_settings = session.exec(select(FinanceImportSettings).order_by(FinanceImportSettings.id)).first()
             if existing_settings and existing_settings.watcher_enabled:
@@ -47,7 +47,8 @@ def start_finance_watcher(engine) -> None:
                 session,
                 level="info",
                 module="finance",
-                message="Finance file watcher skipped in production",
+                message="Finance file watcher skipped",
+                details={"app_env": "production" if is_production() else "local", "finance_file_watcher_enabled": finance_file_watcher_enabled()},
             )
         return
     try:

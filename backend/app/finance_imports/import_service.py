@@ -5,7 +5,7 @@ from pathlib import Path
 
 from sqlmodel import Session, select
 
-from ..config import finance_import_dir, is_production
+from ..config import finance_file_watcher_enabled, finance_import_dir, is_production
 from ..core.audit_log import record_audit_log
 from ..core.review_queue import create_finance_import_failure_review, create_review_item
 from ..core.system_log import record_system_log
@@ -47,7 +47,7 @@ PROCESSING_PATHS: set[str] = set()
 def get_import_settings(session: Session) -> FinanceImportSettings:
     settings = session.exec(select(FinanceImportSettings).order_by(FinanceImportSettings.id)).first()
     if settings is None:
-        settings = FinanceImportSettings(default_watch_folder=str(finance_import_dir()), watcher_enabled=not is_production())
+        settings = FinanceImportSettings(default_watch_folder=str(finance_import_dir()), watcher_enabled=finance_file_watcher_enabled())
         session.add(settings)
         session.commit()
         session.refresh(settings)

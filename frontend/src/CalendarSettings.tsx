@@ -174,6 +174,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
         <Metric label="Last sync" value={formatDateTime(integration?.last_sync_at ?? null)} />
         <Metric label="Last busy import" value={formatDateTime(integration?.last_busy_import_at ?? null)} />
         <Metric label="Sync status" value={integration?.last_sync_status ?? "none"} />
+        <Metric label="Redirect URI" value={status?.redirect_uri ?? "Not configured"} />
       </section>
 
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

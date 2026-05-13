@@ -6,15 +6,18 @@ from sqlmodel import Session, select
 from ..auth.sessions import auth_is_enabled
 from ..config import (
     app_env,
+    auth_required,
     backend_public_url,
     cors_allowed_origins,
     data_dir,
     database_type,
     env,
+    finance_file_watcher_enabled,
     folder_is_writable,
     frontend_public_url,
     garmin_configured,
     google_calendar_configured,
+    google_redirect_uri,
     is_production,
     scheduler_enabled,
     storage_paths,
@@ -68,8 +71,27 @@ def production_warnings(session: Session) -> list[str]:
             title="Wildcard CORS configured in production",
             description="Set CORS_ALLOWED_ORIGINS to your deployed frontend URL, not '*'.",
         )
+    frontend_url = (frontend_public_url() or "").rstrip("/")
+    if not frontend_url:
+        warnings.append("FRONTEND_PUBLIC_URL is missing.")
+        _review_once(
+            session,
+            object_type="frontend_public_url",
+            title="FRONTEND_PUBLIC_URL is missing",
+            description="Set FRONTEND_PUBLIC_URL to the deployed Railway frontend URL.",
+            severity="important",
+        )
+    elif frontend_url not in origins:
+        warnings.append("CORS_ALLOWED_ORIGINS does not include the frontend public URL.")
+        _review_once(
+            session,
+            object_type="cors_frontend_missing",
+            title="CORS does not include frontend URL",
+            description="Set CORS_ALLOWED_ORIGINS to the deployed Railway frontend URL.",
+            severity="important",
+        )
 
-    if not auth_is_enabled(session):
+    if auth_required() and not auth_is_enabled(session):
         warnings.append("Authentication is not enabled. Complete first password setup before using production.")
         _review_once(
             session,
@@ -90,7 +112,16 @@ def production_warnings(session: Session) -> list[str]:
             )
 
     paths = storage_paths()
-    if str(paths.data_dir) == "/data/life-assistant" and not paths.data_dir.exists():
+    if str(paths.data_dir) != "/data/life-assistant":
+        warnings.append("Railway volume path is not configured as /data/life-assistant.")
+        _review_once(
+            session,
+            object_type="railway_volume_path",
+            title="Railway volume path is not configured",
+            description=f"Set LIFE_ASSISTANT_DATA_DIR=/data/life-assistant. Current value: {paths.data_dir}",
+            severity="important",
+        )
+    elif not paths.data_dir.exists():
         warnings.append("Railway volume path is not created yet.")
     if not folder_is_writable(paths.data_dir):
         warnings.append("Configured data directory is not writable.")
@@ -102,7 +133,7 @@ def production_warnings(session: Session) -> list[str]:
         )
 
     finance_settings = session.exec(select(FinanceImportSettings).order_by(FinanceImportSettings.id)).first()
-    if finance_settings and finance_settings.watcher_enabled:
+    if finance_file_watcher_enabled() or (finance_settings and finance_settings.watcher_enabled):
         warnings.append("Finance file watcher is enabled in production, but Railway should use upload imports.")
         _review_once(
             session,
@@ -111,6 +142,34 @@ def production_warnings(session: Session) -> list[str]:
             description="Railway cannot watch local Mac folders. Use finance file uploads instead.",
             severity="important",
         )
+
+    if scheduler_enabled() is False:
+        warnings.append("Scheduler is disabled; reminders and scheduled jobs will not run automatically.")
+
+    redirect_uri = google_redirect_uri()
+    expected_redirect_uri = f"{backend_public_url().rstrip('/')}/calendar/google/callback" if backend_public_url() else None
+    if google_calendar_configured():
+        if not redirect_uri:
+            warnings.append("GOOGLE_REDIRECT_URI is missing.")
+            _review_once(
+                session,
+                object_type="google_redirect_uri_missing",
+                title="Google Calendar redirect URI is missing",
+                description="Set GOOGLE_REDIRECT_URI to BACKEND_PUBLIC_URL + /calendar/google/callback.",
+                severity="important",
+            )
+        elif expected_redirect_uri and redirect_uri.rstrip("/") != expected_redirect_uri:
+            warnings.append("GOOGLE_REDIRECT_URI does not match the backend public callback URL.")
+            _review_once(
+                session,
+                object_type="google_redirect_uri_mismatch",
+                title="Google Calendar redirect URI mismatch",
+                description=f"Expected {expected_redirect_uri}, but GOOGLE_REDIRECT_URI is {redirect_uri}.",
+                severity="important",
+            )
+
+    if garmin_configured() and env("GARMIN_AUTH_STORAGE_MODE") != "encrypted_session":
+        warnings.append("Garmin auth storage is not configured for encrypted sessions.")
 
     backup_settings = session.exec(select(BackupSettings).order_by(BackupSettings.id)).first()
     if backup_settings and not folder_is_writable(storage_paths().backups):
@@ -151,8 +210,10 @@ def validate_production_configuration(session: Session) -> list[str]:
 
 def build_production_health(session: Session) -> ProductionHealthSummary:
     database_status = "ok"
+    resolved_database_type = "unknown"
     try:
         session.exec(text("SELECT 1")).all()
+        resolved_database_type = database_type()
     except Exception:
         database_status = "error"
 
@@ -160,17 +221,32 @@ def build_production_health(session: Session) -> ProductionHealthSummary:
     storage_writable = folder_is_writable(paths.data_dir)
     backup_writable = folder_is_writable(paths.backups)
     warnings = production_warnings(session)
+    origins = cors_allowed_origins()
+    finance_settings = session.exec(select(FinanceImportSettings).order_by(FinanceImportSettings.id)).first()
+    frontend_url = (frontend_public_url() or "").rstrip("/")
+    redirect_uri = google_redirect_uri()
+    expected_redirect_uri = f"{backend_public_url().rstrip('/')}/calendar/google/callback" if backend_public_url() else None
+    google_redirect_matches_backend = None
+    if redirect_uri or expected_redirect_uri:
+        google_redirect_matches_backend = bool(redirect_uri and expected_redirect_uri and redirect_uri.rstrip("/") == expected_redirect_uri)
     return ProductionHealthSummary(
         app_status="ok" if database_status == "ok" and storage_writable else "degraded",
         app_env=app_env(),
         production_mode=is_production(),
         database_status=database_status,
-        database_type=database_type(),
+        database_type=resolved_database_type,
+        storage_base_path=str(paths.data_dir),
         storage_writable=storage_writable,
         auth_enabled=auth_is_enabled(session),
+        auth_required=auth_required(),
+        cors_configured=bool(frontend_url and frontend_url in origins and "*" not in origins),
         scheduler_enabled=scheduler_enabled(),
+        finance_watcher_enabled=bool(finance_file_watcher_enabled() or (finance_settings and finance_settings.watcher_enabled)),
         google_calendar_configured=google_calendar_configured(),
+        google_redirect_uri=redirect_uri,
+        google_redirect_matches_backend=google_redirect_matches_backend,
         garmin_configured=garmin_configured(),
+        backup_dir_writable=backup_writable,
         backup_folder_writable=backup_writable,
         frontend_public_url=frontend_public_url(),
         backend_public_url=backend_public_url(),
