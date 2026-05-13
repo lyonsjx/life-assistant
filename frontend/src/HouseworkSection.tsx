@@ -694,7 +694,7 @@ function HouseworkSection() {
               {approvedUnscheduledChunks.map((chunk) => (
                 <div key={chunk.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-stone-200 bg-white p-3">
                   <span>{chunk.title} - {chunk.estimated_minutes} min</span>
-                  <button className={secondaryButtonClass} type="button" onClick={() => runAction(() => scheduleCleaningChunk(chunk.id, todayKey()), "Schedule request created.")}>Request today</button>
+                  <button className={secondaryButtonClass} type="button" onClick={() => runAction(() => scheduleCleaningChunk(chunk.id, todayKey()), "Schedule request created. Open Planner and run Process Pending when you want it placed on the calendar.")}>Request today</button>
                 </div>
               ))}
             </div>

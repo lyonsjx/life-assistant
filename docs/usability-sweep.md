@@ -649,3 +649,11 @@ Changes applied:
 
 Remaining friction:
 - Reminder creation still exposes source module/category fields. Later work could tuck those under advanced options for casual manual reminders.
+
+## Follow-Up Sweep Notes - Housework Scheduling Feedback
+
+Changes applied:
+- Housework chunk `Request today` feedback now explains that it creates a ScheduleRequest and that Planner `Process Pending` places it on the calendar.
+
+Remaining friction:
+- Housework schedule generation still depends on the Planner queue. A future improvement should link directly from the success notice to the new pending request.
