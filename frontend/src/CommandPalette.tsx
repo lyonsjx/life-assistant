@@ -429,8 +429,11 @@ export default function CommandPalette({ isOpen, onClose, enabledModules, onNavi
         ) : null}
 
         {pending ? (
-          <div className="flex items-center justify-between gap-3 border-t border-stone-200 bg-stone-50 px-4 py-3">
-            <p className="text-sm text-stone-700">{pending.title} will make a local change.</p>
+          <div className="flex flex-col gap-3 border-t border-stone-200 bg-stone-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-semibold text-stone-950">Confirm {pending.title}</p>
+              <p className="mt-1 text-xs leading-5 text-stone-600">{pending.description || "This command will make a local app change."} Nothing changes until you confirm.</p>
+            </div>
             <div className="flex gap-2">
               <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold" onClick={() => setPending(null)}>
                 Cancel

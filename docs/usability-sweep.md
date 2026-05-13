@@ -620,3 +620,12 @@ Changes applied:
 
 Remaining friction:
 - Today still has many module cards below the fold. A later pass should add stronger section grouping or collapsible lower-priority panels.
+
+## Follow-Up Sweep Notes - Command Palette Confirmation
+
+Changes applied:
+- Command Palette write confirmations now show the specific command description and explicitly say that nothing changes until confirmation.
+- Route navigation from the palette was checked while sweeping; navigation uses the central route metadata and avoids duplicate route pushes.
+
+Remaining friction:
+- Command parameter forms are intentionally minimal. Some commands still need richer parameter pickers later, such as choosing a meal plan by name instead of ID.
