@@ -145,7 +145,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
   }
 
   const integration = status?.integration ?? null;
-  const connected = integration?.status === "connected";
+  const connected = integration?.status === "connected" || integration?.status === "error";
   const importedBusyEventBlocks = useMemo(() => {
     const imported = new Map<string, number>();
     syncLog.forEach((row) => {
@@ -194,6 +194,11 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
           </div>
         ) : null}
         {error ? <ErrorState title="Calendar request failed" message={error} actions={<RetryButton onRetry={() => void loadCalendar()} isLoading={isLoading} />} className="mt-5" /> : null}
+        {integration?.status === "error" ? (
+          <div className="mt-5 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            Google Calendar is still connected, but the last operation failed. You can retry sync/import without reconnecting.
+          </div>
+        ) : null}
       </section>
 
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">

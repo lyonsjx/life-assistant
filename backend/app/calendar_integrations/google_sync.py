@@ -36,7 +36,7 @@ def get_google_integration(session: Session) -> CalendarIntegration | None:
 
 def get_connected_google_integration(session: Session) -> CalendarIntegration:
     integration = get_google_integration(session)
-    if integration is None or integration.status != "connected":
+    if integration is None or integration.status not in {"connected", "error"}:
         raise RuntimeError("Google Calendar is not connected")
     if not integration.life_assistant_calendar_id:
         raise RuntimeError("Life Assistant Google Calendar is not configured")

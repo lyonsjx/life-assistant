@@ -9,6 +9,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.calendar_integrations.event_mapping import time_block_to_google_event
 from app.calendar_integrations.google_busy_import import import_google_busy_events
+from app.calendar_integrations.google_client import GoogleCalendarClient
 from app.calendar_integrations.google_event_import import import_busy_event_as_time_block
 from app.calendar_integrations.google_oauth import decrypt_token, encrypt_token
 from app.calendar_integrations.google_sync import delete_google_event_for_time_block, sync_selected_time_blocks, sync_time_block_to_google
@@ -24,12 +25,17 @@ class FakeGoogleCalendarClient:
         missing_delete: bool = False,
         events_payload: dict | None = None,
         sync_token_error_once: bool = False,
+        calendars: list[dict] | None = None,
+        fail_event_calendar_ids: set[str] | None = None,
     ) -> None:
         self.fail = fail
         self.missing_update = missing_update
         self.missing_delete = missing_delete
         self.events_payload = events_payload or {"items": [], "nextSyncToken": "sync-next"}
         self.sync_token_error_once = sync_token_error_once
+        self.calendars = calendars
+        self.fail_event_calendar_ids = fail_event_calendar_ids or set()
+        self.list_event_calls: list[tuple[str, str | None]] = []
         self.created: list[dict] = []
         self.updated: list[tuple[str, str, dict]] = []
         self.deleted: list[tuple[str, str]] = []
@@ -62,7 +68,7 @@ class FakeGoogleCalendarClient:
         return {"access_token": "refreshed-access", "expires_in": 3600}
 
     def list_calendars(self) -> list[dict]:
-        return [
+        return self.calendars or [
             {"id": "primary", "summary": "Personal"},
             {"id": "life-calendar", "summary": "Life Assistant"},
         ]
@@ -75,6 +81,9 @@ class FakeGoogleCalendarClient:
         time_max: datetime | None = None,
         sync_token: str | None = None,
     ) -> dict:
+        self.list_event_calls.append((calendar_id, sync_token))
+        if calendar_id in self.fail_event_calendar_ids:
+            raise RuntimeError('{"error": {"code": 404, "message": "Not Found"}}')
         if sync_token and self.sync_token_error_once:
             self.sync_token_error_once = False
             raise RuntimeError("410 Gone")
@@ -141,6 +150,16 @@ def test_mapping_time_block_to_google_event_payload(session: Session) -> None:
     assert payload["transparency"] == "opaque"
 
 
+def test_google_client_url_encodes_calendar_ids(session: Session) -> None:
+    client = GoogleCalendarClient("access-token")
+
+    url = client._calendar_url("en.canadian#holiday@group.v.calendar.google.com", "/events")
+
+    assert "%23" in url
+    assert "%40" in url
+    assert "#holiday" not in url
+
+
 def test_sync_avoids_duplicate_events(session: Session) -> None:
     block = add_time_block(session)
     fake_client = FakeGoogleCalendarClient()
@@ -198,6 +217,7 @@ def test_sync_error_marks_local_status(session: Session) -> None:
     integration = session.exec(select(CalendarIntegration).where(CalendarIntegration.provider == "google")).first()
     assert block.google_sync_status == "error"
     assert integration is not None
+    assert integration.status == "connected"
     assert integration.last_sync_status == "error"
     assert "google unavailable" in (integration.last_error or "")
     log = session.exec(select(SystemLog).where(SystemLog.module == "calendar", SystemLog.level == "error")).first()
@@ -385,6 +405,49 @@ def test_busy_import_410_sync_token_runs_full_sync(session: Session) -> None:
     assert result.imported == 1
     session.refresh(integration)
     assert integration.busy_sync_token == "sync-next"
+
+
+def test_busy_import_multiple_calendars_uses_full_range_not_shared_sync_token(session: Session) -> None:
+    integration = session.exec(select(CalendarIntegration).where(CalendarIntegration.provider == "google")).one()
+    integration.busy_sync_token = "old-token"
+    session.add(integration)
+    session.commit()
+    fake_client = FakeGoogleCalendarClient(
+        events_payload=google_event_payload(),
+        calendars=[
+            {"id": "primary", "summary": "Personal"},
+            {"id": "team@example.com", "summary": "Team"},
+            {"id": "life-calendar", "summary": "Life Assistant"},
+        ],
+    )
+
+    result = import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+
+    assert result.imported == 2
+    assert fake_client.list_event_calls == [("primary", None), ("team@example.com", None)]
+    session.refresh(integration)
+    assert integration.status == "connected"
+    assert integration.busy_sync_token is None
+
+
+def test_busy_import_skips_inaccessible_calendar_without_disconnect(session: Session) -> None:
+    fake_client = FakeGoogleCalendarClient(
+        events_payload=google_event_payload(),
+        calendars=[
+            {"id": "primary", "summary": "Personal"},
+            {"id": "en.canadian#holiday@group.v.calendar.google.com", "summary": "Holidays"},
+            {"id": "life-calendar", "summary": "Life Assistant"},
+        ],
+        fail_event_calendar_ids={"en.canadian#holiday@group.v.calendar.google.com"},
+    )
+
+    result = import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+
+    assert result.imported == 1
+    assert len(result.errors) == 1
+    assert "Holidays" in result.errors[0]
+    integration = session.exec(select(CalendarIntegration).where(CalendarIntegration.provider == "google")).one()
+    assert integration.status == "connected"
 
 
 def test_transparent_google_events_do_not_create_busy_conflicts(session: Session) -> None:

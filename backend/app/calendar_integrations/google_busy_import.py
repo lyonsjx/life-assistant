@@ -9,7 +9,7 @@ from sqlmodel import Session, select
 from ..core.feature_flags import is_feature_enabled
 from ..core.system_log import record_system_log
 from ..models import CalendarIntegration, GoogleBusyEvent, GoogleBusyEventRead, GoogleBusyImportResult, utc_now
-from .calendar_errors import is_sync_token_gone_error, record_calendar_error
+from .calendar_errors import is_not_found_error, is_sync_token_gone_error, record_calendar_error
 from .google_sync import get_access_token_for_integration, get_connected_google_integration
 
 
@@ -125,6 +125,8 @@ def import_google_busy_events(
             and calendar.get("id") != integration.life_assistant_calendar_id
             and not calendar.get("deleted", False)
         ]
+        allow_sync_token_storage = len(importable) == 1
+        use_sync_token = integration.busy_sync_token if allow_sync_token_storage else None
         for calendar in importable:
             calendar_id = str(calendar["id"])
             calendar_name = str(calendar.get("summary") or calendar_id)
@@ -133,14 +135,36 @@ def import_google_busy_events(
                     calendar_id,
                     time_min=time_min,
                     time_max=time_max,
-                    sync_token=integration.busy_sync_token,
+                    sync_token=use_sync_token,
                 )
             except Exception as exc:
-                if not integration.busy_sync_token or not is_sync_token_gone_error(exc):
-                    raise
-                integration.busy_sync_token = None
-                result.full_sync = True
-                payload = google_client.list_events(calendar_id, time_min=time_min, time_max=time_max, sync_token=None)
+                if use_sync_token and is_sync_token_gone_error(exc):
+                    integration.busy_sync_token = None
+                    use_sync_token = None
+                    result.full_sync = True
+                    payload = google_client.list_events(calendar_id, time_min=time_min, time_max=time_max, sync_token=None)
+                elif is_not_found_error(exc):
+                    message = f"Skipped inaccessible Google calendar {calendar_name}: {exc}"
+                    result.errors.append(message)
+                    record_system_log(
+                        session,
+                        level="warning",
+                        module="calendar",
+                        message="Google busy calendar skipped",
+                        details={"calendar_id": calendar_id, "calendar_name": calendar_name, "error": str(exc)},
+                    )
+                    continue
+                else:
+                    message = f"Skipped Google calendar {calendar_name}: {exc}"
+                    result.errors.append(message)
+                    record_system_log(
+                        session,
+                        level="warning",
+                        module="calendar",
+                        message="Google busy calendar import failed",
+                        details={"calendar_id": calendar_id, "calendar_name": calendar_name, "error": str(exc)},
+                    )
+                    continue
             if isinstance(payload, list):
                 payload = {"items": payload}
 
@@ -157,18 +181,23 @@ def import_google_busy_events(
                 if saved is not None:
                     session.flush()
                     result.busy_events.append(GoogleBusyEventRead.model_validate(saved))
-            if payload.get("nextSyncToken"):
+            if allow_sync_token_storage and payload.get("nextSyncToken"):
                 integration.busy_sync_token = str(payload["nextSyncToken"])
+        if not allow_sync_token_storage:
+            integration.busy_sync_token = None
 
         integration.last_busy_import_at = utc_now()
-        integration.last_error = None
+        integration.status = "connected"
+        integration.last_error = "; ".join(result.errors)[:4000] if result.errors else None
         integration.updated_at = utc_now()
         session.add(integration)
         session.commit()
-        record_system_log(session, level="info", module="calendar", message="Google busy events imported", details=result.model_dump())
+        record_system_log(session, level="warning" if result.errors else "info", module="calendar", message="Google busy events imported", details=result.model_dump())
         return result
     except Exception as exc:
-        integration.status = "error"
+        # Preserve the connected account. A sync/import failure should not force
+        # the user through OAuth again unless token refresh itself is impossible.
+        integration.status = "connected"
         integration.last_error = str(exc)
         integration.updated_at = utc_now()
         session.add(integration)

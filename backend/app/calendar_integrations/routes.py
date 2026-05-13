@@ -211,7 +211,7 @@ def sync_google_calendar(session: Session = Depends(get_session)) -> GoogleCalen
 @router.post("/fix-calendar", response_model=CalendarIntegrationRead)
 def fix_life_assistant_calendar(session: Session = Depends(get_session)) -> CalendarIntegration:
     integration = get_google_integration(session)
-    if integration is None or integration.status != "connected":
+    if integration is None or integration.status == "disconnected":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Google Calendar is not connected")
     config = get_google_oauth_config()
     try:

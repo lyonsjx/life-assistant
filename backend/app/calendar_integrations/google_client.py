@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -67,17 +68,21 @@ class GoogleCalendarClient:
             raise RuntimeError("Google did not return a calendar id")
         return str(calendar_id)
 
+    def _calendar_url(self, calendar_id: str, suffix: str = "") -> str:
+        encoded_calendar_id = quote(calendar_id, safe="")
+        return f"{GOOGLE_CALENDAR_API_BASE}/calendars/{encoded_calendar_id}{suffix}"
+
     def create_event(self, calendar_id: str, event: dict) -> dict:
-        return self._request("POST", f"{GOOGLE_CALENDAR_API_BASE}/calendars/{calendar_id}/events", json=event)
+        return self._request("POST", self._calendar_url(calendar_id, "/events"), json=event)
 
     def update_event(self, calendar_id: str, event_id: str, event: dict) -> dict:
-        return self._request("PUT", f"{GOOGLE_CALENDAR_API_BASE}/calendars/{calendar_id}/events/{event_id}", json=event)
+        return self._request("PUT", self._calendar_url(calendar_id, f"/events/{quote(event_id, safe='')}"), json=event)
 
     def get_event(self, calendar_id: str, event_id: str) -> dict:
-        return self._request("GET", f"{GOOGLE_CALENDAR_API_BASE}/calendars/{calendar_id}/events/{event_id}")
+        return self._request("GET", self._calendar_url(calendar_id, f"/events/{quote(event_id, safe='')}"))
 
     def delete_event(self, calendar_id: str, event_id: str) -> None:
-        self._request("DELETE", f"{GOOGLE_CALENDAR_API_BASE}/calendars/{calendar_id}/events/{event_id}")
+        self._request("DELETE", self._calendar_url(calendar_id, f"/events/{quote(event_id, safe='')}"))
 
     def list_events(
         self,
@@ -98,7 +103,7 @@ class GoogleCalendarClient:
                 params["timeMin"] = time_min.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
             if time_max is not None:
                 params["timeMax"] = time_max.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
-        return self._request("GET", f"{GOOGLE_CALENDAR_API_BASE}/calendars/{calendar_id}/events", params=params)
+        return self._request("GET", self._calendar_url(calendar_id, "/events"), params=params)
 
 
 def token_expiry_from_seconds(expires_in: int | None) -> datetime | None:
