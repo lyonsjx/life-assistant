@@ -98,6 +98,7 @@ export function categoryClass(category: string | null | undefined) {
   if (value === "school") return "planner-event-school";
   if (value === "reminders" || value === "reminder") return "planner-event-reminders";
   if (value === "review") return "planner-event-review";
+  if (value === "sleep") return "planner-event-sleep";
   return "planner-event-other";
 }
 
