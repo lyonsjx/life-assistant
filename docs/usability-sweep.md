@@ -591,3 +591,12 @@ Changes applied:
 
 Remaining friction:
 - Finance import review rows are still dense inline editors; a drawer-based row editor would be clearer for larger statements.
+
+## Follow-Up Sweep Notes - Upload Error Consistency
+
+Changes applied:
+- Housework photo uploads and finance file uploads now use the shared API error parser.
+- Upload failures now get the same session/backend/validation handling as the rest of the app instead of falling back to raw request text.
+
+Remaining friction:
+- File upload screens could still benefit from per-file progress if uploads become large.

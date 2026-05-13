@@ -1174,8 +1174,7 @@ export async function uploadHomePhoto(payload: {
     body,
   });
   if (!response.ok) {
-    const message = await response.text();
-    throw new Error(message || `Request failed with status ${response.status}`);
+    throw new Error(await responseErrorMessage(response, "/housework/photos/upload"));
   }
   return (await response.json()) as HomePhotoUploadResult;
 }
@@ -1543,8 +1542,7 @@ export async function uploadFinanceImportFile(file: File, accountId?: number | n
     body,
   });
   if (!response.ok) {
-    const message = await response.text();
-    throw new Error(message || `Request failed with status ${response.status}`);
+    throw new Error(await responseErrorMessage(response, "/finance/imports/upload"));
   }
   return (await response.json()) as FinanceImportRun;
 }
