@@ -1667,6 +1667,10 @@ export function getRecipeSiteImports(): Promise<RecipeSiteImportRun[]> {
   return request<RecipeSiteImportRun[]>("/meals/site-imports");
 }
 
+export function getRecipeSiteImport(runId: number): Promise<RecipeSiteImportRun> {
+  return request<RecipeSiteImportRun>(`/meals/site-imports/${runId}`);
+}
+
 export function discoverRecipeSiteImport(runId: number, sitemapOnly = false): Promise<RecipeSiteImportRun> {
   return request<RecipeSiteImportRun>(`/meals/site-imports/${runId}/discover?sitemap_only=${String(sitemapOnly)}`, {
     method: "POST",

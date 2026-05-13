@@ -60,6 +60,7 @@ import {
   getRecipeImport,
   getRecipeImports,
   getRecipeRecommendations,
+  getRecipeSiteImport,
   getRecipeSiteImportCandidates,
   getRecipeSiteImportItems,
   getRecipeSiteImports,
@@ -214,6 +215,37 @@ function siteStepProgress(active: "create" | "discover" | "load" | "done" | "fai
     { label: "Check robots.txt and discover recipe URLs", status: active === "create" ? "pending" : active === "discover" ? "running" : active === "failed" ? "failed" : "done" },
     { label: "Load candidates and previews", status: active === "load" ? "running" : active === "done" ? "done" : active === "failed" ? "failed" : "pending" },
   ];
+}
+
+function summarizeSiteImport(run: RecipeSiteImportRun, candidates: RecipeSiteCandidateUrl[], items: RecipeBulkImportItem[]): ImportProgress {
+  const failedCandidates = candidates.filter((candidate) => candidate.status === "failed");
+  const blockedCandidates = failedCandidates.filter((candidate) => candidate.error_message?.toLowerCase().includes("restricted") || candidate.error_message?.toLowerCase().includes("blocked"));
+  const notRecipes = candidates.filter((candidate) => candidate.status === "not_recipe");
+  const previewedItems = items.filter((item) => item.status === "previewed");
+  const duplicateItems = items.filter((item) => item.status === "duplicate");
+  const failedItems = items.filter((item) => item.status === "failed");
+  const hasFailures = failedCandidates.length > 0 || failedItems.length > 0 || run.status === "failed" || run.status === "needs_review";
+
+  let detail = run.error_message || `${candidates.length} candidate URL${candidates.length === 1 ? "" : "s"} found. ${previewedItems.length} preview${previewedItems.length === 1 ? "" : "s"} ready to import.`;
+  if (candidates.length === 0) {
+    detail = run.error_message || "No candidate recipe URLs were found from the sitemap or submitted page.";
+  } else if (previewedItems.length === 0 && blockedCandidates.length > 0) {
+    detail = `${blockedCandidates.length} candidate page${blockedCandidates.length === 1 ? "" : "s"} could not be fetched because the source site returned a restricted or blocked response. Open the candidate list below for the exact HTTP message.`;
+  } else if (previewedItems.length === 0 && failedCandidates.length > 0) {
+    detail = `${failedCandidates.length} candidate page${failedCandidates.length === 1 ? "" : "s"} failed to preview. The sitemap may be returning collection pages, or the site may be blocking automated access.`;
+  } else if (previewedItems.length === 0 && notRecipes.length > 0) {
+    detail = `${notRecipes.length} candidate page${notRecipes.length === 1 ? "" : "s"} did not contain schema.org Recipe metadata.`;
+  } else if (previewedItems.length > 0) {
+    detail = `${previewedItems.length} recipe preview${previewedItems.length === 1 ? "" : "s"} ready. ${duplicateItems.length ? `${duplicateItems.length} duplicate${duplicateItems.length === 1 ? "" : "s"} skipped. ` : ""}${failedCandidates.length || failedItems.length ? `${failedCandidates.length + failedItems.length} item${failedCandidates.length + failedItems.length === 1 ? "" : "s"} need review.` : "Select recipes below to import."}`;
+  }
+
+  return {
+    operation: "site-discovery",
+    state: hasFailures && previewedItems.length === 0 ? "error" : "success",
+    title: hasFailures && previewedItems.length === 0 ? "Site import needs attention" : "Site import status",
+    detail,
+    runId: run.id,
+  };
 }
 
 const initialRecipe: NewRecipe = {
@@ -393,6 +425,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [imports, setImports] = useState<RecipeImportRun[]>([]);
   const [selectedImport, setSelectedImport] = useState<RecipeImportDetail | null>(null);
   const [siteImports, setSiteImports] = useState<RecipeSiteImportRun[]>([]);
+  const [selectedSiteImportRun, setSelectedSiteImportRun] = useState<RecipeSiteImportRun | null>(null);
   const [selectedSiteImportId, setSelectedSiteImportId] = useState<number | null>(null);
   const [siteCandidates, setSiteCandidates] = useState<RecipeSiteCandidateUrl[]>([]);
   const [bulkItems, setBulkItems] = useState<RecipeBulkImportItem[]>([]);
@@ -450,9 +483,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [error, setError] = useState<string | null>(null);
   const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
 
-  async function loadMeals(preferredPlanId = selectedPlanId, preferredListId = selectedGroceryListId, preferredRecipeId = selectedRecipeId) {
+  async function loadMeals(preferredPlanId = selectedPlanId, preferredListId = selectedGroceryListId, preferredRecipeId = selectedRecipeId, options: { showError?: boolean } = {}) {
     setIsLoading(true);
-    setError(null);
+    if (options.showError !== false) {
+      setError(null);
+    }
 
     try {
       const [summary, recipeList, tagList, categoryList, planList, groceryListList, pantryList, lowStockList, storeList, tripList, prepList, importList, siteImportList, recommendationList] =
@@ -510,7 +545,9 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setSiteImports(siteImportList);
       setRecommendations(recommendationList);
     } catch (caught) {
-      setError(readableError(caught, "Unable to load meals data"));
+      if (options.showError !== false) {
+        setError(readableError(caught, "Unable to load meals data"));
+      }
     } finally {
       setIsLoading(false);
     }
@@ -747,7 +784,13 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       if (run.recipe_id) {
         setSelectedRecipeId(run.recipe_id);
       }
-      await loadMeals(selectedPlanId, selectedGroceryListId, run.recipe_id ?? selectedRecipeId);
+      setImports((current) => [run, ...current.filter((item) => item.id !== run.id)]);
+      try {
+        setSelectedImport(await getRecipeImport(run.id));
+      } catch {
+        // The run summary is still visible in the import list.
+      }
+      await loadMeals(selectedPlanId, selectedGroceryListId, run.recipe_id ?? selectedRecipeId, { showError: false });
       setImportProgress({
         operation: "single-url",
         state: run.status === "failed" ? "error" : "success",
@@ -770,7 +813,17 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   }
 
   async function inspectImport(runId: number) {
-    setSelectedImport(await getRecipeImport(runId));
+    setError(null);
+    const detail = await getRecipeImport(runId);
+    setSelectedImport(detail);
+    if (detail.run.status === "failed") {
+      setImportProgress({
+        operation: "single-url",
+        state: "error",
+        title: "Recipe URL import failed",
+        detail: detail.run.error_message || "The importer could not read structured recipe data from this URL.",
+      });
+    }
   }
 
   async function approveImport(runId: number) {
@@ -799,13 +852,19 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     }
   }
 
-  async function refreshSiteImport(runId: number) {
-    const [candidates, items] = await Promise.all([getRecipeSiteImportCandidates(runId), getRecipeSiteImportItems(runId)]);
+  async function refreshSiteImport(runId: number, options: { showSummary?: boolean } = {}) {
+    setError(null);
+    const [run, candidates, items] = await Promise.all([getRecipeSiteImport(runId), getRecipeSiteImportCandidates(runId), getRecipeSiteImportItems(runId)]);
     setSelectedSiteImportId(runId);
+    setSelectedSiteImportRun(run);
     setSiteCandidates(candidates);
     setBulkItems(items);
     setSelectedBulkItemIds(items.filter((item) => item.status === "previewed").map((item) => item.id));
-    return { candidates, items };
+    setSiteImports((current) => [run, ...current.filter((item) => item.id !== run.id)]);
+    if (options.showSummary) {
+      setImportProgress(summarizeSiteImport(run, candidates, items));
+    }
+    return { run, candidates, items };
   }
 
   async function runSiteImport(event: FormEvent<HTMLFormElement>) {
@@ -845,7 +904,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         runId: run.id,
         steps: siteStepProgress("load"),
       });
-      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId, { showError: false });
       const { candidates, items } = await refreshSiteImport(run.id);
       const stopped = run.status === "failed" || run.status === "cancelled" || run.status === "needs_review";
       setImportProgress({
@@ -892,7 +951,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     try {
       const run = await parseRecipeSiteImportPreviews(runId);
       const { items } = await refreshSiteImport(runId);
-      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId, { showError: false });
       const failedItems = items.filter((item) => item.status === "failed").length;
       setImportProgress({
         operation: "site-previews",
@@ -945,7 +1004,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     try {
       const importedItems = await importSelectedSiteRecipes(runId, { item_ids: selectedBulkItemIds });
       const { items } = await refreshSiteImport(runId);
-      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId, { showError: false });
       const importedCount = importedItems.filter((item) => item.status === "imported").length;
       const duplicateCount = items.filter((item) => item.status === "duplicate").length;
       setImportProgress({
@@ -1378,7 +1437,14 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         </nav>
       </section>
 
-      {error ? <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div> : null}
+      {error ? (
+        <div className="flex items-start justify-between gap-3 rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          <span>{error}</span>
+          <button type="button" className="shrink-0 font-semibold text-rose-900 underline underline-offset-2" onClick={() => setError(null)}>
+            Dismiss
+          </button>
+        </div>
+      ) : null}
 
       {view === "dashboard" ? (
         <section className="grid gap-6">
@@ -2128,7 +2194,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 title: run.normalized_domain,
                 meta: `${run.status} - ${run.candidate_urls_found} candidates - ${run.recipes_imported} imported${run.error_message ? ` - ${run.error_message}` : ""}`,
                 actionLabel: "Open",
-                action: () => refreshSiteImport(run.id),
+                action: () => refreshSiteImport(run.id, { showSummary: true }),
                 secondaryActionLabel: "Parse previews",
                 secondaryAction: () => parseSelectedSitePreviews(run.id),
               }))}
@@ -2137,6 +2203,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
 
           {selectedSiteImportId ? (
             <Panel title="Bulk Recipe Preview">
+              {selectedSiteImportRun ? <SiteImportRunSummary run={selectedSiteImportRun} candidates={siteCandidates} items={bulkItems} /> : null}
               <div className="mb-4 flex flex-wrap gap-2">
                 <button type="button" className={secondaryButtonClass} onClick={() => parseSelectedSitePreviews(selectedSiteImportId)} disabled={isSaving}>
                   {importProgress?.operation === "site-previews" && importProgress.state === "running" ? (
@@ -2165,7 +2232,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                   rows={siteCandidates.slice(0, 12).map((candidate) => ({
                     key: String(candidate.id),
                     title: candidate.recipe_title ?? candidate.title ?? candidate.url,
-                    meta: `${candidate.status} - ${candidate.discovery_source}`,
+                    meta: `${candidate.status} - ${candidate.discovery_source}${candidate.error_message ? ` - ${candidate.error_message}` : ""}`,
                   }))}
                 />
               ) : (
@@ -2203,14 +2270,21 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 <StatusLine label="Site" value={selectedImport.run.detected_site_name ?? "unknown"} />
                 <StatusLine label="Title" value={selectedImport.run.extracted_title ?? selectedImport.raw?.parsed_title ?? "unknown"} />
                 {selectedImport.run.error_message ? <StatusLine label="Error" value={selectedImport.run.error_message} /> : null}
+                {selectedImport.run.status === "failed" ? (
+                  <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-950">
+                    This import did not produce parsed recipe metadata, so there is nothing to approve. If the error says restricted or login-required, the source site blocked the backend fetch even though the page may open in your browser.
+                  </div>
+                ) : null}
                 {selectedImport.raw?.parsed_ingredients_json ? <JsonPreview title="Parsed ingredients" value={selectedImport.raw.parsed_ingredients_json} /> : null}
                 {selectedImport.raw?.parsed_instructions_json ? <JsonPreview title="Parsed instructions" value={selectedImport.raw.parsed_instructions_json} /> : null}
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" className={buttonClass} onClick={() => approveImport(selectedImport.run.id)} disabled={isSaving || selectedImport.run.status === "imported"}>
-                    Approve
-                  </button>
+                  {selectedImport.run.status !== "failed" ? (
+                    <button type="button" className={buttonClass} onClick={() => approveImport(selectedImport.run.id)} disabled={isSaving || selectedImport.run.status === "imported"}>
+                      Approve
+                    </button>
+                  ) : null}
                   <button type="button" className={secondaryButtonClass} onClick={() => rejectImport(selectedImport.run.id)} disabled={isSaving}>
-                    Reject
+                    {selectedImport.run.status === "failed" ? "Dismiss failed import" : "Reject"}
                   </button>
                 </div>
               </div>
@@ -2510,6 +2584,36 @@ function EditableRow({ value, meta, onSave, onDelete }: { value: string; meta: s
           Remove
         </button>
       </div>
+    </div>
+  );
+}
+
+function SiteImportRunSummary({ run, candidates, items }: { run: RecipeSiteImportRun; candidates: RecipeSiteCandidateUrl[]; items: RecipeBulkImportItem[] }) {
+  const failedCandidates = candidates.filter((candidate) => candidate.status === "failed");
+  const blockedCandidates = failedCandidates.filter((candidate) => candidate.error_message?.toLowerCase().includes("restricted") || candidate.error_message?.toLowerCase().includes("blocked"));
+  const previewedItems = items.filter((item) => item.status === "previewed");
+  const duplicateItems = items.filter((item) => item.status === "duplicate");
+  const failedItems = items.filter((item) => item.status === "failed");
+
+  return (
+    <div className="mb-4 rounded-md border border-stone-200 bg-stone-50 p-4 text-sm">
+      <div className="grid gap-3 sm:grid-cols-4">
+        <StatusLine label="Run status" value={run.status} />
+        <StatusLine label="Candidates" value={String(candidates.length)} />
+        <StatusLine label="Ready previews" value={String(previewedItems.length)} />
+        <StatusLine label="Imported" value={String(run.recipes_imported)} />
+      </div>
+      <p className="mt-3 text-stone-600">
+        {blockedCandidates.length > 0
+          ? "The source site returned a restricted or blocked response for these pages. That means the app cannot import them with the normal local-first fetcher."
+          : failedCandidates.length + failedItems.length > 0
+            ? "Some pages failed to preview. The exact reason is shown on each candidate row below."
+            : duplicateItems.length > 0
+              ? "Some recipes were already in your library and were skipped as duplicates."
+              : previewedItems.length > 0
+                ? "Select the previews you want to save to your recipe library."
+                : "Parse previews to check whether these candidate pages contain structured Recipe data."}
+      </p>
     </div>
   );
 }

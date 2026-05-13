@@ -71,7 +71,7 @@ def block_private_target(url: str, *, allow_private: bool = False) -> None:
 def fetch_text(url: str, *, timeout: float = 15) -> tuple[str, str, str]:
     response = httpx.get(url, follow_redirects=True, timeout=timeout, headers={"User-Agent": USER_AGENT})
     if response.status_code in {401, 402, 403}:
-        raise RuntimeError("Page appears restricted, blocked, or login-required.")
+        raise RuntimeError(f"Page appears restricted, blocked, or login-required. HTTP {response.status_code}.")
     response.raise_for_status()
     return response.text, str(response.url), response.headers.get("content-type", "")
 

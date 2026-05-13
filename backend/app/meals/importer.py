@@ -63,7 +63,7 @@ def fetch_url(url: str) -> tuple[str, str]:
         headers={"User-Agent": "LifeAssistantLocalRecipeImporter/0.1"},
     )
     if response.status_code in {401, 402, 403}:
-        raise RuntimeError("Recipe page appears restricted or login-required.")
+        raise RuntimeError(f"Recipe page appears restricted or login-required. HTTP {response.status_code}.")
     response.raise_for_status()
     content_type = response.headers.get("content-type", "")
     if "text/html" not in content_type and "application/xhtml" not in content_type and not response.text.lstrip().startswith("<"):
