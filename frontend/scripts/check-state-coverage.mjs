@@ -10,7 +10,7 @@ const requiredComponents = {
 };
 
 const importantSurfaces = {
-  "App.tsx": ["EmptyState", "LoadingState", "ErrorState", "ModuleDisabledState"],
+  "App.tsx": ["EmptyState", "LoadingState", "ActionNotice", "ModuleDisabledState"],
   "PlannerCalendarPage.tsx": ["EmptyState", "LoadingState", "ErrorState"],
   "ReviewQueuePanel.tsx": ["EmptyState", "LoadingState", "ErrorState", "RetryButton"],
   "CommandPalette.tsx": ["LoadingState", "ErrorState"],

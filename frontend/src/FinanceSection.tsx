@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { friendlyErrorMessage } from "./errorHandling";
 import type { FormEvent, ReactNode } from "react";
 import { Loader2, Plus } from "lucide-react";
 
@@ -331,7 +332,7 @@ export default function FinanceSection() {
       setImportRules(ruleList);
       setAliases(aliasList);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to load finance data");
+      setError(friendlyErrorMessage(caught, "Unable to load finance data"));
     } finally {
       setIsLoading(false);
     }
@@ -369,7 +370,7 @@ export default function FinanceSection() {
       setEditingAccountId(null);
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save account");
+      setError(friendlyErrorMessage(caught, "Unable to save account"));
     } finally {
       setIsSaving(false);
     }
@@ -384,7 +385,7 @@ export default function FinanceSection() {
       setEditingCategoryId(null);
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save category");
+      setError(friendlyErrorMessage(caught, "Unable to save category"));
     } finally {
       setIsSaving(false);
     }
@@ -399,7 +400,7 @@ export default function FinanceSection() {
       setEditingTransactionId(null);
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save transaction");
+      setError(friendlyErrorMessage(caught, "Unable to save transaction"));
     } finally {
       setIsSaving(false);
     }
@@ -414,7 +415,7 @@ export default function FinanceSection() {
       setEditingBudgetId(null);
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save budget");
+      setError(friendlyErrorMessage(caught, "Unable to save budget"));
     } finally {
       setIsSaving(false);
     }
@@ -429,7 +430,7 @@ export default function FinanceSection() {
       setEditingBillId(null);
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save bill");
+      setError(friendlyErrorMessage(caught, "Unable to save bill"));
     } finally {
       setIsSaving(false);
     }
@@ -444,7 +445,7 @@ export default function FinanceSection() {
       setEditingDebtId(null);
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save debt");
+      setError(friendlyErrorMessage(caught, "Unable to save debt"));
     } finally {
       setIsSaving(false);
     }
@@ -459,7 +460,7 @@ export default function FinanceSection() {
       setEditingGoalId(null);
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save savings goal");
+      setError(friendlyErrorMessage(caught, "Unable to save savings goal"));
     } finally {
       setIsSaving(false);
     }
@@ -471,7 +472,7 @@ export default function FinanceSection() {
       await scanFinanceImports();
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to scan finance inbox");
+      setError(friendlyErrorMessage(caught, "Unable to scan finance inbox"));
     } finally {
       setIsSaving(false);
     }
@@ -484,7 +485,7 @@ export default function FinanceSection() {
         setError(result.error ? `${result.error} (${result.path})` : `Inbox folder: ${result.path}`);
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to open finance inbox");
+      setError(friendlyErrorMessage(caught, "Unable to open finance inbox"));
     }
   }
 
@@ -502,7 +503,7 @@ export default function FinanceSection() {
       await loadFinance();
       setSelectedRunRows(await getFinanceImportRunRows(run.id));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to upload finance file");
+      setError(friendlyErrorMessage(caught, "Unable to upload finance file"));
     } finally {
       setIsSaving(false);
     }
@@ -514,7 +515,7 @@ export default function FinanceSection() {
       await cleanupFinanceImports();
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to clean up archive");
+      setError(friendlyErrorMessage(caught, "Unable to clean up archive"));
     } finally {
       setIsSaving(false);
     }
@@ -540,7 +541,7 @@ export default function FinanceSection() {
       setImportSettings(updated);
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save import settings");
+      setError(friendlyErrorMessage(caught, "Unable to save import settings"));
     } finally {
       setIsSaving(false);
     }
@@ -559,7 +560,7 @@ export default function FinanceSection() {
       setEditingAliasId(null);
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save account alias");
+      setError(friendlyErrorMessage(caught, "Unable to save account alias"));
     } finally {
       setIsSaving(false);
     }
@@ -578,7 +579,7 @@ export default function FinanceSection() {
       await loadFinance();
       setSelectedRunRows(await getFinanceImportRunRows(run.id));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to map import run");
+      setError(friendlyErrorMessage(caught, "Unable to map import run"));
     } finally {
       setIsSaving(false);
     }
@@ -593,7 +594,7 @@ export default function FinanceSection() {
       setEditingRuleId(null);
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save import rule");
+      setError(friendlyErrorMessage(caught, "Unable to save import rule"));
     } finally {
       setIsSaving(false);
     }
@@ -605,7 +606,7 @@ export default function FinanceSection() {
       await applyTransactionImportRule(ruleId);
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to apply import rule");
+      setError(friendlyErrorMessage(caught, "Unable to apply import rule"));
     } finally {
       setIsSaving(false);
     }
@@ -616,7 +617,7 @@ export default function FinanceSection() {
       await approveImportedTransactionRaw(rawId);
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to approve row");
+      setError(friendlyErrorMessage(caught, "Unable to approve row"));
     }
   }
 
@@ -625,7 +626,7 @@ export default function FinanceSection() {
       await updateImportedTransactionRaw(rawId, update);
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update row");
+      setError(friendlyErrorMessage(caught, "Unable to update row"));
     }
   }
 
@@ -634,7 +635,7 @@ export default function FinanceSection() {
       await excludeImportedTransactionRaw(rawId);
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to exclude row");
+      setError(friendlyErrorMessage(caught, "Unable to exclude row"));
     }
   }
 
@@ -646,7 +647,7 @@ export default function FinanceSection() {
         setSelectedStatementRows(await getStatementTransactions(selectedStatementId));
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update statement row");
+      setError(friendlyErrorMessage(caught, "Unable to update statement row"));
     }
   }
 
@@ -658,7 +659,7 @@ export default function FinanceSection() {
         setSelectedStatementRows(await getStatementTransactions(selectedStatementId));
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to approve statement row");
+      setError(friendlyErrorMessage(caught, "Unable to approve statement row"));
     }
   }
 
@@ -670,7 +671,7 @@ export default function FinanceSection() {
         setSelectedStatementRows(await getStatementTransactions(selectedStatementId));
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to exclude statement row");
+      setError(friendlyErrorMessage(caught, "Unable to exclude statement row"));
     }
   }
 
@@ -682,7 +683,7 @@ export default function FinanceSection() {
       setSelectedRawIds([]);
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to approve selected rows");
+      setError(friendlyErrorMessage(caught, "Unable to approve selected rows"));
     } finally {
       setIsSaving(false);
     }
@@ -696,7 +697,7 @@ export default function FinanceSection() {
       setSelectedRawIds([]);
       await loadFinance();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to exclude selected rows");
+      setError(friendlyErrorMessage(caught, "Unable to exclude selected rows"));
     } finally {
       setIsSaving(false);
     }
@@ -719,7 +720,7 @@ export default function FinanceSection() {
       await loadFinance();
       await selectStatement(statementId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to approve statement");
+      setError(friendlyErrorMessage(caught, "Unable to approve statement"));
     } finally {
       setIsSaving(false);
     }
@@ -732,7 +733,7 @@ export default function FinanceSection() {
       await loadFinance();
       await selectStatement(statementId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to reject statement");
+      setError(friendlyErrorMessage(caught, "Unable to reject statement"));
     } finally {
       setIsSaving(false);
     }
@@ -855,7 +856,7 @@ export default function FinanceSection() {
         </nav>
       </section>
 
-      {error ? <ErrorState title="Finance request failed" message={error} actions={<RetryButton onRetry={() => void loadFinance()} isLoading={isLoading} />} /> : null}
+      {error ? <ErrorState title="Finance needs attention" message={error} actions={<RetryButton onRetry={() => void loadFinance()} isLoading={isLoading} />} /> : null}
 
       {view === "overview" ? (
         <section className="grid gap-6">

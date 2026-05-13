@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { friendlyErrorMessage } from "./errorHandling";
 import { AlertTriangle, Archive, CheckCircle2, EyeOff, Loader2, RotateCw, ToggleLeft, ToggleRight } from "lucide-react";
 
 import {
@@ -238,7 +239,7 @@ export default function SystemSection() {
       setAssistantProposals(proposals);
       setAssistantActionLogs(assistantLogs);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to load system data");
+      setError(friendlyErrorMessage(caught, "Unable to load system data"));
     } finally {
       setIsLoading(false);
     }
@@ -254,7 +255,7 @@ export default function SystemSection() {
       const updated = await resolveCoreReviewItem(reviewId);
       setReviewItems((items) => items.filter((item) => item.id !== updated.id));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to resolve review item");
+      setError(friendlyErrorMessage(caught, "Unable to resolve review item"));
     }
   }
 
@@ -264,7 +265,7 @@ export default function SystemSection() {
       const updated = await dismissCoreReviewItem(reviewId);
       setReviewItems((items) => items.filter((item) => item.id !== updated.id));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to dismiss review item");
+      setError(friendlyErrorMessage(caught, "Unable to dismiss review item"));
     }
   }
 
@@ -274,7 +275,7 @@ export default function SystemSection() {
       const updated = await updateFeatureFlag(flag.id, { enabled: !flag.enabled });
       setFeatureFlags((flags) => flags.map((current) => (current.id === updated.id ? updated : current)));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update feature flag");
+      setError(friendlyErrorMessage(caught, "Unable to update feature flag"));
     }
   }
 
@@ -287,7 +288,7 @@ export default function SystemSection() {
       setBackups((current) => [created, ...current]);
       await loadSystem();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to run backup");
+      setError(friendlyErrorMessage(caught, "Unable to run backup"));
     } finally {
       setActiveJob(null);
     }
@@ -300,7 +301,7 @@ export default function SystemSection() {
       await cleanupBackups({});
       await loadSystem();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to clean up backups");
+      setError(friendlyErrorMessage(caught, "Unable to clean up backups"));
     } finally {
       setActiveJob(null);
     }
@@ -314,7 +315,7 @@ export default function SystemSection() {
       setExportRuns((current) => [created, ...current]);
       await loadSystem();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to create export");
+      setError(friendlyErrorMessage(caught, "Unable to create export"));
     } finally {
       setActiveJob(null);
     }
@@ -329,7 +330,7 @@ export default function SystemSection() {
       setRestoreValidation(validated);
       setRestoreRuns((current) => [validated, ...current]);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to validate backup");
+      setError(friendlyErrorMessage(caught, "Unable to validate backup"));
     } finally {
       setActiveJob(null);
     }
@@ -350,7 +351,7 @@ export default function SystemSection() {
       setRestoreRuns((current) => [restored, ...current]);
       await loadSystem();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to restore backup");
+      setError(friendlyErrorMessage(caught, "Unable to restore backup"));
     } finally {
       setActiveJob(null);
     }
@@ -364,7 +365,7 @@ export default function SystemSection() {
       setMigrationRuns((current) => [created, ...current]);
       await loadSystem();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to create migration backup");
+      setError(friendlyErrorMessage(caught, "Unable to create migration backup"));
     } finally {
       setActiveJob(null);
     }
@@ -376,7 +377,7 @@ export default function SystemSection() {
       await syncGoogleCalendar();
       await loadSystem();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to sync Google Calendar");
+      setError(friendlyErrorMessage(caught, "Unable to sync Google Calendar"));
     }
   }
 
@@ -386,7 +387,7 @@ export default function SystemSection() {
       await triggerDueReminders();
       await loadSystem();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to trigger due reminders");
+      setError(friendlyErrorMessage(caught, "Unable to trigger due reminders"));
     }
   }
 
@@ -396,7 +397,7 @@ export default function SystemSection() {
     try {
       setSmokeResult(await runSmokeCheck());
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to run smoke checks");
+      setError(friendlyErrorMessage(caught, "Unable to run smoke checks"));
     } finally {
       setActiveJob(null);
     }
@@ -411,7 +412,7 @@ export default function SystemSection() {
       setDemoResult(result);
       await loadSystem();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to seed demo data");
+      setError(friendlyErrorMessage(caught, "Unable to seed demo data"));
     } finally {
       setActiveJob(null);
     }
@@ -426,7 +427,7 @@ export default function SystemSection() {
       setDemoResult(result);
       await loadSystem();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to clear demo data");
+      setError(friendlyErrorMessage(caught, "Unable to clear demo data"));
     } finally {
       setActiveJob(null);
     }
@@ -434,7 +435,7 @@ export default function SystemSection() {
 
   return (
     <div className="grid gap-6">
-      {error ? <ErrorState title="System action failed" message={error} actions={<RetryButton onRetry={() => void loadSystem()} isLoading={isLoading} />} /> : null}
+      {error ? <ErrorState title="System action needs attention" message={error} actions={<RetryButton onRetry={() => void loadSystem()} isLoading={isLoading} />} /> : null}
       {isLoading ? <LoadingState label="Loading system health, backups, and logs" /> : null}
 
       <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { friendlyErrorMessage } from "./errorHandling";
 import type { ReactNode } from "react";
 import { CalendarCheck, CalendarPlus, ExternalLink, Loader2, RefreshCw, Unplug } from "lucide-react";
 
@@ -73,7 +74,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       setBusyEvents(busyResult);
       setImportFilters(filterResult);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to load calendar settings");
+      setError(friendlyErrorMessage(caught, "Unable to load calendar settings"));
     } finally {
       setIsLoading(false);
     }
@@ -91,7 +92,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       await disconnectGoogleCalendar();
       await loadCalendar();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to disconnect Google Calendar");
+      setError(friendlyErrorMessage(caught, "Unable to disconnect Google Calendar"));
     } finally {
       setIsSaving(false);
     }
@@ -106,7 +107,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       await loadCalendar();
       await onAfterSync?.();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to sync Google Calendar");
+      setError(friendlyErrorMessage(caught, "Unable to sync Google Calendar"));
     } finally {
       setIsSaving(false);
     }
@@ -121,7 +122,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       await loadCalendar();
       await onAfterSync?.();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to import Google busy events");
+      setError(friendlyErrorMessage(caught, "Unable to import Google busy events"));
     } finally {
       setIsSaving(false);
     }
@@ -136,7 +137,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       await loadCalendar();
       await onAfterSync?.();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to pull Google events into Planner");
+      setError(friendlyErrorMessage(caught, "Unable to pull Google events into Planner"));
     } finally {
       setIsSaving(false);
     }
@@ -151,7 +152,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       await loadCalendar();
       await onAfterSync?.();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to add Google event to Planner");
+      setError(friendlyErrorMessage(caught, "Unable to add Google event to Planner"));
     } finally {
       setIsSaving(false);
     }
@@ -164,7 +165,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       await fixGoogleLifeAssistantCalendar();
       await loadCalendar();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to verify the Life Assistant calendar");
+      setError(friendlyErrorMessage(caught, "Unable to verify the Life Assistant calendar"));
     } finally {
       setIsSaving(false);
     }
@@ -183,7 +184,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       setFilterTitleContains("");
       await loadCalendar();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to create Google Calendar import filter");
+      setError(friendlyErrorMessage(caught, "Unable to create Google Calendar import filter"));
     } finally {
       setIsSaving(false);
     }
@@ -196,7 +197,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       await updateGoogleCalendarImportFilter(importFilter.id, { enabled: !importFilter.enabled });
       await loadCalendar();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update Google Calendar import filter");
+      setError(friendlyErrorMessage(caught, "Unable to update Google Calendar import filter"));
     } finally {
       setIsSaving(false);
     }
@@ -210,7 +211,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       await deleteGoogleCalendarImportFilter(importFilter.id);
       await loadCalendar();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to delete Google Calendar import filter");
+      setError(friendlyErrorMessage(caught, "Unable to delete Google Calendar import filter"));
     } finally {
       setIsSaving(false);
     }
@@ -223,7 +224,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       const authorizationUrl = await getGoogleCalendarConnectUrl();
       window.location.assign(authorizationUrl);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to start Google Calendar connection");
+      setError(friendlyErrorMessage(caught, "Unable to start Google Calendar connection"));
       setIsSaving(false);
     }
   }
@@ -281,7 +282,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
             Google Calendar OAuth is not configured. Set the Google Calendar environment variables on the backend.
           </div>
         ) : null}
-        {error ? <ErrorState title="Calendar request failed" message={error} actions={<RetryButton onRetry={() => void loadCalendar()} isLoading={isLoading} />} className="mt-5" /> : null}
+        {error ? <ErrorState title="Calendar needs attention" message={error} actions={<RetryButton onRetry={() => void loadCalendar()} isLoading={isLoading} />} className="mt-5" /> : null}
         {integration?.status === "error" ? (
           <div className="mt-5 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             Google Calendar is still connected, but the last operation failed. You can retry sync/import without reconnecting.

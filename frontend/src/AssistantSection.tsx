@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { friendlyErrorMessage } from "./errorHandling";
 import { Bot, CheckCircle2, Loader2, MessageSquarePlus, ShieldCheck, Trash2, XCircle } from "lucide-react";
 
 import {
@@ -58,7 +59,7 @@ export default function AssistantSection() {
   }
 
   useEffect(() => {
-    loadConversations().catch((caught) => setError(caught instanceof Error ? caught.message : "Unable to load assistant"));
+    loadConversations().catch((caught) => setError(friendlyErrorMessage(caught, "Unable to load assistant")));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -85,7 +86,7 @@ export default function AssistantSection() {
       setDetail(await getAssistantConversation(response.conversation.id));
       await loadConversations(response.conversation.id);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Assistant message failed");
+      setError(friendlyErrorMessage(caught, "Assistant message failed"));
     } finally {
       setIsLoading(false);
     }
@@ -101,7 +102,7 @@ export default function AssistantSection() {
       setDetail(await getAssistantConversation(response.conversation.id));
       await loadConversations(response.conversation.id);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Assistant message failed");
+      setError(friendlyErrorMessage(caught, "Assistant message failed"));
     } finally {
       setIsLoading(false);
     }
@@ -131,7 +132,7 @@ export default function AssistantSection() {
       }
       if (detail) setDetail(await getAssistantConversation(detail.id));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Proposal update failed");
+      setError(friendlyErrorMessage(caught, "Proposal update failed"));
     } finally {
       setIsLoading(false);
     }
@@ -182,7 +183,7 @@ export default function AssistantSection() {
           </div>
         </div>
 
-        {error ? <ErrorState title="Assistant request failed" message={error} actions={<RetryButton onRetry={() => void loadConversations()} isLoading={isLoadingConversations} />} className="rounded-none border-x-0 border-t-0" /> : null}
+        {error ? <ErrorState title="Assistant needs attention" message={error} actions={<RetryButton onRetry={() => void loadConversations()} isLoading={isLoadingConversations} />} className="rounded-none border-x-0 border-t-0" /> : null}
 
         <div className="flex-1 overflow-y-auto px-5 py-4">
           {isLoadingConversations && !detail ? (

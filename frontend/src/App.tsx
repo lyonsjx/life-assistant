@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { Bell, Bot, CalendarCheck, CalendarDays, CheckCircle2, Circle, Command, DollarSign, Dumbbell, FileText, Home, Inbox, Lightbulb, ListTodo, Loader2, LockKeyhole, Plus, Send, Settings, ShieldCheck, Utensils } from "lucide-react";
+import { friendlyErrorMessage } from "./errorHandling";
+import { AlertTriangle, Bell, Bot, CalendarCheck, CalendarDays, CheckCircle2, Circle, Command, DollarSign, Dumbbell, FileText, Home, Inbox, Lightbulb, ListTodo, Loader2, LockKeyhole, Plus, Send, Settings, ShieldCheck, Utensils, X } from "lucide-react";
 
 import {
   completeCoreAction,
@@ -76,7 +77,7 @@ import { AuthProvider, useAuth } from "./AuthContext";
 import CommandPalette from "./CommandPalette";
 import MobileNavigation from "./MobileNavigation";
 import { InstallPrompt, OfflineBanner, UpdateAvailablePrompt } from "./PwaStatus";
-import { EmptyState, ErrorState, LoadingState, ModuleDisabledState, RetryButton } from "./components/ui";
+import { EmptyState, LoadingState, ModuleDisabledState } from "./components/ui";
 import {
   breadcrumbsForPath,
   isModuleRouteEnabled,
@@ -357,7 +358,7 @@ function AppContent() {
         carried_forward_notes: todaySummary.daily_closeout?.carried_forward_notes ?? "",
       });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to load your workspace");
+      setError(friendlyErrorMessage(caught, "Unable to load your workspace"));
     } finally {
       setIsLoading(false);
     }
@@ -383,7 +384,7 @@ function AppContent() {
       })
       .catch((caught) => {
         if (isMounted) {
-          setError(caught instanceof Error ? caught.message : "Unable to load planner week");
+          setError(friendlyErrorMessage(caught, "Unable to load planner week"));
         }
       });
 
@@ -564,7 +565,7 @@ function AppContent() {
       setInboxItems((current) => [created, ...current]);
       setCapture("");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to capture inbox item");
+      setError(friendlyErrorMessage(caught, "Unable to capture inbox item"));
     } finally {
       setIsCapturing(false);
     }
@@ -578,7 +579,7 @@ function AppContent() {
       const updated = await updateInboxItem(itemId, { status: "processed" });
       setInboxItems((current) => current.map((item) => (item.id === itemId ? updated : item)));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to mark item as processed");
+      setError(friendlyErrorMessage(caught, "Unable to mark item as processed"));
     } finally {
       setProcessingItemId(null);
     }
@@ -606,7 +607,7 @@ function AppContent() {
       setTasks((current) => [created, ...current]);
       setTaskForm(initialTask);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to create task");
+      setError(friendlyErrorMessage(caught, "Unable to create task"));
     } finally {
       setIsSavingTask(false);
     }
@@ -635,7 +636,7 @@ function AppContent() {
       setHabits((current) => [created, ...current]);
       setHabitForm(initialHabit);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to create habit");
+      setError(friendlyErrorMessage(caught, "Unable to create habit"));
     } finally {
       setIsSavingHabit(false);
     }
@@ -653,7 +654,7 @@ function AppContent() {
       });
       storeHabitLog(updated);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to log habit");
+      setError(friendlyErrorMessage(caught, "Unable to log habit"));
     } finally {
       setLoggingHabitId(null);
     }
@@ -672,7 +673,7 @@ function AppContent() {
       });
       setWeeklyReview((current) => (current ? { ...current, latest_review: saved } : current));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save weekly review");
+      setError(friendlyErrorMessage(caught, "Unable to save weekly review"));
     } finally {
       setIsSavingWeeklyReview(false);
     }
@@ -697,7 +698,7 @@ function AppContent() {
         : await createDailyCheckIn(payload);
       setTodayDashboard((current) => (current ? { ...current, daily_check_in: saved } : current));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save daily check-in");
+      setError(friendlyErrorMessage(caught, "Unable to save daily check-in"));
     } finally {
       setIsSavingCheckIn(false);
     }
@@ -720,7 +721,7 @@ function AppContent() {
         : await createDailyCloseout(payload);
       setTodayDashboard((current) => (current ? { ...current, daily_closeout: saved } : current));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save daily closeout");
+      setError(friendlyErrorMessage(caught, "Unable to save daily closeout"));
     } finally {
       setIsSavingCloseout(false);
     }
@@ -741,7 +742,7 @@ function AppContent() {
           : current,
       );
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update action item");
+      setError(friendlyErrorMessage(caught, "Unable to update action item"));
     }
   }
 
@@ -754,7 +755,7 @@ function AppContent() {
         current ? { ...current, open_review_items: current.open_review_items.filter((review) => review.id !== updated.id) } : current,
       );
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update review item");
+      setError(friendlyErrorMessage(caught, "Unable to update review item"));
     }
   }
 
@@ -765,7 +766,7 @@ function AppContent() {
       await generateDashboardWeeklyReviewSummary(weekDays[0].key);
       setDashboardWeeklyReview(await getDashboardWeeklyReview(weekDays[0].key));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to generate weekly summary");
+      setError(friendlyErrorMessage(caught, "Unable to generate weekly summary"));
     } finally {
       setIsSavingWeeklyReview(false);
     }
@@ -782,7 +783,7 @@ function AppContent() {
       await completeDashboardWeeklyReview(reviewId);
       setDashboardWeeklyReview(await getDashboardWeeklyReview(weekDays[0].key));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to complete weekly review");
+      setError(friendlyErrorMessage(caught, "Unable to complete weekly review"));
     } finally {
       setIsSavingWeeklyReview(false);
     }
@@ -797,7 +798,7 @@ function AppContent() {
       setDashboardWeeklyReview(await getDashboardWeeklyReview(weekDays[0].key));
       setScheduleWeek(await getScheduleWeek(weekDays[0].key));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to set up next week");
+      setError(friendlyErrorMessage(caught, "Unable to set up next week"));
     } finally {
       setIsSettingUpWeek(false);
     }
@@ -811,7 +812,7 @@ function AppContent() {
       setDashboardWeeklyReview(await getDashboardWeeklyReview(weekDays[0].key));
       setTodayDashboard(await getTodayDashboard(todayKey));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to sync Google Calendar");
+      setError(friendlyErrorMessage(caught, "Unable to sync Google Calendar"));
     } finally {
       setIsSavingWeeklyReview(false);
     }
@@ -825,7 +826,7 @@ function AppContent() {
       setDashboardWeeklyReview(await getDashboardWeeklyReview(weekDays[0].key));
       setTodayDashboard(await getTodayDashboard(todayKey));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to import Google busy events");
+      setError(friendlyErrorMessage(caught, "Unable to import Google busy events"));
     } finally {
       setIsSavingWeeklyReview(false);
     }
@@ -839,7 +840,7 @@ function AppContent() {
       setScheduleWeek(await generateScheduleWeek({ week_start: plannerWeekStart }));
       setEditingBlock(null);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to generate weekly schedule");
+      setError(friendlyErrorMessage(caught, "Unable to generate weekly schedule"));
     } finally {
       setIsGeneratingWeek(false);
     }
@@ -856,7 +857,7 @@ function AppContent() {
       setScheduleWeek(await getScheduleWeek(currentWeekStart));
       setEditingBlock(null);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to plan today");
+      setError(friendlyErrorMessage(caught, "Unable to plan today"));
     } finally {
       setIsGeneratingDay(false);
     }
@@ -884,7 +885,7 @@ function AppContent() {
       updateScheduleBlock(updated);
       setEditingBlock(updated);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update time block");
+      setError(friendlyErrorMessage(caught, "Unable to update time block"));
     } finally {
       setIsSavingBlock(false);
     }
@@ -901,7 +902,7 @@ function AppContent() {
         setBlockEditForm((current) => ({ ...current, status: updated.status }));
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update time block status");
+      setError(friendlyErrorMessage(caught, "Unable to update time block status"));
     }
   }
 
@@ -916,7 +917,7 @@ function AppContent() {
         setBlockEditForm((current) => ({ ...current, sync_to_google_calendar: updated.sync_to_google_calendar }));
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update Google Calendar sync setting");
+      setError(friendlyErrorMessage(caught, "Unable to update Google Calendar sync setting"));
     }
   }
 
@@ -927,7 +928,7 @@ function AppContent() {
       await syncGoogleTimeBlock(block.id);
       setScheduleWeek(await getScheduleWeek(plannerWeekStart));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to sync time block");
+      setError(friendlyErrorMessage(caught, "Unable to sync time block"));
     }
   }
 
@@ -938,7 +939,7 @@ function AppContent() {
       const updated = await deleteGoogleCalendarEvent(block.id);
       updateScheduleBlock(updated);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to remove Google Calendar event");
+      setError(friendlyErrorMessage(caught, "Unable to remove Google Calendar event"));
     }
   }
 
@@ -1051,7 +1052,9 @@ function AppContent() {
           </nav>
         ) : null}
 
-        {error ? <ErrorState title="Request failed" message={error} actions={<RetryButton onRetry={() => void loadData()} isLoading={isLoading} />} /> : null}
+        {error && activeView !== "today" ? (
+          <ActionNotice message={error} onDismiss={() => setError(null)} onRefresh={() => void loadData()} isRefreshing={isLoading} />
+        ) : null}
 
         {isLoading && !todayDashboard ? <LoadingState label="Loading Life Assistant workspace" /> : null}
 
@@ -1133,6 +1136,8 @@ function AppContent() {
                 </div>
               </div>
             </section>
+
+            {error ? <ActionNotice message={error} onDismiss={() => setError(null)} onRefresh={() => void loadData()} isRefreshing={isLoading} compact /> : null}
 
             <section className="sticky top-2 z-20 rounded-lg border border-cyan-100 bg-white/95 p-3 shadow-sm backdrop-blur md:hidden">
               <div className="grid grid-cols-3 gap-2 text-center text-xs">
@@ -2450,6 +2455,46 @@ function NotFoundPage({ onNavigate }: { onNavigate: (view: string) => void }) {
       }
       className="bg-white"
     />
+  );
+}
+
+function ActionNotice({
+  message,
+  onDismiss,
+  onRefresh,
+  isRefreshing = false,
+  compact = false,
+}: {
+  message: string;
+  onDismiss: () => void;
+  onRefresh?: () => void;
+  isRefreshing?: boolean;
+  compact?: boolean;
+}) {
+  return (
+    <section className={`rounded-lg border border-amber-200 bg-amber-50 text-amber-950 shadow-sm ${compact ? "px-3 py-2" : "p-4"}`} role="status" aria-live="polite">
+      <div className="flex items-start gap-3">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold">{compact ? "Action needs a different step" : "This action did not complete"}</p>
+          <p className="mt-1 text-sm leading-6">{message}</p>
+          {onRefresh ? (
+            <button
+              type="button"
+              className="mt-2 inline-flex min-h-9 items-center gap-2 rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 hover:border-amber-500 disabled:opacity-60"
+              onClick={onRefresh}
+              disabled={isRefreshing}
+            >
+              {isRefreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
+              Refresh data
+            </button>
+          ) : null}
+        </div>
+        <button type="button" onClick={onDismiss} className="rounded-md p-1 text-amber-900 hover:bg-amber-100" aria-label="Dismiss notice">
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+    </section>
   );
 }
 

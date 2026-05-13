@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { friendlyErrorMessage } from "../../errorHandling";
 import { Loader2, X } from "lucide-react";
 
 import SchedulingPanel from "../../SchedulingPanel";
@@ -54,7 +55,7 @@ export function PlannerSettingsDrawer({
         setProfiles(profileRows);
         setLimits(limitRows);
       })
-      .catch((caught) => setError(caught instanceof Error ? caught.message : "Unable to load planner settings."))
+      .catch((caught) => setError(friendlyErrorMessage(caught, "Unable to load planner settings.")))
       .finally(() => setIsLoading(false));
   }, [open]);
 
@@ -93,7 +94,7 @@ export function PlannerSettingsDrawer({
         ))}
       </div>
 
-      {error ? <ErrorState title="Planner settings failed" message={error} className="mt-5" /> : null}
+      {error ? <ErrorState title="Planner settings need attention" message={error} className="mt-5" /> : null}
       {isLoading ? <div className="mt-5 flex items-center gap-2 text-sm text-stone-600"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Loading settings</div> : null}
 
       {tab === "display" ? (

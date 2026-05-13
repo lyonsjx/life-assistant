@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { friendlyErrorMessage } from "./errorHandling";
 import type { ReactNode } from "react";
 import { Activity, CalendarPlus, CheckCircle2, RefreshCw, SkipForward } from "lucide-react";
 
@@ -245,7 +246,7 @@ export default function FitnessSection() {
         setError("Some Garmin data could not load. Core fitness data is still available; refresh or sync Garmin again in a minute.");
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to load fitness data");
+      setError(friendlyErrorMessage(caught, "Unable to load fitness data"));
     } finally {
       setIsLoading(false);
     }
@@ -262,7 +263,7 @@ export default function FitnessSection() {
       await action();
       await loadFitness();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Fitness action failed");
+      setError(friendlyErrorMessage(caught, "Fitness action failed"));
     } finally {
       setIsSaving(false);
     }
@@ -328,7 +329,7 @@ export default function FitnessSection() {
 
   return (
     <section className="grid gap-6">
-      {error ? <ErrorState title="Fitness request failed" message={error} actions={<RetryButton onRetry={() => void loadFitness()} isLoading={isLoading} />} /> : null}
+      {error ? <ErrorState title="Fitness needs attention" message={error} actions={<RetryButton onRetry={() => void loadFitness()} isLoading={isLoading} />} /> : null}
 
       <div className="flex flex-wrap gap-2">
         {tabs.map((tab) => (

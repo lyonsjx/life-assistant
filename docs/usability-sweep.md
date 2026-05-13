@@ -1,0 +1,456 @@
+# Life Assistant Usability Sweep
+
+Date: 2026-05-13
+
+Scope: app-wide route, tab, drawer, modal, list, form, notice, and action review. This is a granular working audit focused on confusing behavior, noisy UI, dead-end actions, overly technical language, and places where the user has to guess what the app is doing.
+
+## Changes Applied In This Pass
+
+- Added shared frontend error translation in `frontend/src/errorHandling.ts`.
+- Replaced most raw frontend `caught.message` surfaces with friendlier messages.
+- Converted common overlap errors into actionable language:
+  - Before: `Request failed, Time block overlaps with X`
+  - After: `That time is already taken by X. Choose another slot, shorten this block, or move the existing block first.`
+- Quieted the sticky backend/offline banner:
+  - The banner now shows a short status message.
+  - Technical frontend/API URL details are hidden behind a Details button.
+  - Last-known counts are no longer shouted at the top of the page by default.
+- Moved Today-page action errors out of the top-of-page red alert position.
+  - Today now shows a compact, dismissible amber action notice after the primary landing controls.
+- Renamed broad error-card titles from `Request failed` / `X request failed` to calmer `X needs attention` language.
+- Planner errors now show as guidance with Refresh Calendar and Dismiss actions instead of a generic red request failure.
+- Replaced the Command Palette's native browser prompts for common parameterized commands with an in-app parameter panel.
+- Tightened a brittle reminder regression test so it verifies the TimeBlock generated from the ScheduleRequest instead of whichever seeded block sorts first.
+
+## Cross-App Findings
+
+### Critical UX Problems
+
+- Top-level alerts can dominate the first viewport.
+  - A backend status warning, app action error, setup warning, insight warning, and module-specific warning can stack before the user reaches useful content.
+  - Fixed partially in this pass by quieting backend status and moving Today action errors.
+  - Remaining work: create a single notification center / status tray for non-urgent system messages.
+
+- Scheduling constraints feel like app failures.
+  - Many buttons can fail because a time block overlaps another block.
+  - Fixed partially in this pass with shared friendly overlap wording.
+  - Remaining work: show conflict-aware choices at the point of action: `Pick another time`, `Open Planner`, `Move existing block`.
+
+- The app often does not distinguish user-action errors from system errors.
+  - Example: validation, expected conflicts, auth timeout, backend crash, CORS, and unsupported site import all used similar red cards.
+  - Fixed partially with friendlier messages and less alarming titles.
+  - Remaining work: introduce separate notice variants: info, warning, constraint, error, system outage.
+
+### High Priority UX Problems
+
+- Some native `window.prompt` interactions remain outside the main command parameter flow.
+  - The Command Palette no longer uses browser prompts for Add Action, Add Schedule Request, Add Reminder, or Generate Grocery List.
+  - Remaining work: replace review-item reason prompts with an app-native reason picker.
+
+- Native `window.confirm` appears across Calendar, Planner, Meals, Fitness/Garmin, and System.
+  - Many confirmations are better than nothing, but native dialogs feel disconnected from the app and are easy to misread.
+  - Replace with the existing `ConfirmDialog` component, especially for restore, disconnect, delete/archive, clear session, and calendar filtering.
+
+- Several section tabs are too broad and too flat.
+  - Meals has 8 tabs; Fitness has 9; Settings has 20; Housework has 7; Finance has 8.
+  - The user has to know the app architecture to pick the right tab.
+  - Add short tab descriptions, group advanced tabs, and place primary next actions at the top of each section.
+
+- `Search` as a route is not a real standalone search page.
+  - `/search` currently redirects the user conceptually to Command Palette.
+  - Either make `/search` a real global search page or hide that route from visible navigation.
+
+- Long-running imports and syncs still need better progress history.
+  - Recipe site imports improved previously, but there are still flows where the user sees a spinner without knowing whether work is queued, blocked, or done.
+  - The site import flow should show run ID, current step, elapsed time, and a safe `Refresh run status` action.
+
+### Medium Priority UX Problems
+
+- Several dashboard cards use counts without enough context.
+  - Example: Tasks/Open/Inbox/Habits header cards are useful only if the user already knows what each means.
+  - Add click behavior and short subtitles.
+
+- Too many buttons use generic labels like `Run`, `Open`, `Seed Defaults`, `Sync`, `Approve`, `Reject`, `Import`.
+  - The labels are technically accurate but require module knowledge.
+  - Prefer object-specific labels: `Import selected recipes`, `Approve selected rows`, `Run Garmin sync`, `Open import run`.
+
+- Empty states are mostly present, but some are passive.
+  - Good empty states should answer: what is missing, why it matters, and what to do next.
+  - Several list panels still say only `No X yet`.
+
+- Settings is comprehensive but reads like an index, not a setup control room.
+  - Good for coverage, poor for daily use.
+  - Needs grouped left navigation, a `Needs attention` group, and clearer `safe/dangerous` separation.
+
+- Mobile views are usable but still dense in list-heavy sections.
+  - Finance import review rows, recipe import candidates, settings tabs, and calendar settings need stronger mobile-friendly cards.
+
+## Page And Surface Inventory
+
+### Today Dashboard
+
+Reviewed surfaces:
+- top app status banner
+- page header metrics
+- quick capture
+- assistant/command panel
+- setup progress
+- Today Insights
+- Daily Check-In
+- Today Schedule
+- Top Priorities
+- Needs Review
+- Due Now
+- Overdue Reminders
+- Snoozed
+- Habits summary
+- System Check
+- End-of-Day Closeout
+
+Findings:
+- The first viewport can feel like system diagnostics instead of a personal landing page.
+- Multiple alert surfaces can stack: backend banner, global action error, setup warning, insights, review warnings.
+- Schedule/action errors were too red and too generic.
+- Quick capture is useful, but `Capture type` could use visible helper text for `Schedule request` vs `Action`.
+- Header metric cards should be clickable and should explain what `Open` means.
+
+Recommended next fixes:
+- Add a compact `Today Status` strip with one line and expandable details.
+- Move setup warnings below schedule/review unless critical.
+- Add clearer next/current block hero card.
+- Add one action menu for `Sync`, `Run Insights`, `Process Requests` instead of many scattered alerts.
+
+### Planner
+
+Reviewed surfaces:
+- FullCalendar week/day/month/agenda
+- toolbar
+- Requests drawer
+- Conflicts drawer
+- Planner Settings drawer
+- Schedule Request drawer
+- Time Block detail drawer
+- Time Block edit drawer
+- legend
+- drag/drop and resize
+
+Findings:
+- Calendar readability has improved, but dense imported calendar blocks can still overwhelm the grid.
+- Overlap failures now have friendlier language.
+- Legend location was previously intrusive; keep it out of the calendar body.
+- Drag/drop constraints need in-context recovery choices, not only an error.
+- Settings drawer exposes advanced scheduling concepts but does not explain when to use Energy Profiles vs Load Limits.
+
+Recommended next fixes:
+- Add conflict-aware reschedule suggestions when an overlap happens.
+- Add calendar density controls near the calendar, not buried in settings.
+- Add calendar source filters directly to Planner.
+- Add clearer all-day/overnight treatment and continuation labels.
+
+### Review Queue
+
+Reviewed surfaces:
+- summary cards
+- filters
+- grouping
+- bulk actions
+- snooze
+- pin/unpin
+- action creation
+
+Findings:
+- Powerful, but still intimidating because every item gets equal visual weight inside groups.
+- Native prompt for dismiss/resolve reason is jarring.
+- Bulk actions are useful, but need a confirmation summary for destructive/large dismisses.
+
+Recommended next fixes:
+- Replace prompt reason with a small reason popover/modal.
+- Add `Handle this first` guided triage mode.
+- Collapse low-priority groups by default when critical/important items exist.
+
+### Insights
+
+Reviewed surfaces:
+- active insights
+- high priority
+- missing data
+- trends
+- runs
+- rules
+
+Findings:
+- Deterministic insights are explainable, but the page still feels like a rules dashboard.
+- `Run Today`, `Run Weekly`, and `Run All` need clearer descriptions.
+- Rule toggles are useful but should be considered advanced.
+
+Recommended next fixes:
+- Split into `What needs attention`, `Wins`, `Trends`, and `Rules`.
+- Move rule controls behind `Advanced`.
+- Add one-line explanation on every insight card: `Why this appeared`.
+
+### Reminders
+
+Reviewed surfaces:
+- today/upcoming/overdue lists
+- rules
+- settings
+- trigger job button
+- snooze/dismiss/complete
+
+Findings:
+- Core actions are clear.
+- Rules/settings are dense and not always connected to what the user sees today.
+- `Trigger due reminders` sounds operational rather than user-facing.
+
+Recommended next fixes:
+- Rename `Trigger due reminders` to `Check for due reminders`.
+- Put rules behind an Advanced section.
+- Add quick snooze chips directly on overdue cards.
+
+### Assistant And Command Palette
+
+Reviewed surfaces:
+- Assistant conversations
+- proposal cards
+- suggested prompts
+- command search
+- global search results
+- parameter prompts
+
+Findings:
+- Assistant page is understandable.
+- Proposal approval guardrails are good.
+- Command Palette now uses an in-app parameter panel for its common parameterized commands.
+- The `/search` route is a placeholder rather than a real page.
+
+Recommended next fixes:
+- Continue replacing remaining native prompts/confirmations with app-native dialogs.
+- Add a true `/search` page or remove it from visible navigation.
+- Add command success/failure toasts.
+
+### Meals
+
+Reviewed surfaces:
+- dashboard
+- recipes
+- recipe detail
+- meal plan
+- grocery list
+- pantry
+- shopping
+- recipe imports
+- bulk recipe preview
+- import review
+- meal prep
+
+Findings:
+- Recipe import progress is much better than before, but still has too many panels competing for attention.
+- Single URL import and site import live on the same tab but behave very differently.
+- Import failures are understandable, but the page needs a `What should I try next?` section.
+- Recipe forms are large and can feel like editing a database record.
+- Grocery list is one of the clearer mobile-friendly flows.
+
+Recommended next fixes:
+- Split Recipe Imports into a guided flow: `1. Source`, `2. Discover`, `3. Preview`, `4. Import`.
+- Add `Try these recipe catalogues` helper links/settings.
+- Add clearer distinction between candidate recipes, saved recipes, and planned meals.
+
+### Finance
+
+Reviewed surfaces:
+- overview
+- accounts
+- transactions
+- budgets
+- bills
+- debts
+- goals
+- imports
+- upload file
+- import run detail
+- account mapping
+- raw row review
+- statement review
+- import rules
+
+Findings:
+- Finance imports are functionally rich but visually the densest area of the app.
+- Account-aware upload is good, but the next step after upload is not always obvious.
+- Raw parsed rows use aria labels but still look like a spreadsheet with controls.
+- `Open Finance Inbox` should stay hidden/disabled in production.
+
+Recommended next fixes:
+- Turn import run detail into a stepper: `Uploaded`, `Account mapped`, `Rows parsed`, `Review`, `Imported`.
+- Add clearer row-level bulk approve/exclude guidance.
+- Keep raw parser controls behind `Advanced review`.
+
+### Housework
+
+Reviewed surfaces:
+- dashboard
+- rooms/zones
+- photos
+- jobs
+- schedule
+- supplies
+- review
+
+Findings:
+- Housework dashboard has useful panels, but the flow from room -> job -> chunks -> schedule is not obvious.
+- Photo upload privacy warning exists, but should be closer to the file picker if not already visible on mobile.
+- `Split`, `Approve`, `Complete`, `Skip` are clear but need status feedback after action.
+
+Recommended next fixes:
+- Add a simple `How housework flows` explanation in the empty state.
+- Add success notices for job split/schedule request creation.
+- Add room-level quick actions.
+
+### Fitness And Garmin
+
+Reviewed surfaces:
+- dashboard
+- running
+- lifting
+- templates
+- activity logs
+- plans
+- progress
+- Garmin
+- review
+
+Findings:
+- Garmin summary is useful but can become metrics-heavy quickly.
+- Sync button is now simpler, but failures still need better next steps.
+- Fitness tabs mix planning, logging, templates, Garmin, and review in one flat row.
+
+Recommended next fixes:
+- Group tabs into `Plan`, `Log`, `Progress`, `Garmin`, `Review`.
+- Add `Last sync`, `What changed`, and `What needs review` after Garmin sync.
+- Add direct `Schedule this workout` feedback when a schedule request is created.
+
+### Calendar Settings
+
+Reviewed surfaces:
+- connect/reconnect
+- sync
+- pull external Google events
+- import filters
+- sync log
+- imported busy events
+
+Findings:
+- The page contains the right controls, but too much operational detail appears at once.
+- Google event pull results are much clearer than before.
+- Import filters are powerful but need examples and preview.
+
+Recommended next fixes:
+- Add a top `Calendar connection health` card with one primary action.
+- Move logs and raw errors into Advanced.
+- Add `Preview matching events` for filters before applying.
+
+### Settings And Onboarding
+
+Reviewed surfaces:
+- dashboard
+- onboarding
+- profile
+- modules
+- anchors
+- planner
+- energy
+- load
+- calendar
+- finance
+- meals
+- housework
+- fitness
+- reminders
+- assistant
+- security
+- backups
+- privacy
+- system
+- flags
+
+Findings:
+- Coverage is excellent; navigation clarity is not.
+- 20 tabs is too many for a single horizontal tab row.
+- Several tabs are landing cards that link elsewhere; users may wonder whether they changed anything.
+- Security/backups/privacy need stronger visual separation from ordinary preferences.
+
+Recommended next fixes:
+- Convert Settings to grouped sidebar navigation.
+- Add `Needs attention`, `Daily use`, `Modules`, `System`, and `Advanced`.
+- Add disabled/coming-soon states to landing-only tabs.
+
+### System, Backups, Restore, Smoke Tests
+
+Reviewed surfaces:
+- health
+- production deployment
+- smoke tests
+- demo data
+- review items
+- logs
+- backups
+- exports
+- restore
+- migrations
+- calendar/reminder admin
+- feature flags
+
+Findings:
+- System is necessarily dense, but it currently mixes daily safety checks with developer controls.
+- Restore flow is confirmation-gated, which is good.
+- Demo data controls are guarded, but should remain advanced-only.
+- Some copy is long and operational.
+
+Recommended next fixes:
+- Split System into `Health`, `Data Safety`, `Integrations`, `Developer`.
+- Keep restore, demo data, migration, and feature flags behind Advanced.
+- Add one `Run smoke test` primary action at top with a concise result card.
+
+### Auth And Security
+
+Reviewed surfaces:
+- login
+- first setup
+- lock
+- sessions
+- local network settings
+- allowed origins
+
+Findings:
+- Login is straightforward.
+- Local network and CORS concepts are necessary but technical.
+- Security settings should use safer dialogs instead of native confirms for major changes.
+
+Recommended next fixes:
+- Add friendlier `Phone access setup` checklist.
+- Hide raw CORS/origin concepts behind advanced details after setup.
+
+## App-Wide Follow-Up Backlog
+
+1. Build a shared `Notice` component with variants:
+   - `info`
+   - `success`
+   - `warning`
+   - `constraint`
+   - `system-error`
+2. Add a global status tray so Today does not become a stack of banners.
+3. Replace all `window.prompt` calls with app-native parameter forms.
+4. Replace all `window.confirm` calls with `ConfirmDialog`.
+5. Add a command/action result toast system.
+6. Create a real `/search` page or hide the placeholder route.
+7. Add contextual recovery actions for scheduling overlaps.
+8. Group large tab sets into sidebar or segmented sections.
+9. Move logs/raw JSON/parser details behind Advanced panels.
+10. Add page-specific `What do I do next?` empty states.
+
+## Validation Notes
+
+- Frontend production build passed after the shared error-message changes.
+- Backend test behavior was tightened; backend business logic was not changed in this pass.
+- No API contracts were changed.
+- Frontend route/state/planner/form/data checks passed.
+- Full backend test suite passed: 285 tests.

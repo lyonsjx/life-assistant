@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { friendlyErrorMessage } from "./errorHandling";
 import { CheckCircle2, Lightbulb, Loader2, Plus, RefreshCw, SlidersHorizontal, TrendingUp, XCircle } from "lucide-react";
 
 import {
@@ -73,7 +74,7 @@ export default function InsightsSection() {
       setRuns(runList);
       setTrends(trendList);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to load insights");
+      setError(friendlyErrorMessage(caught, "Unable to load insights"));
     } finally {
       setIsLoading(false);
     }
@@ -94,7 +95,7 @@ export default function InsightsSection() {
       if (kind === "seed") await seedInsightRules();
       await load();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Insight action failed");
+      setError(friendlyErrorMessage(caught, "Insight action failed"));
     } finally {
       setIsRunning(false);
     }
@@ -108,7 +109,7 @@ export default function InsightsSection() {
       if (action === "action") await createActionFromInsight(insight.id);
       await load();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update insight");
+      setError(friendlyErrorMessage(caught, "Unable to update insight"));
     }
   }
 
@@ -118,7 +119,7 @@ export default function InsightsSection() {
       const saved = await updateInsightRule(rule.id, { enabled: !rule.enabled });
       setRules((current) => current.map((item) => (item.id === saved.id ? saved : item)));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update rule");
+      setError(friendlyErrorMessage(caught, "Unable to update rule"));
     }
   }
 
@@ -195,7 +196,7 @@ export default function InsightsSection() {
             </button>
           </div>
         </div>
-        {error ? <ErrorState title="Insights request failed" message={error} actions={<RetryButton onRetry={() => void load()} isLoading={isLoading} />} className="mt-4" /> : null}
+        {error ? <ErrorState title="Insights need attention" message={error} actions={<RetryButton onRetry={() => void load()} isLoading={isLoading} />} className="mt-4" /> : null}
       </section>
 
       {isLoading ? <LoadingState label="Loading insights" /> : null}

@@ -1,4 +1,5 @@
 import { FormEvent, ReactNode, useEffect, useMemo, useState } from "react";
+import { friendlyErrorMessage } from "./errorHandling";
 import {
   CalendarDays,
   Camera,
@@ -217,7 +218,7 @@ function HouseworkSection() {
       setSchedule(weekData);
       setZoneForm((current) => ({ ...current, room_id: current.room_id || roomList[0]?.id || 0 }));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to load housework data");
+      setError(friendlyErrorMessage(caught, "Unable to load housework data"));
     } finally {
       setBusy(false);
     }
@@ -250,7 +251,7 @@ function HouseworkSection() {
       if (successMessage) setMessage(successMessage);
       await loadData();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Housework action failed");
+      setError(friendlyErrorMessage(caught, "Housework action failed"));
     } finally {
       setBusy(false);
     }
@@ -382,7 +383,7 @@ function HouseworkSection() {
         {navButton("review", "Review", <CheckCircle2 className="h-4 w-4" aria-hidden="true" />)}
       </div>
 
-      {error ? <ErrorState title="Housework request failed" message={error} actions={<RetryButton onRetry={() => void loadData()} isLoading={busy} />} /> : null}
+      {error ? <ErrorState title="Housework needs attention" message={error} actions={<RetryButton onRetry={() => void loadData()} isLoading={busy} />} /> : null}
       {message ? <div className="rounded-lg border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm text-cyan-800">{message}</div> : null}
       {busy && !dashboard ? <LoadingState label="Loading housework data" /> : null}
 

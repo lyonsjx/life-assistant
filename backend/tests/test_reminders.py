@@ -164,7 +164,8 @@ def test_time_block_creates_and_completes_reminder(client: TestClient) -> None:
         },
     ).json()
     client.post(f"/scheduling/requests/{request['id']}/schedule")
-    block = client.get(f"/schedule/day?date={date.today().isoformat()}").json()["time_blocks"][0]
+    blocks = client.get(f"/schedule/day?date={date.today().isoformat()}").json()["time_blocks"]
+    block = next(item for item in blocks if item["source_schedule_request_id"] == request["id"])
     reminders = client.get("/reminders").json()
 
     assert any(item["source_object_type"] == "TimeBlock" and item["source_object_id"] == block["id"] for item in reminders)

@@ -1,4 +1,5 @@
 import type FullCalendar from "@fullcalendar/react";
+import { friendlyErrorMessage } from "./errorHandling";
 import type { DateSelectArg, DatesSetArg, EventClickArg, EventDropArg, EventInput } from "@fullcalendar/core";
 import type { EventResizeDoneArg } from "@fullcalendar/interaction";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -168,7 +169,7 @@ export default function PlannerCalendarPage({
       setRequests(requestRows);
       setConflicts(conflictRows);
     } catch (caught) {
-      setCalendarError(caught instanceof Error ? caught.message : "Unable to load planner requests or conflicts.");
+      setCalendarError(friendlyErrorMessage(caught, "Unable to load planner requests or conflicts."));
     } finally {
       setDrawerLoading(false);
     }
@@ -190,7 +191,7 @@ export default function PlannerCalendarPage({
       });
       await loadPlannerDrawers();
     } catch (caught) {
-      setCalendarError(caught instanceof Error ? caught.message : "Unable to load planner calendar.");
+      setCalendarError(friendlyErrorMessage(caught, "Unable to load planner calendar."));
     } finally {
       setCalendarLoading(false);
     }
@@ -270,7 +271,7 @@ export default function PlannerCalendarPage({
       await loadVisibleRange();
       await onRefreshSchedule();
     } catch (caught) {
-      setCalendarError(caught instanceof Error ? caught.message : "Unable to move time block.");
+      setCalendarError(friendlyErrorMessage(caught, "Unable to move time block."));
       arg.revert();
     }
   }
@@ -283,7 +284,7 @@ export default function PlannerCalendarPage({
       setLoadedWeeks((current) => ({ ...current, [week.week_start]: week }));
       await Promise.all([loadVisibleRange(), loadPlannerDrawers()]);
     } catch (caught) {
-      setCalendarError(caught instanceof Error ? caught.message : "Unable to generate week.");
+      setCalendarError(friendlyErrorMessage(caught, "Unable to generate week."));
     } finally {
       setLocalGeneratingWeek(false);
     }
@@ -304,7 +305,7 @@ export default function PlannerCalendarPage({
       setShowRequestDrawer(false);
       await loadPlannerDrawers();
     } catch (caught) {
-      setCalendarError(caught instanceof Error ? caught.message : "Unable to create schedule request.");
+      setCalendarError(friendlyErrorMessage(caught, "Unable to create schedule request."));
     } finally {
       setSchedulerRunning(false);
     }
@@ -317,7 +318,7 @@ export default function PlannerCalendarPage({
       await processPendingScheduleRequests();
       await Promise.all([loadVisibleRange(), loadPlannerDrawers(), onRefreshSchedule()]);
     } catch (caught) {
-      setCalendarError(caught instanceof Error ? caught.message : "Unable to process pending requests.");
+      setCalendarError(friendlyErrorMessage(caught, "Unable to process pending requests."));
     } finally {
       setSchedulerRunning(false);
     }
@@ -331,7 +332,7 @@ export default function PlannerCalendarPage({
       setConflicts(detected);
       setShowConflictsDrawer(true);
     } catch (caught) {
-      setCalendarError(caught instanceof Error ? caught.message : "Unable to detect schedule conflicts.");
+      setCalendarError(friendlyErrorMessage(caught, "Unable to detect schedule conflicts."));
     } finally {
       setSchedulerRunning(false);
     }
@@ -342,7 +343,7 @@ export default function PlannerCalendarPage({
       await resolveScheduleConflict(conflict.id);
       await loadPlannerDrawers();
     } catch (caught) {
-      setCalendarError(caught instanceof Error ? caught.message : "Unable to resolve conflict.");
+      setCalendarError(friendlyErrorMessage(caught, "Unable to resolve conflict."));
     }
   }
 
@@ -351,7 +352,7 @@ export default function PlannerCalendarPage({
       await dismissScheduleConflict(conflict.id);
       await loadPlannerDrawers();
     } catch (caught) {
-      setCalendarError(caught instanceof Error ? caught.message : "Unable to dismiss conflict.");
+      setCalendarError(friendlyErrorMessage(caught, "Unable to dismiss conflict."));
     }
   }
 
@@ -389,7 +390,21 @@ export default function PlannerCalendarPage({
         onDetectConflicts={() => void handleDetectConflicts()}
       />
 
-      {calendarError ? <ErrorState title="Planner request failed" message={calendarError} actions={<RetryButton onRetry={() => void loadVisibleRange()} isLoading={calendarLoading} />} /> : null}
+      {calendarError ? (
+        <ErrorState
+          title="Planner action needs attention"
+          message={calendarError}
+          actions={
+            <>
+              <RetryButton onRetry={() => void loadVisibleRange()} isLoading={calendarLoading} label="Refresh calendar" />
+              <button type="button" className="rounded-md border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950 hover:border-amber-500" onClick={() => setCalendarError(null)}>
+                Dismiss
+              </button>
+            </>
+          }
+          className="border-amber-300 bg-amber-50 text-amber-950"
+        />
+      ) : null}
       {calendarLoading || isLoadingSchedule ? <LoadingState label="Loading planner calendar" /> : null}
 
       <div className="relative">

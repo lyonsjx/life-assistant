@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { friendlyErrorMessage } from "./errorHandling";
 import { ArrowUpRight, CheckCircle2, Clock3, Loader2, Pin, Search, XCircle } from "lucide-react";
 
 import {
@@ -124,7 +125,7 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
       setGrouped(nextGrouped);
       setSelectedIds(new Set());
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to load review queue");
+      setError(friendlyErrorMessage(caught, "Unable to load review queue"));
     } finally {
       setIsLoading(false);
     }
@@ -153,7 +154,7 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
       await action();
       await afterMutation();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : `${label} failed`);
+      setError(friendlyErrorMessage(caught, `${label} failed`));
     } finally {
       setBusyLabel(null);
     }
@@ -206,7 +207,7 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
       }
       bodyClassName="grid gap-5"
     >
-      {error ? <ErrorState title="Review Queue error" message={error} actions={<RetryButton onRetry={() => void load()} isLoading={isLoading} />} /> : null}
+      {error ? <ErrorState title="Review Queue needs attention" message={error} actions={<RetryButton onRetry={() => void load()} isLoading={isLoading} />} /> : null}
       {busyLabel ? (
         <div className="inline-flex w-fit items-center gap-2 rounded-md border border-cyan-100 bg-cyan-50 px-3 py-2 text-sm text-cyan-900">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />

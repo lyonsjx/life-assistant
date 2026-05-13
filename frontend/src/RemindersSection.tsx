@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { friendlyErrorMessage } from "./errorHandling";
 import { Bell, CheckCircle2, Clock3, EyeOff, Loader2, Moon, Plus, RotateCw, Settings, TimerReset } from "lucide-react";
 
 import {
@@ -186,7 +187,7 @@ export default function RemindersSection() {
       setSettings(settingsRow);
       setEvents(eventRows);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to load reminders");
+      setError(friendlyErrorMessage(caught, "Unable to load reminders"));
     } finally {
       setIsLoading(false);
     }
@@ -202,7 +203,7 @@ export default function RemindersSection() {
       await triggerDueReminders();
       await loadReminders();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to trigger reminders");
+      setError(friendlyErrorMessage(caught, "Unable to trigger reminders"));
     }
   }
 
@@ -214,7 +215,7 @@ export default function RemindersSection() {
       if (action === "complete") await completeReminder(reminder.id);
       await loadReminders();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : `Unable to ${action} reminder`);
+      setError(friendlyErrorMessage(caught, `Unable to ${action} reminder`));
     }
   }
 
@@ -226,7 +227,7 @@ export default function RemindersSection() {
       setReminderForm(emptyReminder);
       await loadReminders();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to create reminder");
+      setError(friendlyErrorMessage(caught, "Unable to create reminder"));
     }
   }
 
@@ -243,7 +244,7 @@ export default function RemindersSection() {
       setRuleForm(emptyRule);
       await loadReminders();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to create rule");
+      setError(friendlyErrorMessage(caught, "Unable to create rule"));
     }
   }
 
@@ -253,7 +254,7 @@ export default function RemindersSection() {
       const updated = await updateReminderRule(rule.id, { enabled: !rule.enabled });
       setRules((current) => current.map((item) => (item.id === updated.id ? updated : item)));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update rule");
+      setError(friendlyErrorMessage(caught, "Unable to update rule"));
     }
   }
 
@@ -262,7 +263,7 @@ export default function RemindersSection() {
     try {
       setRules(await seedReminderRules());
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to seed rules");
+      setError(friendlyErrorMessage(caught, "Unable to seed rules"));
     }
   }
 
@@ -271,7 +272,7 @@ export default function RemindersSection() {
     try {
       setSettings(await updateReminderSettings(update));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update settings");
+      setError(friendlyErrorMessage(caught, "Unable to update settings"));
     }
   }
 
@@ -284,7 +285,7 @@ export default function RemindersSection() {
 
   return (
     <div className="grid gap-6">
-      {error ? <ErrorState title="Reminders request failed" message={error} actions={<RetryButton onRetry={() => void loadReminders()} isLoading={isLoading} />} /> : null}
+      {error ? <ErrorState title="Reminders need attention" message={error} actions={<RetryButton onRetry={() => void loadReminders()} isLoading={isLoading} />} /> : null}
 
       <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

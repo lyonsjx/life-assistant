@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { friendlyErrorMessage } from "./errorHandling";
 import { AlertTriangle, CheckCircle2, Loader2, Plus, RotateCw, Settings2, XCircle } from "lucide-react";
 
 import {
@@ -102,7 +103,7 @@ export default function SchedulingPanel({ weekStart, onScheduleChanged }: { week
       setEnergyProfiles(profiles);
       setLoadLimits(limits);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to load scheduling data");
+      setError(friendlyErrorMessage(caught, "Unable to load scheduling data"));
     } finally {
       setIsLoading(false);
     }
@@ -122,7 +123,7 @@ export default function SchedulingPanel({ weekStart, onScheduleChanged }: { week
       }
       await loadScheduling();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Scheduling action failed");
+      setError(friendlyErrorMessage(caught, "Scheduling action failed"));
     } finally {
       setIsWorking(false);
     }

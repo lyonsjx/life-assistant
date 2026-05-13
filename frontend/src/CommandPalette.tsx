@@ -1,4 +1,5 @@
 import { FormEvent, KeyboardEvent, useEffect, useMemo, useState } from "react";
+import { friendlyErrorMessage } from "./errorHandling";
 import { Check, Command, Loader2, Search, X } from "lucide-react";
 
 import { getAssistantCommands, runAssistantCommand, searchAssistantCommands, searchGlobal } from "./api";
@@ -14,26 +15,73 @@ type Props = {
   onNavigate: (view: string, options?: { mealsView?: MealsRouteView }) => void;
 };
 
-function collectParameters(command: CommandRegistryItem): Record<string, unknown> | null {
+type ParameterField = {
+  key: string;
+  label: string;
+  helper: string;
+  type?: "text" | "number";
+  placeholder?: string;
+  defaultValue?: string;
+};
+
+function parameterFields(command: CommandRegistryItem): ParameterField[] {
   if (command.command_key === "action.add") {
-    const title = window.prompt("Action title");
-    return title ? { title } : null;
+    return [{ key: "title", label: "Action title", helper: "What should be added to your action list?", placeholder: "Review Nashville travel details" }];
   }
   if (command.command_key === "schedule_request.add") {
-    const title = window.prompt("Schedule request title");
-    if (!title) return null;
-    const estimated = window.prompt("Estimated minutes", "30");
-    return { title, source_module: "assistant", requested_category: "admin", estimated_minutes: Number(estimated || 30), priority: "medium", rigidity: "flexible" };
+    return [
+      { key: "title", label: "Schedule request title", helper: "What should the Planner find time for?", placeholder: "Finance review" },
+      { key: "estimated_minutes", label: "Estimated minutes", helper: "How long this usually takes. The Planner uses this to find a slot.", type: "number", defaultValue: "30" },
+    ];
   }
   if (command.command_key === "reminder.add") {
-    const title = window.prompt("Reminder title");
-    return title ? { title } : null;
+    return [{ key: "title", label: "Reminder title", helper: "What should Life Assistant remind you about?", placeholder: "Take out recycling" }];
   }
   if (command.command_key === "meals.generate_grocery_list") {
-    const mealPlanId = window.prompt("Meal plan ID");
-    return mealPlanId ? { meal_plan_id: Number(mealPlanId) } : null;
+    return [{ key: "meal_plan_id", label: "Meal plan ID", helper: "Open a meal plan first if you are not sure which ID to use.", type: "number", placeholder: "1" }];
+  }
+  return [];
+}
+
+function initialParameterValues(command: CommandRegistryItem): Record<string, string> {
+  return Object.fromEntries(parameterFields(command).map((field) => [field.key, field.defaultValue ?? ""]));
+}
+
+function buildCommandParameters(command: CommandRegistryItem, values: Record<string, string>): Record<string, unknown> {
+  if (command.command_key === "action.add") {
+    return { title: values.title.trim() };
+  }
+  if (command.command_key === "schedule_request.add") {
+    return {
+      title: values.title.trim(),
+      source_module: "assistant",
+      requested_category: "admin",
+      estimated_minutes: Number(values.estimated_minutes || 30),
+      priority: "medium",
+      rigidity: "flexible",
+    };
+  }
+  if (command.command_key === "reminder.add") {
+    return { title: values.title.trim() };
+  }
+  if (command.command_key === "meals.generate_grocery_list") {
+    return { meal_plan_id: Number(values.meal_plan_id) };
   }
   return {};
+}
+
+function validateCommandParameters(command: CommandRegistryItem, values: Record<string, string>): string | null {
+  const fields = parameterFields(command);
+  for (const field of fields) {
+    if (!values[field.key]?.trim()) return `${field.label} is required.`;
+  }
+  if (command.command_key === "schedule_request.add" && Number(values.estimated_minutes) <= 0) {
+    return "Estimated minutes must be greater than 0.";
+  }
+  if (command.command_key === "meals.generate_grocery_list" && Number(values.meal_plan_id) <= 0) {
+    return "Enter a valid meal plan ID.";
+  }
+  return null;
 }
 
 function moduleLabel(module: string) {
@@ -59,6 +107,9 @@ export default function CommandPalette({ isOpen, onClose, enabledModules, onNavi
   const [searchResponse, setSearchResponse] = useState<GlobalSearchResponse | null>(null);
   const [selectedSearchIndex, setSelectedSearchIndex] = useState(-1);
   const [pending, setPending] = useState<CommandRegistryItem | null>(null);
+  const [pendingParameters, setPendingParameters] = useState<Record<string, unknown>>({});
+  const [parameterCommand, setParameterCommand] = useState<CommandRegistryItem | null>(null);
+  const [parameterValues, setParameterValues] = useState<Record<string, string>>({});
   const [result, setResult] = useState<CommandRunResult | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,16 +118,18 @@ export default function CommandPalette({ isOpen, onClose, enabledModules, onNavi
     if (!isOpen) return;
     setError(null);
     setResult(null);
-    getAssistantCommands().then(setCommands).catch((caught) => setError(caught instanceof Error ? caught.message : "Unable to load commands"));
+    setPending(null);
+    setParameterCommand(null);
+    getAssistantCommands().then(setCommands).catch((caught) => setError(friendlyErrorMessage(caught, "Unable to load commands")));
   }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
     const timeout = window.setTimeout(() => {
       const trimmed = query.trim();
-      searchAssistantCommands(query).then(setCommands).catch((caught) => setError(caught instanceof Error ? caught.message : "Unable to search commands"));
+      searchAssistantCommands(query).then(setCommands).catch((caught) => setError(friendlyErrorMessage(caught, "Unable to search commands")));
       if (trimmed.length >= 2) {
-        searchGlobal(trimmed).then(setSearchResponse).catch((caught) => setError(caught instanceof Error ? caught.message : "Unable to search app data"));
+        searchGlobal(trimmed).then(setSearchResponse).catch((caught) => setError(friendlyErrorMessage(caught, "Unable to search app data")));
       } else {
         setSearchResponse(null);
       }
@@ -113,14 +166,23 @@ export default function CommandPalette({ isOpen, onClose, enabledModules, onNavi
     setSelectedSearchIndex(searchResults.length > 0 ? 0 : -1);
   }, [searchResults.length]);
 
-  async function execute(command: CommandRegistryItem, confirmed = false) {
+  async function execute(command: CommandRegistryItem, confirmed = false, providedParameters?: Record<string, unknown>) {
     if (!command.available) return;
-    if (command.requires_confirmation && !confirmed) {
-      setPending(command);
+    const hasParameterForm = parameterFields(command).length > 0;
+    if (hasParameterForm && providedParameters === undefined) {
+      setParameterCommand(command);
+      setParameterValues(initialParameterValues(command));
+      setPending(null);
+      setError(null);
       return;
     }
-    const parameters = collectParameters(command);
-    if (parameters === null) return;
+    const parameters = providedParameters ?? {};
+    if (command.requires_confirmation && !confirmed) {
+      setPending(command);
+      setPendingParameters(parameters);
+      setParameterCommand(null);
+      return;
+    }
     setIsLoading(true);
     setError(null);
     try {
@@ -132,8 +194,10 @@ export default function CommandPalette({ isOpen, onClose, enabledModules, onNavi
         onClose();
       }
       setPending(null);
+      setPendingParameters({});
+      setParameterCommand(null);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Command failed");
+      setError(friendlyErrorMessage(caught, "Command failed"));
     } finally {
       setIsLoading(false);
     }
@@ -147,6 +211,17 @@ export default function CommandPalette({ isOpen, onClose, enabledModules, onNavi
     }
     const first = commands.find((command) => command.available);
     if (first) void execute(first);
+  }
+
+  function submitParameterForm(event: FormEvent) {
+    event.preventDefault();
+    if (!parameterCommand) return;
+    const validationError = validateCommandParameters(parameterCommand, parameterValues);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    void execute(parameterCommand, false, buildCommandParameters(parameterCommand, parameterValues));
   }
 
   function handleInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -211,7 +286,7 @@ export default function CommandPalette({ isOpen, onClose, enabledModules, onNavi
           </button>
         </div>
 
-        {error ? <ErrorState title="Command Palette request failed" message={error} className="rounded-none border-x-0 border-t-0" /> : null}
+        {error ? <ErrorState title="Command Palette needs attention" message={error} className="rounded-none border-x-0 border-t-0" /> : null}
         {result ? <div className="border-b border-cyan-100 bg-cyan-50 px-4 py-3 text-sm text-cyan-900">{result.message}</div> : null}
 
         <div className="max-h-[58vh] overflow-y-auto p-3">
@@ -316,6 +391,43 @@ export default function CommandPalette({ isOpen, onClose, enabledModules, onNavi
           ))}
         </div>
 
+        {parameterCommand ? (
+          <form onSubmit={submitParameterForm} className="border-t border-stone-200 bg-stone-50 px-4 py-3">
+            <div className="mb-3">
+              <p className="text-sm font-semibold text-stone-950">{parameterCommand.title}</p>
+              <p className="text-xs text-stone-600">Add the details needed to run this command. You will still confirm before anything changes.</p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {parameterFields(parameterCommand).map((field) => {
+                const fieldId = `command-param-${parameterCommand.command_key}-${field.key}`;
+                return (
+                  <label key={field.key} htmlFor={fieldId} className="grid gap-1 text-sm font-semibold text-stone-800">
+                    {field.label}
+                    <input
+                      id={fieldId}
+                      type={field.type ?? "text"}
+                      min={field.type === "number" ? 1 : undefined}
+                      value={parameterValues[field.key] ?? ""}
+                      onChange={(event) => setParameterValues((current) => ({ ...current, [field.key]: event.target.value }))}
+                      placeholder={field.placeholder}
+                      className="min-h-11 rounded-md border border-stone-300 px-3 py-2 text-sm font-normal text-stone-950 outline-none focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                    />
+                    <span className="text-xs font-normal text-stone-500">{field.helper}</span>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="mt-3 flex justify-end gap-2">
+              <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold" onClick={() => setParameterCommand(null)}>
+                Cancel
+              </button>
+              <button type="submit" className="rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white">
+                Continue
+              </button>
+            </div>
+          </form>
+        ) : null}
+
         {pending ? (
           <div className="flex items-center justify-between gap-3 border-t border-stone-200 bg-stone-50 px-4 py-3">
             <p className="text-sm text-stone-700">{pending.title} will make a local change.</p>
@@ -323,7 +435,7 @@ export default function CommandPalette({ isOpen, onClose, enabledModules, onNavi
               <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold" onClick={() => setPending(null)}>
                 Cancel
               </button>
-              <button type="button" className="inline-flex items-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => void execute(pending, true)}>
+              <button type="button" className="inline-flex items-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => void execute(pending, true, pendingParameters)}>
                 {isLoading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Check className="h-4 w-4" aria-hidden="true" />}
                 Confirm
               </button>

@@ -1,4 +1,5 @@
 import { FormEvent, ReactNode, useState } from "react";
+import { friendlyErrorMessage } from "./errorHandling";
 import { LockKeyhole, Loader2, ShieldCheck } from "lucide-react";
 import { useAuth } from "./AuthContext";
 import { FormField } from "./components/forms";
@@ -27,7 +28,7 @@ function AuthForm({ mode }: { mode: "setup" | "login" }) {
         await auth.signIn({ username, password, device_name: deviceName(), trusted_device: trustedDevice });
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Authentication failed");
+      setError(friendlyErrorMessage(caught, "Authentication failed"));
     } finally {
       setIsSaving(false);
     }
@@ -94,7 +95,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
       await auth.reauthenticate(reauthPassword);
       setReauthPassword("");
     } catch (caught) {
-      setReauthError(caught instanceof Error ? caught.message : "Re-authentication failed");
+      setReauthError(friendlyErrorMessage(caught, "Re-authentication failed"));
     }
   }
 

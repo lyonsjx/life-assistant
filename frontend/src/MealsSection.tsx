@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { friendlyErrorMessage } from "./errorHandling";
 import type { FormEvent, ReactNode } from "react";
 import {
   AlertTriangle,
@@ -199,7 +200,7 @@ function maybePlural(value: number | null, unit: string | null) {
 }
 
 function readableError(caught: unknown, fallback: string) {
-  const rawMessage = caught instanceof Error ? caught.message : fallback;
+  const rawMessage = friendlyErrorMessage(caught, fallback);
   if (rawMessage.includes("could not reach the backend")) {
     return "Life Assistant could not reach the backend. The app shell is still open, but this action cannot run until the backend is reachable.";
   }
@@ -213,7 +214,8 @@ function readableError(caught: unknown, fallback: string) {
 }
 
 function isBackendReachabilityMessage(message: string) {
-  return message.includes("could not reach the backend") || message.includes("cannot run until the backend is reachable") || message.includes("backend health check is reachable");
+  const lower = message.toLowerCase();
+  return lower.includes("could not reach the backend") || lower.includes("cannot reach the backend") || lower.includes("cannot run until the backend is reachable") || lower.includes("backend health check is reachable");
 }
 
 function siteStepProgress(active: "create" | "discover" | "load" | "done" | "failed"): ImportStep[] {
@@ -797,7 +799,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setSelectedRecipeId(saved.id);
       await loadMeals(selectedPlanId, selectedGroceryListId, saved.id);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save recipe");
+      setError(friendlyErrorMessage(caught, "Unable to save recipe"));
     } finally {
       setIsSaving(false);
     }
@@ -812,7 +814,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setIngredientEdit((current) => ({ ...current, [recipeId]: "" }));
       await loadMeals(selectedPlanId, selectedGroceryListId, recipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to add ingredient");
+      setError(friendlyErrorMessage(caught, "Unable to add ingredient"));
     } finally {
       setIsSaving(false);
     }
@@ -828,7 +830,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setInstructionEdit((current) => ({ ...current, [recipeId]: "" }));
       await loadMeals(selectedPlanId, selectedGroceryListId, recipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to add instruction");
+      setError(friendlyErrorMessage(caught, "Unable to add instruction"));
     } finally {
       setIsSaving(false);
     }
@@ -843,7 +845,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setTagForm(initialTag);
       setTags((current) => (current.some((item) => item.id === tag.id) ? current : [...current, tag]));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save tag");
+      setError(friendlyErrorMessage(caught, "Unable to save tag"));
     } finally {
       setIsSaving(false);
     }
@@ -858,7 +860,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setRecipeDetails((current) => ({ ...current, [recipeId]: detail }));
       setTagToAdd("");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to add tag");
+      setError(friendlyErrorMessage(caught, "Unable to add tag"));
     } finally {
       setIsSaving(false);
     }
@@ -870,7 +872,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await removeRecipeTag(recipeId, tagId);
       await loadMeals(selectedPlanId, selectedGroceryListId, recipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to remove tag");
+      setError(friendlyErrorMessage(caught, "Unable to remove tag"));
     } finally {
       setIsSaving(false);
     }
@@ -942,7 +944,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setSelectedRecipeId(recipe.id);
       await loadMeals(selectedPlanId, selectedGroceryListId, recipe.id);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to approve import");
+      setError(friendlyErrorMessage(caught, "Unable to approve import"));
     } finally {
       setIsSaving(false);
     }
@@ -955,7 +957,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setSelectedImport(null);
       await loadMeals();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to reject import");
+      setError(friendlyErrorMessage(caught, "Unable to reject import"));
     } finally {
       setIsSaving(false);
     }
@@ -1179,7 +1181,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await generateRecipeRecommendations({ week_start_date: generatorForm.week_start_date, exploration_ratio: 0.25, limit: 12 });
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to generate recipe suggestions");
+      setError(friendlyErrorMessage(caught, "Unable to generate recipe suggestions"));
     } finally {
       setIsSaving(false);
     }
@@ -1210,7 +1212,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await loadMeals(selectedPlanId, selectedGroceryListId, recipeId);
       await selectRecipe(recipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save recipe feedback");
+      setError(friendlyErrorMessage(caught, "Unable to save recipe feedback"));
     } finally {
       setIsSaving(false);
     }
@@ -1225,7 +1227,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await loadMeals(plan.id, selectedGroceryListId, selectedRecipeId);
       setView("plan");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to create meal plan");
+      setError(friendlyErrorMessage(caught, "Unable to create meal plan"));
     } finally {
       setIsSaving(false);
     }
@@ -1249,7 +1251,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       });
       await loadMeals(plan.id, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to generate meal plan");
+      setError(friendlyErrorMessage(caught, "Unable to generate meal plan"));
     } finally {
       setIsSaving(false);
     }
@@ -1262,7 +1264,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       const plan = await duplicateMealPlan(selectedPlanId);
       await loadMeals(plan.id, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to duplicate meal plan");
+      setError(friendlyErrorMessage(caught, "Unable to duplicate meal plan"));
     } finally {
       setIsSaving(false);
     }
@@ -1280,7 +1282,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setEntryForm({ ...initialEntry, meal_plan_id: selectedPlanId, date: entryForm.date });
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to add meal");
+      setError(friendlyErrorMessage(caught, "Unable to add meal"));
     } finally {
       setIsSaving(false);
     }
@@ -1292,7 +1294,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await updateMealPlanEntry(entryId, update);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update meal");
+      setError(friendlyErrorMessage(caught, "Unable to update meal"));
     } finally {
       setIsSaving(false);
     }
@@ -1305,7 +1307,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await deleteMealPlanEntry(entryId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to remove meal");
+      setError(friendlyErrorMessage(caught, "Unable to remove meal"));
     } finally {
       setIsSaving(false);
     }
@@ -1319,7 +1321,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await loadMeals(selectedPlanId, list.id, selectedRecipeId);
       setView("grocery");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to generate grocery list");
+      setError(friendlyErrorMessage(caught, "Unable to generate grocery list"));
     } finally {
       setIsSaving(false);
     }
@@ -1334,7 +1336,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setGroceryItemForm({ ...initialGroceryItem, grocery_list_id: selectedGroceryListId });
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to add grocery item");
+      setError(friendlyErrorMessage(caught, "Unable to add grocery item"));
     } finally {
       setIsSaving(false);
     }
@@ -1346,7 +1348,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await updateGroceryListItem(itemId, update);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update grocery item");
+      setError(friendlyErrorMessage(caught, "Unable to update grocery item"));
     } finally {
       setIsSaving(false);
     }
@@ -1359,7 +1361,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await deleteGroceryListItem(itemId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to remove grocery item");
+      setError(friendlyErrorMessage(caught, "Unable to remove grocery item"));
     } finally {
       setIsSaving(false);
     }
@@ -1372,7 +1374,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setCopiedText(result.text);
       await navigator.clipboard?.writeText(result.text);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to copy grocery list");
+      setError(friendlyErrorMessage(caught, "Unable to copy grocery list"));
     }
   }
 
@@ -1383,7 +1385,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await markGroceryListCompleted(selectedGroceryListId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to complete grocery list");
+      setError(friendlyErrorMessage(caught, "Unable to complete grocery list"));
     } finally {
       setIsSaving(false);
     }
@@ -1396,7 +1398,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await addPantryStaplesToGroceryList(selectedGroceryListId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to add pantry staples");
+      setError(friendlyErrorMessage(caught, "Unable to add pantry staples"));
     } finally {
       setIsSaving(false);
     }
@@ -1412,7 +1414,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setEditingPantryId(null);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save pantry item");
+      setError(friendlyErrorMessage(caught, "Unable to save pantry item"));
     } finally {
       setIsSaving(false);
     }
@@ -1425,7 +1427,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await deletePantryItem(pantryId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to remove pantry item");
+      setError(friendlyErrorMessage(caught, "Unable to remove pantry item"));
     } finally {
       setIsSaving(false);
     }
@@ -1440,7 +1442,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setStoreForm(initialStore);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save grocery store");
+      setError(friendlyErrorMessage(caught, "Unable to save grocery store"));
     } finally {
       setIsSaving(false);
     }
@@ -1454,7 +1456,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setShoppingForm({ ...initialShoppingTrip, grocery_list_id: selectedGroceryListId });
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save shopping trip");
+      setError(friendlyErrorMessage(caught, "Unable to save shopping trip"));
     } finally {
       setIsSaving(false);
     }
@@ -1466,7 +1468,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await updateShoppingTrip(tripId, update);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update shopping trip");
+      setError(friendlyErrorMessage(caught, "Unable to update shopping trip"));
     } finally {
       setIsSaving(false);
     }
@@ -1478,7 +1480,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await requestShoppingTripSchedule(tripId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to request shopping schedule");
+      setError(friendlyErrorMessage(caught, "Unable to request shopping schedule"));
     } finally {
       setIsSaving(false);
     }
@@ -1492,7 +1494,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setMealPrepForm({ ...initialMealPrep, meal_plan_id: selectedPlanId });
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save meal prep session");
+      setError(friendlyErrorMessage(caught, "Unable to save meal prep session"));
     } finally {
       setIsSaving(false);
     }
@@ -1504,7 +1506,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await updateMealPrepSession(sessionId, update);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update meal prep");
+      setError(friendlyErrorMessage(caught, "Unable to update meal prep"));
     } finally {
       setIsSaving(false);
     }
@@ -1516,7 +1518,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await requestMealPrepSchedule(sessionId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to request meal prep schedule");
+      setError(friendlyErrorMessage(caught, "Unable to request meal prep schedule"));
     } finally {
       setIsSaving(false);
     }
@@ -1575,7 +1577,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
 
       {error ? (
         <ErrorState
-          title="Meals request failed"
+          title="Meals action needs attention"
           message={error}
           actions={
             <>

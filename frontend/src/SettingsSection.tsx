@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { friendlyErrorMessage } from "./errorHandling";
 import type { FormEvent, ReactNode } from "react";
 import { Archive, CheckCircle2, Loader2, RotateCw, ShieldCheck, ToggleLeft, ToggleRight } from "lucide-react";
 
@@ -225,7 +226,7 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
       });
       onModulesChange?.(moduleRows);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to load settings");
+      setError(friendlyErrorMessage(caught, "Unable to load settings"));
     } finally {
       setIsLoading(false);
     }
@@ -242,7 +243,7 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
     try {
       await action();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save settings");
+      setError(friendlyErrorMessage(caught, "Unable to save settings"));
     } finally {
       setActiveJob(null);
     }
@@ -370,7 +371,7 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
 
   return (
     <div className="grid gap-6">
-      {error ? <ErrorState title="Settings error" message={error} actions={<RetryButton onRetry={() => void loadSettings()} isLoading={isLoading} />} /> : null}
+      {error ? <ErrorState title="Settings need attention" message={error} actions={<RetryButton onRetry={() => void loadSettings()} isLoading={isLoading} />} /> : null}
       {message ? <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{message}</div> : null}
       {isLoading ? <LoadingState label="Loading settings and setup status" /> : null}
 

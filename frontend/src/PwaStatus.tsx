@@ -15,6 +15,7 @@ export function OfflineBanner() {
   const [summary, setSummary] = useState<MobileHealthSummary | null>(null);
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
   const [isChecking, setIsChecking] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
   const [configurationError, setConfigurationError] = useState<string | null>(() => getApiConfigurationIssue());
 
   useEffect(() => {
@@ -79,19 +80,27 @@ export function OfflineBanner() {
 
   if (online && backendReachable && !configurationError) return null;
 
+  const label = configurationError ? "API issue" : online ? "Backend unavailable" : "Offline";
+  const shortMessage = configurationError
+    ? "The frontend cannot reach the configured API."
+    : online
+      ? "Read-only views may stay open, but actions need the backend."
+      : "You are offline. Changes need the backend connection.";
+  const details = configurationError || (online ? `Frontend: ${window.location.origin}. API: ${getApiBaseUrl()}.` : "The app shell can stay open, but changes need a connection to the backend.");
+
   return (
     <div className="sticky top-0 z-40 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-950">
-      <div className="mx-auto flex max-w-6xl items-center gap-2">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2">
         <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className="font-semibold">{configurationError ? "API configuration issue" : online ? "Backend unavailable" : "Offline"}</span>
-        <span className="hidden sm:inline">
-          {configurationError ||
-            (online
-              ? `The browser did not get a health response from the API. Frontend: ${window.location.origin}. API: ${getApiBaseUrl()}.`
-              : "The app shell can stay open, but changes need a connection to the backend.")}
-          {summary ? ` Last known: review ${summary.open_review_count}, reminders today ${summary.today_reminder_count}.` : ""}
-          {lastCheckedAt ? ` Checked ${lastCheckedAt}.` : ""}
-        </span>
+        <span className="font-semibold">{label}</span>
+        <span>{shortMessage}</span>
+        <button
+          type="button"
+          className="rounded-md px-2 py-1 text-xs font-semibold text-amber-950 underline-offset-2 hover:bg-amber-100 hover:underline"
+          onClick={() => setShowDetails((current) => !current)}
+        >
+          {showDetails ? "Hide details" : "Details"}
+        </button>
         {online ? (
           <button
             type="button"
@@ -126,6 +135,13 @@ export function OfflineBanner() {
           >
             {isChecking ? "Checking..." : "Retry"}
           </button>
+        ) : null}
+        {showDetails ? (
+          <div className="basis-full rounded-md border border-amber-200 bg-white/60 px-3 py-2 text-xs leading-5 text-amber-950">
+            <p>{details}</p>
+            {summary ? <p>Last known: {summary.open_review_count} review items, {summary.today_reminder_count} reminders today.</p> : null}
+            {lastCheckedAt ? <p>Checked {lastCheckedAt}.</p> : null}
+          </div>
         ) : null}
       </div>
     </div>
