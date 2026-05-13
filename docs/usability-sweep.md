@@ -505,3 +505,13 @@ Remaining friction:
 - Some older low-traffic settings and import-rule forms still use compact inline inputs.
 - Finance would benefit from a dedicated edit drawer for bills/debts/goals instead of dense side-by-side CRUD panels.
 - Fitness could use a clearer distinction between planned workouts and completed logs in the tab labels.
+
+## Follow-Up Sweep Notes - Settings Navigation
+
+Changes applied:
+- Settings navigation is now grouped into Setup, Planning, Life modules, and Safety/System instead of one long undifferentiated tab row.
+- Schedule Anchor creation now has visible labels and helper text for title, type, day, and start/end time.
+
+Remaining friction:
+- Settings still contains several landing-only pages that should eventually become real focused settings pages or route directly to their owning modules.
+- Security and local-network setup are clearer than before, but still need a checklist-style phone-access flow.

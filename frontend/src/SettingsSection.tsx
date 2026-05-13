@@ -117,6 +117,15 @@ const tabs: { key: SettingsView; label: string }[] = [
   { key: "flags", label: "Feature Flags" },
 ];
 
+const tabGroups: { label: string; keys: SettingsView[] }[] = [
+  { label: "Setup", keys: ["dashboard", "onboarding", "profile", "modules"] },
+  { label: "Planning", keys: ["planner", "anchors", "energy", "load", "calendar", "reminders"] },
+  { label: "Life modules", keys: ["finance", "meals", "housework", "fitness", "assistant"] },
+  { label: "Safety and system", keys: ["security", "backups", "privacy", "system", "flags"] },
+];
+
+const tabLabelByKey = new Map(tabs.map((tab) => [tab.key, tab.label]));
+
 const moduleDescriptions: Record<string, string> = {
   planner: "Schedule generation, time blocks, conflicts, and schedule requests.",
   tasks: "Tasks, inbox, habits, actions, and review queue basics.",
@@ -390,16 +399,23 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
           </>
         }
       >
-        <nav className="mt-4 flex flex-wrap gap-2">
-          {tabs.map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              className={`rounded-md px-3 py-2 text-sm font-semibold transition ${activeTab === tab.key ? "bg-cyan-800 text-white" : "bg-stone-100 text-slate-700 hover:bg-stone-200"}`}
-              onClick={() => setActiveTab(tab.key)}
-            >
-              {tab.label}
-            </button>
+        <nav aria-label="Settings sections" className="mt-4 grid gap-3">
+          {tabGroups.map((group) => (
+            <div key={group.label} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">{group.label}</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {group.keys.map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`rounded-md px-3 py-2 text-sm font-semibold transition ${activeTab === key ? "bg-cyan-800 text-white" : "bg-white text-slate-700 ring-1 ring-stone-200 hover:ring-cyan-700"}`}
+                    onClick={() => setActiveTab(key)}
+                  >
+                    {tabLabelByKey.get(key) ?? key}
+                  </button>
+                ))}
+              </div>
+            </div>
           ))}
         </nav>
       </PageHeader>
@@ -513,10 +529,23 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
           <form onSubmit={handleAnchorSubmit} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="text-xl font-semibold">Add Anchor</h2>
             <div className="mt-4 grid gap-3">
-              <input className="rounded-md border border-stone-300 px-3 py-2" placeholder="Title" value={anchorForm.title} onChange={(event) => setAnchorForm((current) => ({ ...current, title: event.target.value }))} required />
-              <select className="rounded-md border border-stone-300 px-3 py-2" value={anchorForm.anchor_type} onChange={(event) => setAnchorForm((current) => ({ ...current, anchor_type: event.target.value }))}><option value="sleep">Sleep</option><option value="work">Work</option><option value="class">Class</option><option value="commute">Commute</option><option value="other">Other</option></select>
-              <select className="rounded-md border border-stone-300 px-3 py-2" value={anchorForm.day_of_week} onChange={(event) => setAnchorForm((current) => ({ ...current, day_of_week: event.target.value }))}><option value="">Every day</option><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select>
-              <div className="grid grid-cols-2 gap-2"><input type="time" className="rounded-md border border-stone-300 px-3 py-2" value={anchorForm.start_time} onChange={(event) => setAnchorForm((current) => ({ ...current, start_time: event.target.value }))} /><input type="time" className="rounded-md border border-stone-300 px-3 py-2" value={anchorForm.end_time} onChange={(event) => setAnchorForm((current) => ({ ...current, end_time: event.target.value }))} /></div>
+              <FormField id="settings-anchor-title" label="Anchor title" required helperText="Examples: Sleep, Work shift, Commute, Class.">
+                <input id="settings-anchor-title" className="rounded-md border border-stone-300 px-3 py-2" placeholder="Example: Work shift" value={anchorForm.title} onChange={(event) => setAnchorForm((current) => ({ ...current, title: event.target.value }))} required />
+              </FormField>
+              <FormField id="settings-anchor-type" label="Anchor type" helperText="The Planner treats fixed anchors as harder constraints than flexible requests.">
+                <select id="settings-anchor-type" className="rounded-md border border-stone-300 px-3 py-2" value={anchorForm.anchor_type} onChange={(event) => setAnchorForm((current) => ({ ...current, anchor_type: event.target.value }))}><option value="sleep">Sleep</option><option value="work">Work</option><option value="class">Class</option><option value="commute">Commute</option><option value="other">Other</option></select>
+              </FormField>
+              <FormField id="settings-anchor-day" label="Day of week" helperText="Choose every day for daily anchors, or a specific day for recurring commitments.">
+                <select id="settings-anchor-day" className="rounded-md border border-stone-300 px-3 py-2" value={anchorForm.day_of_week} onChange={(event) => setAnchorForm((current) => ({ ...current, day_of_week: event.target.value }))}><option value="">Every day</option><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select>
+              </FormField>
+              <div className="grid grid-cols-2 gap-2">
+                <FormField id="settings-anchor-start" label="Start time">
+                  <input id="settings-anchor-start" type="time" className="rounded-md border border-stone-300 px-3 py-2" value={anchorForm.start_time} onChange={(event) => setAnchorForm((current) => ({ ...current, start_time: event.target.value }))} />
+                </FormField>
+                <FormField id="settings-anchor-end" label="End time">
+                  <input id="settings-anchor-end" type="time" className="rounded-md border border-stone-300 px-3 py-2" value={anchorForm.end_time} onChange={(event) => setAnchorForm((current) => ({ ...current, end_time: event.target.value }))} />
+                </FormField>
+              </div>
               <button type="submit" className="rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white">Add Anchor</button>
               <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void withJob("seed-anchors", async () => { setAnchors(await seedScheduleAnchors()); setMessage("Default sleep anchors seeded."); })}>Seed Defaults</button>
               <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void withJob("anchor-templates", async () => { await generateScheduleAnchorTemplates(); setMessage("Schedule templates generated from anchors."); })}>Generate Blocks</button>
