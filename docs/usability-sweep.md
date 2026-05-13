@@ -15,6 +15,7 @@ Scope: app-wide route, tab, drawer, modal, list, form, notice, and action review
   - The banner now shows a short status message.
   - Technical frontend/API URL details are hidden behind a Details button.
   - Last-known counts are no longer shouted at the top of the page by default.
+- Moved the backend/offline warning out of the top-of-page sticky position into a compact floating status card.
 - Moved Today-page action errors out of the top-of-page red alert position.
   - Today now shows a compact, dismissible amber action notice after the primary landing controls.
 - Renamed broad error-card titles from `Request failed` / `X request failed` to calmer `X needs attention` language.
@@ -37,7 +38,7 @@ Scope: app-wide route, tab, drawer, modal, list, form, notice, and action review
 
 - Top-level alerts can dominate the first viewport.
   - A backend status warning, app action error, setup warning, insight warning, and module-specific warning can stack before the user reaches useful content.
-  - Fixed partially in this pass by quieting backend status and moving Today action errors.
+  - Fixed partially in this pass by quieting backend status, moving it to a floating status card, and moving Today action errors.
   - Remaining work: create a single notification center / status tray for non-urgent system messages.
 
 - Scheduling constraints feel like app failures.

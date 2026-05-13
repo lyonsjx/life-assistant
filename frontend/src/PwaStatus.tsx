@@ -89,11 +89,11 @@ export function OfflineBanner() {
   const details = configurationError || (online ? `Frontend: ${window.location.origin}. API: ${getApiBaseUrl()}.` : "The app shell can stay open, but changes need a connection to the backend.");
 
   return (
-    <div className="sticky top-0 z-40 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-950">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2">
+    <div className="fixed bottom-20 left-3 right-3 z-40 md:bottom-4 md:left-auto md:right-4 md:max-w-lg">
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950 shadow-lg">
         <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span className="font-semibold">{label}</span>
-        <span>{shortMessage}</span>
+        <span className="min-w-0 flex-1">{shortMessage}</span>
         <button
           type="button"
           className="rounded-md px-2 py-1 text-xs font-semibold text-amber-950 underline-offset-2 hover:bg-amber-100 hover:underline"
@@ -131,7 +131,7 @@ export function OfflineBanner() {
                 .finally(() => setIsChecking(false));
             }}
             disabled={isChecking}
-            className="ml-auto rounded-md border border-amber-300 bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-950 disabled:opacity-60"
+            className="rounded-md border border-amber-300 bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-950 disabled:opacity-60"
           >
             {isChecking ? "Checking..." : "Retry"}
           </button>
