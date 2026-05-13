@@ -10,7 +10,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from app.calendar_integrations.event_mapping import time_block_to_google_event
 from app.calendar_integrations.google_busy_import import import_google_busy_events
 from app.calendar_integrations.google_client import GoogleCalendarClient
-from app.calendar_integrations.google_event_import import import_busy_event_as_time_block
+from app.calendar_integrations.google_event_import import import_all_busy_events_as_time_blocks, import_busy_event_as_time_block
 from app.calendar_integrations.google_oauth import decrypt_token, encrypt_token
 from app.calendar_integrations.google_sync import delete_google_event_for_time_block, sync_selected_time_blocks, sync_time_block_to_google
 from app.models import CalendarIntegration, CalendarSyncMapping, GoogleBusyEvent, ReviewItem, ScheduleConflict, SystemLog, TimeBlock
@@ -361,6 +361,22 @@ def test_busy_event_import_to_time_block_is_idempotent(session: Session) -> None
     assert first.id == second.id
     blocks = session.exec(select(TimeBlock).where(TimeBlock.source_type == "google_calendar")).all()
     assert len(blocks) == 1
+
+
+def test_all_busy_events_import_to_planner_is_idempotent(session: Session) -> None:
+    fake_client = FakeGoogleCalendarClient(events_payload=google_event_payload())
+    import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+
+    first = import_all_busy_events_as_time_blocks(session)
+    second = import_all_busy_events_as_time_blocks(session)
+
+    assert first.imported == 1
+    assert first.updated == 0
+    assert second.imported == 0
+    assert second.updated == 1
+    blocks = session.exec(select(TimeBlock).where(TimeBlock.source_type == "google_calendar")).all()
+    assert len(blocks) == 1
+    assert blocks[0].title == "External appointment"
 
 
 def test_life_assistant_google_calendar_event_cannot_import_back_to_planner(session: Session) -> None:

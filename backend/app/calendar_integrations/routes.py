@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -19,13 +19,14 @@ from ..models import (
     GoogleBusyImportResult,
     GoogleCalendarStatus,
     GoogleCalendarSyncResult,
+    GooglePlannerImportResult,
     TimeBlock,
     TimeBlockRead,
     utc_now,
 )
 from .google_busy_import import import_google_busy_events
 from .google_client import GoogleCalendarClient
-from .google_event_import import import_busy_event_as_time_block
+from .google_event_import import import_all_busy_events_as_time_blocks, import_busy_event_as_time_block
 from .google_oauth import (
     build_authorization_url,
     decrypt_token,
@@ -273,6 +274,23 @@ def google_calendar_sync_log(
 @router.post("/import-busy", response_model=GoogleBusyImportResult)
 def import_google_busy(session: Session = Depends(get_session)) -> GoogleBusyImportResult:
     return import_google_busy_events(session)
+
+
+@router.post("/import-external-events", response_model=GooglePlannerImportResult)
+def import_google_external_events_to_planner(
+    start: date | None = Query(default=None),
+    end: date | None = Query(default=None),
+    session: Session = Depends(get_session),
+) -> GooglePlannerImportResult:
+    today = date.today()
+    busy_result = import_google_busy_events(
+        session,
+        start=start or (today - timedelta(days=14)),
+        end=end or (today + timedelta(days=60)),
+    )
+    planner_result = import_all_busy_events_as_time_blocks(session)
+    planner_result.errors = [*busy_result.errors, *planner_result.errors]
+    return planner_result
 
 
 @router.get("/busy-events", response_model=list[GoogleBusyEventRead])

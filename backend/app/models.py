@@ -588,6 +588,14 @@ class GoogleBusyImportResult(SQLModel):
     busy_events: list[GoogleBusyEventRead] = Field(default_factory=list)
 
 
+class GooglePlannerImportResult(SQLModel):
+    imported: int = 0
+    updated: int = 0
+    skipped: int = 0
+    errors: list[str] = Field(default_factory=list)
+    time_blocks: list[TimeBlockRead] = Field(default_factory=list)
+
+
 class AvailabilityRule(ScheduleItemBase, table=True):
     id: int | None = Field(default=None, primary_key=True)
     created_at: datetime = Field(default_factory=utc_now, nullable=False)

@@ -106,6 +106,7 @@ import type {
   GoogleCalendarSyncResult,
   GoogleBusyEvent,
   GoogleBusyImportResult,
+  GooglePlannerImportResult,
   Habit,
   HabitLog,
   HomePhoto,
@@ -1032,6 +1033,12 @@ export function syncGoogleCalendar(): Promise<GoogleCalendarSyncResult> {
 
 export function importGoogleBusyEvents(): Promise<GoogleBusyImportResult> {
   return request<GoogleBusyImportResult>("/calendar/google/import-busy", {
+    method: "POST",
+  });
+}
+
+export function importGoogleExternalEventsToPlanner(): Promise<GooglePlannerImportResult> {
+  return request<GooglePlannerImportResult>("/calendar/google/import-external-events", {
     method: "POST",
   });
 }

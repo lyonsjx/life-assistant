@@ -8,7 +8,7 @@ from sqlmodel import Session, select
 
 from ..core.audit_log import record_audit_log
 from ..core.system_log import record_system_log
-from ..models import CalendarIntegration, CalendarSyncMapping, GoogleBusyEvent, TimeBlock, utc_now
+from ..models import CalendarSyncMapping, GoogleBusyEvent, GooglePlannerImportResult, TimeBlock, TimeBlockRead, utc_now
 from .event_mapping import remote_event_hash
 from .google_sync import get_google_integration
 
@@ -194,3 +194,40 @@ def import_busy_event_as_time_block(session: Session, busy_event_id: int) -> Tim
     if busy_event is None:
         raise LookupError("Google busy event not found")
     return busy_event_to_time_block(session, busy_event)
+
+
+def import_all_busy_events_as_time_blocks(session: Session) -> GooglePlannerImportResult:
+    result = GooglePlannerImportResult()
+    busy_events = session.exec(
+        select(GoogleBusyEvent)
+        .where(GoogleBusyEvent.status != "cancelled")
+        .order_by(GoogleBusyEvent.start_time.asc(), GoogleBusyEvent.created_at.asc())
+    ).all()
+
+    for busy_event in busy_events:
+        existing = _existing_imported_block(session, busy_event)
+        try:
+            block = busy_event_to_time_block(session, busy_event)
+        except ValueError as exc:
+            result.skipped += 1
+            result.errors.append(f"{busy_event.summary or busy_event.google_event_id}: {exc}")
+            continue
+        except Exception as exc:
+            result.skipped += 1
+            result.errors.append(f"{busy_event.summary or busy_event.google_event_id}: {exc}")
+            continue
+
+        if existing is None:
+            result.imported += 1
+        else:
+            result.updated += 1
+        result.time_blocks.append(TimeBlockRead.model_validate(block))
+
+    record_system_log(
+        session,
+        level="warning" if result.errors else "info",
+        module="calendar",
+        message="Google busy events imported into Planner",
+        details=result.model_dump(),
+    )
+    return result

@@ -11,10 +11,11 @@ import {
   getGoogleCalendarSyncLog,
   importGoogleBusyEventAsTimeBlock,
   importGoogleBusyEvents,
+  importGoogleExternalEventsToPlanner,
   syncGoogleCalendar,
 } from "./api";
 import { EmptyState, ErrorState, LoadingState, RetryButton } from "./components/ui";
-import type { CalendarSyncMapping, GoogleBusyEvent, GoogleBusyImportResult, GoogleCalendarStatus, GoogleCalendarSyncResult } from "./types";
+import type { CalendarSyncMapping, GoogleBusyEvent, GoogleBusyImportResult, GoogleCalendarStatus, GoogleCalendarSyncResult, GooglePlannerImportResult } from "./types";
 
 const buttonClass =
   "inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:cursor-not-allowed disabled:bg-stone-400";
@@ -37,6 +38,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
   const [busyEvents, setBusyEvents] = useState<GoogleBusyEvent[]>([]);
   const [syncResult, setSyncResult] = useState<GoogleCalendarSyncResult | null>(null);
   const [busyImportResult, setBusyImportResult] = useState<GoogleBusyImportResult | null>(null);
+  const [plannerImportResult, setPlannerImportResult] = useState<GooglePlannerImportResult | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -104,6 +106,21 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
     }
   }
 
+  async function handlePullExternalEventsToPlanner() {
+    setIsSaving(true);
+    setError(null);
+    try {
+      const result = await importGoogleExternalEventsToPlanner();
+      setPlannerImportResult(result);
+      await loadCalendar();
+      await onAfterSync?.();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to pull Google events into Planner");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
   async function handleImportBusyEventToPlanner(event: GoogleBusyEvent) {
     if (!window.confirm(`Add "${event.summary ?? "Google calendar event"}" to Planner as a fixed TimeBlock? It will not be synced back to Google automatically.`)) return;
     setIsSaving(true);
@@ -163,7 +180,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
           <div>
             <h2 className="text-xl font-semibold">Google Calendar</h2>
             <p className="mt-1 text-sm text-stone-500">
-              Life Assistant can push selected Planner blocks to its own Google Calendar, import external events as busy time, and add selected external events to Planner.
+              Life Assistant can push Planner blocks to its own Google Calendar and pull external Google events into Planner as fixed time blocks.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -177,10 +194,14 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
             </button>
             <button type="button" className={secondaryButtonClass} onClick={handleSyncNow} disabled={!connected || isSaving}>
               {isSaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
-              Sync Now
+              Sync Planner to Google
+            </button>
+            <button type="button" className={buttonClass} onClick={handlePullExternalEventsToPlanner} disabled={!connected || isSaving}>
+              {isSaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CalendarPlus className="h-4 w-4" aria-hidden="true" />}
+              Pull Google Events to Planner
             </button>
             <button type="button" className={secondaryButtonClass} onClick={handleImportBusy} disabled={!connected || isSaving}>
-              Import Busy Events
+              Refresh Busy Events
             </button>
             <button type="button" className={secondaryButtonClass} onClick={handleFixCalendar} disabled={!connected || isSaving}>
               Fix Calendar
@@ -228,6 +249,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       {syncResult ? (
         <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
           <h3 className="mb-4 text-lg font-semibold">Sync Result</h3>
+          <p className="mb-4 text-sm text-stone-600">Planner blocks pushed to the Life Assistant calendar in Google.</p>
           <div className="flex flex-wrap gap-2 text-sm">
             <Pill>Synced {syncResult.synced}</Pill>
             <Pill>Skipped {syncResult.skipped}</Pill>
@@ -246,9 +268,34 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
         </section>
       ) : null}
 
+      {plannerImportResult ? (
+        <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <h3 className="mb-4 text-lg font-semibold">Google Events Pulled to Planner</h3>
+          <p className="mb-4 text-sm text-stone-600">
+            External Google Calendar events were refreshed, then added to Planner as fixed TimeBlocks. Existing imported blocks are updated instead of duplicated.
+          </p>
+          <div className="flex flex-wrap gap-2 text-sm">
+            <Pill>Added {plannerImportResult.imported}</Pill>
+            <Pill>Updated {plannerImportResult.updated}</Pill>
+            <Pill>Skipped {plannerImportResult.skipped}</Pill>
+            <Pill>Errors {plannerImportResult.errors.length}</Pill>
+          </div>
+          {plannerImportResult.errors.length ? (
+            <div className="mt-4 grid gap-2">
+              {plannerImportResult.errors.slice(0, 5).map((message) => (
+                <p key={message} className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  {message}
+                </p>
+              ))}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
       {busyImportResult ? (
         <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
           <h3 className="mb-4 text-lg font-semibold">Busy Import Result</h3>
+          <p className="mb-4 text-sm text-stone-600">External Google events were refreshed as read-only busy events. Use Pull Google Events to Planner to place them on the Planner calendar.</p>
           <div className="flex flex-wrap gap-2 text-sm">
             <Pill>Imported {busyImportResult.imported}</Pill>
             <Pill>Updated {busyImportResult.updated}</Pill>

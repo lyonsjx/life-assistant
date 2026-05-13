@@ -531,6 +531,14 @@ export type GoogleBusyImportResult = {
   busy_events: GoogleBusyEvent[];
 };
 
+export type GooglePlannerImportResult = {
+  imported: number;
+  updated: number;
+  skipped: number;
+  errors: string[];
+  time_blocks: TimeBlock[];
+};
+
 export type DailyPlan = {
   id: number;
   weekly_plan_id: number | null;
