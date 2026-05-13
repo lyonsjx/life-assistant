@@ -17,6 +17,7 @@ export function PlannerCalendar({
   dayEnd,
   slotDuration,
   showWeekends,
+  showAllDaySlot,
   onDatesSet,
   onEventClick,
   onSelect,
@@ -30,6 +31,7 @@ export function PlannerCalendar({
   dayEnd: string;
   slotDuration: string;
   showWeekends: boolean;
+  showAllDaySlot: boolean;
   onDatesSet: (arg: DatesSetArg) => void;
   onEventClick: (arg: EventClickArg) => void;
   onSelect: (arg: DateSelectArg) => void;
@@ -55,12 +57,12 @@ export function PlannerCalendar({
         eventResizableFromStart
         eventDurationEditable
         eventStartEditable
-        allDaySlot={false}
+        allDaySlot={showAllDaySlot}
         slotMinTime={normalizedDayStart}
         slotMaxTime={normalizedDayEnd}
         slotDuration={slotDuration}
         snapDuration="00:15:00"
-        scrollTime={normalizedDayStart === "00:00:00" ? "00:00:00" : "08:00:00"}
+        scrollTime="08:00:00"
         dayMaxEvents={3}
         weekends={showWeekends}
         events={events}

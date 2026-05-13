@@ -317,6 +317,84 @@ def reconcile_default_sleep_time_blocks(session: Session) -> None:
             session.add(block)
 
 
+def ensure_schedule_template_blocks_for_week(session: Session, requested_week_start: date) -> None:
+    week_start = week_start_for(requested_week_start)
+    week_end = week_start + timedelta(days=6)
+    templates = list(session.exec(select(ScheduleTemplate).where(ScheduleTemplate.status == "active")).all())
+    if not templates:
+        return
+
+    weekly_plan = session.exec(select(WeeklyPlan).where(WeeklyPlan.week_start == week_start)).first()
+    if weekly_plan is None:
+        weekly_plan = WeeklyPlan(week_start=week_start)
+        session.add(weekly_plan)
+        session.flush()
+
+    daily_plans: dict[date, DailyPlan] = {}
+    for target_date in week_dates(week_start):
+        daily_plan = session.exec(select(DailyPlan).where(DailyPlan.date == target_date)).first()
+        if daily_plan is None:
+            daily_plan = DailyPlan(weekly_plan_id=weekly_plan.id, date=target_date, day_of_week=target_date.weekday(), status="draft")
+            session.add(daily_plan)
+            session.flush()
+        daily_plans[target_date] = daily_plan
+
+    existing_blocks = list(
+        session.exec(
+            select(TimeBlock)
+            .where(TimeBlock.date >= week_start, TimeBlock.date <= week_end, TimeBlock.status != "cancelled")
+            .order_by(TimeBlock.date, TimeBlock.start_time)
+        ).all()
+    )
+    blocks_by_date: dict[date, list[TimeBlock]] = {target_date: [] for target_date in week_dates(week_start)}
+    for block in existing_blocks:
+        blocks_by_date.setdefault(block.date, []).append(block)
+
+    created = False
+    for target_date in week_dates(week_start):
+        day_blocks = blocks_by_date[target_date]
+        for template in templates:
+            if template.id is None or template.start_time is None or template.end_time is None:
+                continue
+            if not matches_day(template.day_of_week, template.recurrence, target_date.weekday()):
+                continue
+            if any(block.source_type == "schedule_template" and block.source_id == template.id for block in day_blocks):
+                continue
+            if minutes_from_time(template.end_time) <= minutes_from_time(template.start_time):
+                continue
+            if block_overlaps(day_blocks, template.start_time, template.end_time):
+                continue
+
+            sync_to_google = should_sync_time_block_by_default(template.title, template.category, "schedule_template", template.estimated_minutes)
+            block = TimeBlock(
+                weekly_plan_id=weekly_plan.id,
+                daily_plan_id=daily_plans[target_date].id,
+                source_type="schedule_template",
+                source_id=template.id,
+                title=template.title,
+                category=template.category,
+                day_of_week=target_date.weekday(),
+                date=target_date,
+                start_time=template.start_time,
+                end_time=template.end_time,
+                estimated_minutes=template.estimated_minutes,
+                priority=template.priority,
+                rigidity=template.rigidity,
+                recurrence=template.recurrence,
+                status="scheduled",
+                sync_to_google_calendar=sync_to_google,
+                google_sync_status="not_synced" if sync_to_google else "disabled",
+            )
+            session.add(block)
+            session.flush()
+            day_blocks.append(block)
+            day_blocks.sort(key=lambda item: item.start_time)
+            created = True
+
+    if created:
+        session.commit()
+
+
 def seed_default_schedule_data(session: Session) -> None:
     existing_template = session.exec(select(ScheduleTemplate)).first()
     if existing_template is None:
@@ -772,6 +850,7 @@ def get_daily_plan(session: Session, target_date: date) -> DailyPlan | None:
 
 
 def build_schedule_day(session: Session, target_date: date) -> ScheduleDay:
+    ensure_schedule_template_blocks_for_week(session, target_date)
     return ScheduleDay(
         date=target_date,
         day_of_week=target_date.weekday(),
@@ -782,6 +861,7 @@ def build_schedule_day(session: Session, target_date: date) -> ScheduleDay:
 
 def build_schedule_week(session: Session, week_start: date) -> ScheduleWeek:
     week_start = week_start_for(week_start)
+    ensure_schedule_template_blocks_for_week(session, week_start)
     week_end = week_start + timedelta(days=6)
     weekly_plan = session.exec(select(WeeklyPlan).where(WeeklyPlan.week_start == week_start)).first()
     return ScheduleWeek(
@@ -884,7 +964,25 @@ def generate_week_schedule(session: Session, requested_week_start: date) -> Sche
         weekly_plan.updated_at = utc_now()
         weekly_plan.status = "draft"
 
+    preserved_blocks = list(
+        session.exec(
+            select(TimeBlock).where(
+                TimeBlock.date >= week_start,
+                TimeBlock.date <= week_end,
+                TimeBlock.status != "cancelled",
+                TimeBlock.source_type == "google_calendar",
+            )
+        ).all()
+    )
+    for block in preserved_blocks:
+        block.weekly_plan_id = weekly_plan.id
+        block.daily_plan_id = None
+        session.add(block)
+    session.flush()
+
     for block in session.exec(select(TimeBlock).where(TimeBlock.date >= week_start, TimeBlock.date <= week_end)).all():
+        if block.source_type == "google_calendar":
+            continue
         session.delete(block)
     for daily_plan in session.exec(select(DailyPlan).where(DailyPlan.date >= week_start, DailyPlan.date <= week_end)).all():
         session.delete(daily_plan)
@@ -892,6 +990,10 @@ def generate_week_schedule(session: Session, requested_week_start: date) -> Sche
 
     daily_plans: dict[date, DailyPlan] = {}
     blocks_by_date: dict[date, list[TimeBlock]] = {target_date: [] for target_date in week_dates(week_start)}
+    for block in preserved_blocks:
+        blocks_by_date.setdefault(block.date, []).append(block)
+    for day_blocks in blocks_by_date.values():
+        day_blocks.sort(key=lambda item: item.start_time)
     for target_date in week_dates(week_start):
         daily_plan = DailyPlan(
             weekly_plan_id=weekly_plan.id,
@@ -902,6 +1004,11 @@ def generate_week_schedule(session: Session, requested_week_start: date) -> Sche
         session.add(daily_plan)
         session.flush()
         daily_plans[target_date] = daily_plan
+    for block in preserved_blocks:
+        block.weekly_plan_id = weekly_plan.id
+        block.daily_plan_id = daily_plans.get(block.date).id if daily_plans.get(block.date) else None
+        session.add(block)
+    session.flush()
 
     def add_generated_block(
         target_date: date,

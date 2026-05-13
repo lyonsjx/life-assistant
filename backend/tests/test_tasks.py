@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
-from app.main import app, seed_default_schedule_data
+from app.main import app, generate_week_schedule, seed_default_schedule_data
 from app.models import ScheduleTemplate, TimeBlock
 
 
@@ -272,6 +272,19 @@ def test_default_sleep_templates_follow_work_nights(client: TestClient) -> None:
     assert sleep_by_day[6]["end_time"].startswith("11:30")
 
 
+def test_schedule_week_materializes_default_sleep_blocks(client: TestClient) -> None:
+    response = client.get("/schedule/week", params={"week_start": "2026-05-11"})
+
+    assert response.status_code == 200
+    blocks = [block for day in response.json()["days"] for block in day["time_blocks"]]
+    sleep_by_date = {block["date"]: block for block in blocks if block["title"] == "Sleep" and block["category"] == "rest"}
+    assert len(sleep_by_date) == 7
+    assert sleep_by_date["2026-05-11"]["start_time"].startswith("00:00")
+    assert sleep_by_date["2026-05-11"]["end_time"].startswith("09:30")
+    assert sleep_by_date["2026-05-15"]["start_time"].startswith("04:00")
+    assert sleep_by_date["2026-05-17"]["end_time"].startswith("11:30")
+
+
 def test_seed_reconciles_old_default_sleep_templates() -> None:
     test_engine = create_engine(
         "sqlite://",
@@ -337,6 +350,42 @@ def test_seed_reconciles_old_default_sleep_templates() -> None:
         assert thursday_routine.end_time == time(10, 0)
         assert sunday_sleep.start_time == time(4, 0)
         assert sunday_sleep.end_time == time(11, 30)
+
+
+def test_generate_week_preserves_imported_google_calendar_blocks() -> None:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        seed_default_schedule_data(session)
+        google_block = TimeBlock(
+            title="Lumps",
+            category="calendar",
+            day_of_week=4,
+            date=date(2026, 5, 15),
+            start_time=time(22, 0),
+            end_time=time(23, 59),
+            estimated_minutes=119,
+            priority="medium",
+            rigidity="fixed",
+            recurrence="none",
+            status="scheduled",
+            source_type="google_calendar",
+            google_calendar_event_id="lumps-1",
+        )
+        session.add(google_block)
+        session.commit()
+        session.refresh(google_block)
+
+        generate_week_schedule(session, date(2026, 5, 11))
+
+        preserved = session.get(TimeBlock, google_block.id)
+        assert preserved is not None
+        assert preserved.title == "Lumps"
+        assert preserved.source_type == "google_calendar"
 
 
 def test_seed_reconciles_existing_default_sleep_time_blocks() -> None:

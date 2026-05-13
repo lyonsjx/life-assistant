@@ -87,6 +87,10 @@ export function blockHasConflict(block: TimeBlock, conflicts: ScheduleConflict[]
   return conflicts.some((conflict) => conflictMatchesBlock(conflict, block));
 }
 
+export function isEarlyGoogleCarryoverBlock(block: TimeBlock) {
+  return block.source_type === "google_calendar" && block.start_time.slice(0, 5) < "06:00" && block.end_time.slice(0, 5) <= "06:00";
+}
+
 export function categoryClass(category: string | null | undefined) {
   const value = (category || "other").toLowerCase();
   if (value === "fitness") return "planner-event-fitness";
@@ -106,15 +110,18 @@ export function categoryClass(category: string | null | undefined) {
 export function blockToEvent(block: TimeBlock, conflicts: ScheduleConflict[]): EventInput {
   const hasConflict = blockHasConflict(block, conflicts);
   const syncError = block.google_sync_status === "error" || Boolean(block.google_sync_error);
+  const isCarryover = isEarlyGoogleCarryoverBlock(block);
   return {
     id: String(block.id),
-    title: block.title,
-    start: toDateTime(block.date, block.start_time),
-    end: toDateTime(block.date, block.end_time),
+    title: isCarryover ? `${block.title} until ${formatTime(block.end_time)}` : block.title,
+    start: isCarryover ? block.date : toDateTime(block.date, block.start_time),
+    end: isCarryover ? undefined : toDateTime(block.date, block.end_time),
+    allDay: isCarryover,
     classNames: [
       "planner-event",
       categoryClass(block.category),
       `planner-event-status-${block.status}`,
+      isCarryover ? "planner-event-overnight-carryover" : "",
       block.rigidity === "fixed" ? "planner-event-fixed" : "",
       block.rigidity === "anchored" ? "planner-event-anchored" : "",
       hasConflict ? "planner-event-conflict" : "",

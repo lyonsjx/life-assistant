@@ -249,6 +249,11 @@ textarea {
   color: #ffffff;
 }
 
+.planner-calendar .fc-event.planner-event-overnight-carryover {
+  border-left-width: 3px;
+  box-shadow: none;
+}
+
 .planner-event-other {
   background: #64748b;
   border-color: #475569;
