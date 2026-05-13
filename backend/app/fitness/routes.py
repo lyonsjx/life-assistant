@@ -1,0 +1,664 @@
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlmodel import Session, select
+
+from ..core.audit_log import record_audit_log
+from ..core.review_queue import create_review_item
+from ..database import get_session
+from ..models import (
+    FitnessDashboardSummary,
+    FitnessDefaultHybridPlanRequest,
+    FitnessMetricSnapshot,
+    FitnessMetricSnapshotRead,
+    FitnessPlan,
+    FitnessPlanCreate,
+    FitnessPlanRead,
+    FitnessPlanUpdate,
+    FitnessSettings,
+    FitnessSettingsRead,
+    FitnessSettingsUpdate,
+    LiftingExerciseTemplate,
+    LiftingExerciseTemplateCreate,
+    LiftingExerciseTemplateRead,
+    LiftingExerciseTemplateUpdate,
+    LiftingSetLog,
+    LiftingSetLogCreate,
+    LiftingSetLogRead,
+    LiftingSetLogUpdate,
+    LiftingWorkout,
+    LiftingWorkoutCreate,
+    LiftingWorkoutRead,
+    LiftingWorkoutTemplate,
+    LiftingWorkoutTemplateCreate,
+    LiftingWorkoutTemplateDetail,
+    LiftingWorkoutTemplateRead,
+    LiftingWorkoutTemplateUpdate,
+    LiftingWorkoutUpdate,
+    ReviewItem,
+    RunLog,
+    RunLogCreate,
+    RunLogRead,
+    RunLogUpdate,
+    RunningWorkout,
+    RunningWorkoutCreate,
+    RunningWorkoutRead,
+    RunningWorkoutUpdate,
+    ScheduleConflict,
+    ScheduleRequest,
+    ScheduleRequestRead,
+    TimeBlock,
+    utc_now,
+)
+from .metrics import recalculate_weekly_metrics, week_start_for
+from .scheduling_hooks import create_lifting_schedule_request, create_running_schedule_request
+from .seed import seed_default_fitness_data
+from .garmin.routes import router as garmin_router
+from .garmin.sync import garmin_summary
+
+
+router = APIRouter(prefix="/fitness", tags=["fitness"])
+router.include_router(garmin_router)
+
+
+def apply_update(instance, update_model) -> None:
+    for field, value in update_model.model_dump(exclude_unset=True).items():
+        setattr(instance, field, value)
+    instance.updated_at = utc_now()
+
+
+def get_plan_or_404(session: Session, plan_id: int) -> FitnessPlan:
+    plan = session.get(FitnessPlan, plan_id)
+    if plan is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Fitness plan not found")
+    return plan
+
+
+def get_run_workout_or_404(session: Session, workout_id: int) -> RunningWorkout:
+    workout = session.get(RunningWorkout, workout_id)
+    if workout is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Running workout not found")
+    return workout
+
+
+def get_lift_workout_or_404(session: Session, workout_id: int) -> LiftingWorkout:
+    workout = session.get(LiftingWorkout, workout_id)
+    if workout is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lifting workout not found")
+    return workout
+
+
+def get_template_or_404(session: Session, template_id: int) -> LiftingWorkoutTemplate:
+    template = session.get(LiftingWorkoutTemplate, template_id)
+    if template is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lifting template not found")
+    return template
+
+
+def get_settings(session: Session) -> FitnessSettings:
+    settings = session.exec(select(FitnessSettings).order_by(FitnessSettings.id)).first()
+    if settings is None:
+        settings = FitnessSettings()
+        session.add(settings)
+        session.commit()
+        session.refresh(settings)
+    return settings
+
+
+def sync_linked_time_block(session: Session, block_id: int | None, status_value: str) -> None:
+    if block_id is None:
+        return
+    block = session.get(TimeBlock, block_id)
+    if block is None:
+        return
+    block.status = status_value
+    block.updated_at = utc_now()
+    session.add(block)
+
+
+def maybe_create_skipped_review(session: Session, *, source_object_type: str, source_object_id: int | None, title: str) -> None:
+    if source_object_id is None:
+        return
+    create_review_item(
+        session,
+        source_module="fitness",
+        source_object_type=source_object_type,
+        source_object_id=source_object_id,
+        title=f"Skipped fitness item: {title}",
+        description="Review whether this workout should be rescheduled or left skipped.",
+        severity="warning",
+        action_url="/fitness/review",
+    )
+
+
+@router.get("/dashboard", response_model=FitnessDashboardSummary)
+def get_fitness_dashboard(week_start: date | None = None, session: Session = Depends(get_session)) -> FitnessDashboardSummary:
+    start = week_start_for(week_start or date.today())
+    end = start + timedelta(days=6)
+    today = date.today()
+    active_plan = session.exec(select(FitnessPlan).where(FitnessPlan.status == "active").order_by(FitnessPlan.created_at.desc())).first()
+    running = list(session.exec(select(RunningWorkout).where(RunningWorkout.planned_date >= start, RunningWorkout.planned_date <= end).order_by(RunningWorkout.planned_date)).all())
+    lifting = list(session.exec(select(LiftingWorkout).where(LiftingWorkout.planned_date >= start, LiftingWorkout.planned_date <= end).order_by(LiftingWorkout.planned_date)).all())
+    snapshot = recalculate_weekly_metrics(session, start)
+    garmin = garmin_summary(session, start, end)
+    next_run = session.exec(
+        select(RunningWorkout)
+        .where(RunningWorkout.planned_date >= today, RunningWorkout.status.in_(["planned", "scheduled"]))
+        .order_by(RunningWorkout.planned_date)
+    ).first()
+    next_lift = session.exec(
+        select(LiftingWorkout)
+        .where(LiftingWorkout.planned_date >= today, LiftingWorkout.status.in_(["planned", "scheduled"]))
+        .order_by(LiftingWorkout.planned_date)
+    ).first()
+    return FitnessDashboardSummary(
+        week_start=start,
+        active_plan=active_plan,
+        weekly_mileage_target=(active_plan.weekly_mileage_target if active_plan else get_settings(session).weekly_running_target),
+        weekly_mileage_completed=snapshot.total_running_distance,
+        planned_workouts_this_week=len(running) + len(lifting),
+        completed_workouts_this_week=len([item for item in running if item.status == "completed"]) + len([item for item in lifting if item.status == "completed"]),
+        skipped_workouts_this_week=len([item for item in running if item.status == "skipped"]) + len([item for item in lifting if item.status == "skipped"]),
+        next_running_workout=next_run,
+        next_lifting_workout=next_lift,
+        running_workouts=running,
+        lifting_workouts=lifting,
+        recent_run_logs=list(session.exec(select(RunLog).order_by(RunLog.date.desc(), RunLog.created_at.desc()).limit(6)).all()),
+        recent_lifting_logs=list(session.exec(select(LiftingSetLog).order_by(LiftingSetLog.created_at.desc()).limit(10)).all()),
+        metric_snapshot=snapshot,
+        garmin_summary=garmin,
+        review_items=list(session.exec(select(ReviewItem).where(ReviewItem.source_module == "fitness", ReviewItem.status == "open").order_by(ReviewItem.created_at.desc()).limit(8)).all()),
+        schedule_requests=list(session.exec(select(ScheduleRequest).where(ScheduleRequest.source_module == "fitness", ScheduleRequest.status.in_(["pending", "scheduled"])).order_by(ScheduleRequest.created_at.desc()).limit(8)).all()),
+        schedule_conflicts=list(session.exec(select(ScheduleConflict).where(ScheduleConflict.source_module == "fitness", ScheduleConflict.status == "open").order_by(ScheduleConflict.created_at.desc()).limit(8)).all()),
+    )
+
+
+@router.get("/plans", response_model=list[FitnessPlanRead])
+def list_plans(session: Session = Depends(get_session)) -> list[FitnessPlan]:
+    return list(session.exec(select(FitnessPlan).order_by(FitnessPlan.created_at.desc())).all())
+
+
+@router.post("/plans", response_model=FitnessPlanRead, status_code=status.HTTP_201_CREATED)
+def create_plan(plan: FitnessPlanCreate, session: Session = Depends(get_session)) -> FitnessPlan:
+    db_plan = FitnessPlan.model_validate(plan)
+    session.add(db_plan)
+    session.commit()
+    session.refresh(db_plan)
+    record_audit_log(session, actor="user", module="fitness", action="create_plan", object_type="fitness_plan", object_id=db_plan.id, after=db_plan.model_dump())
+    return db_plan
+
+
+@router.get("/plans/{plan_id}", response_model=FitnessPlanRead)
+def get_plan(plan_id: int, session: Session = Depends(get_session)) -> FitnessPlan:
+    return get_plan_or_404(session, plan_id)
+
+
+@router.patch("/plans/{plan_id}", response_model=FitnessPlanRead)
+def update_plan(plan_id: int, plan_update: FitnessPlanUpdate, session: Session = Depends(get_session)) -> FitnessPlan:
+    plan = get_plan_or_404(session, plan_id)
+    before = plan.model_dump()
+    apply_update(plan, plan_update)
+    session.add(plan)
+    session.commit()
+    session.refresh(plan)
+    record_audit_log(session, actor="user", module="fitness", action="update_plan", object_type="fitness_plan", object_id=plan.id, before=before, after=plan.model_dump())
+    return plan
+
+
+@router.delete("/plans/{plan_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_plan(plan_id: int, session: Session = Depends(get_session)) -> Response:
+    plan = get_plan_or_404(session, plan_id)
+    plan.status = "archived"
+    plan.updated_at = utc_now()
+    session.add(plan)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/plans/{plan_id}/activate", response_model=FitnessPlanRead)
+def activate_plan(plan_id: int, session: Session = Depends(get_session)) -> FitnessPlan:
+    for active in session.exec(select(FitnessPlan).where(FitnessPlan.status == "active")).all():
+        active.status = "archived"
+        active.updated_at = utc_now()
+        session.add(active)
+    plan = get_plan_or_404(session, plan_id)
+    before = plan.model_dump()
+    plan.status = "active"
+    plan.updated_at = utc_now()
+    session.add(plan)
+    session.commit()
+    session.refresh(plan)
+    record_audit_log(session, actor="user", module="fitness", action="activate_plan", object_type="fitness_plan", object_id=plan.id, before=before, after=plan.model_dump())
+    return plan
+
+
+@router.post("/plans/{plan_id}/archive", response_model=FitnessPlanRead)
+def archive_plan(plan_id: int, session: Session = Depends(get_session)) -> FitnessPlan:
+    plan = get_plan_or_404(session, plan_id)
+    before = plan.model_dump()
+    plan.status = "archived"
+    plan.updated_at = utc_now()
+    session.add(plan)
+    session.commit()
+    session.refresh(plan)
+    record_audit_log(session, actor="user", module="fitness", action="archive_plan", object_type="fitness_plan", object_id=plan.id, before=before, after=plan.model_dump())
+    return plan
+
+
+@router.post("/plans/generate-default-hybrid", response_model=FitnessPlanRead, status_code=status.HTTP_201_CREATED)
+def generate_default_hybrid_plan(request: FitnessDefaultHybridPlanRequest | None = None, session: Session = Depends(get_session)) -> FitnessPlan:
+    seed_default_fitness_data(session)
+    start = week_start_for((request.week_start_date if request else None) or date.today())
+    plan = FitnessPlan(
+        name=f"Default hybrid week starting {start.isoformat()}",
+        plan_type="hybrid",
+        start_date=start,
+        end_date=start + timedelta(days=6),
+        status="active",
+        weekly_mileage_target=20,
+        lifting_days_per_week=4,
+        running_days_per_week=4,
+        notes="Default local-first hybrid structure.",
+    )
+    for active in session.exec(select(FitnessPlan).where(FitnessPlan.status == "active")).all():
+        active.status = "archived"
+        active.updated_at = utc_now()
+        session.add(active)
+    session.add(plan)
+    session.flush()
+    templates = {template.name: template for template in session.exec(select(LiftingWorkoutTemplate)).all()}
+    lifting_rows = [
+        (0, "Lower A - Squat", "Lower A / Squat", "lower"),
+        (1, "Upper A", "Upper A", "upper"),
+        (3, "Lower B - Deadlift", "Lower B / Deadlift", "lower"),
+        (4, "Upper B", "Upper B", "upper"),
+    ]
+    for offset, title, template_name, focus in lifting_rows:
+        template = templates.get(template_name)
+        session.add(
+            LiftingWorkout(
+                fitness_plan_id=plan.id,
+                workout_template_id=template.id if template else None,
+                title=title,
+                planned_date=start + timedelta(days=offset),
+                planned_duration_minutes=60,
+                focus=focus,
+                status="planned",
+            )
+        )
+    running_rows = [
+        (1, "Quality Run", "tempo", 5, 50, "hard"),
+        (2, "Easy Run", "easy", 4, 40, "easy"),
+        (4, "Easy Run", "easy", 4, 40, "easy"),
+        (5, "Long Run", "long_run", 7, 75, "moderate"),
+    ]
+    for offset, title, workout_type, distance, minutes, intensity in running_rows:
+        session.add(
+            RunningWorkout(
+                fitness_plan_id=plan.id,
+                title=title,
+                workout_type=workout_type,
+                planned_date=start + timedelta(days=offset),
+                planned_distance=distance,
+                planned_distance_unit="mi",
+                planned_duration_minutes=minutes,
+                planned_intensity=intensity,
+                status="planned",
+            )
+        )
+    session.commit()
+    session.refresh(plan)
+    record_audit_log(session, actor="system", module="fitness", action="generate_default_hybrid_plan", object_type="fitness_plan", object_id=plan.id, after=plan.model_dump())
+    return plan
+
+
+@router.get("/running/workouts", response_model=list[RunningWorkoutRead])
+def list_running_workouts(session: Session = Depends(get_session)) -> list[RunningWorkout]:
+    return list(session.exec(select(RunningWorkout).order_by(RunningWorkout.planned_date.desc(), RunningWorkout.created_at.desc())).all())
+
+
+@router.post("/running/workouts", response_model=RunningWorkoutRead, status_code=status.HTTP_201_CREATED)
+def create_running_workout(workout: RunningWorkoutCreate, session: Session = Depends(get_session)) -> RunningWorkout:
+    db_workout = RunningWorkout.model_validate(workout)
+    session.add(db_workout)
+    session.commit()
+    session.refresh(db_workout)
+    record_audit_log(session, actor="user", module="fitness", action="create_running_workout", object_type="running_workout", object_id=db_workout.id, after=db_workout.model_dump())
+    return db_workout
+
+
+@router.get("/running/workouts/{workout_id}", response_model=RunningWorkoutRead)
+def get_running_workout(workout_id: int, session: Session = Depends(get_session)) -> RunningWorkout:
+    return get_run_workout_or_404(session, workout_id)
+
+
+@router.patch("/running/workouts/{workout_id}", response_model=RunningWorkoutRead)
+def update_running_workout(workout_id: int, workout_update: RunningWorkoutUpdate, session: Session = Depends(get_session)) -> RunningWorkout:
+    workout = get_run_workout_or_404(session, workout_id)
+    before = workout.model_dump()
+    apply_update(workout, workout_update)
+    session.add(workout)
+    session.commit()
+    session.refresh(workout)
+    record_audit_log(session, actor="user", module="fitness", action="update_running_workout", object_type="running_workout", object_id=workout.id, before=before, after=workout.model_dump())
+    return workout
+
+
+@router.delete("/running/workouts/{workout_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_running_workout(workout_id: int, session: Session = Depends(get_session)) -> Response:
+    workout = get_run_workout_or_404(session, workout_id)
+    workout.status = "skipped"
+    workout.updated_at = utc_now()
+    session.add(workout)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/running/workouts/{workout_id}/request-schedule", response_model=ScheduleRequestRead)
+def request_running_schedule(workout_id: int, session: Session = Depends(get_session)) -> ScheduleRequest:
+    return create_running_schedule_request(session, get_run_workout_or_404(session, workout_id))
+
+
+@router.post("/running/workouts/{workout_id}/complete", response_model=RunningWorkoutRead)
+def complete_running_workout(workout_id: int, session: Session = Depends(get_session)) -> RunningWorkout:
+    workout = get_run_workout_or_404(session, workout_id)
+    before = workout.model_dump()
+    workout.status = "completed"
+    workout.updated_at = utc_now()
+    sync_linked_time_block(session, workout.planner_time_block_id, "completed")
+    session.add(workout)
+    session.commit()
+    session.refresh(workout)
+    record_audit_log(session, actor="user", module="fitness", action="complete_running_workout", object_type="running_workout", object_id=workout.id, before=before, after=workout.model_dump())
+    return workout
+
+
+@router.post("/running/workouts/{workout_id}/skip", response_model=RunningWorkoutRead)
+def skip_running_workout(workout_id: int, session: Session = Depends(get_session)) -> RunningWorkout:
+    workout = get_run_workout_or_404(session, workout_id)
+    before = workout.model_dump()
+    workout.status = "skipped"
+    workout.updated_at = utc_now()
+    sync_linked_time_block(session, workout.planner_time_block_id, "skipped")
+    session.add(workout)
+    session.commit()
+    session.refresh(workout)
+    maybe_create_skipped_review(session, source_object_type="RunningWorkout", source_object_id=workout.id, title=workout.title)
+    record_audit_log(session, actor="user", module="fitness", action="skip_running_workout", object_type="running_workout", object_id=workout.id, before=before, after=workout.model_dump())
+    return workout
+
+
+@router.get("/running/logs", response_model=list[RunLogRead])
+def list_run_logs(session: Session = Depends(get_session)) -> list[RunLog]:
+    return list(session.exec(select(RunLog).order_by(RunLog.date.desc(), RunLog.created_at.desc())).all())
+
+
+@router.post("/running/logs", response_model=RunLogRead, status_code=status.HTTP_201_CREATED)
+def create_run_log(log: RunLogCreate, session: Session = Depends(get_session)) -> RunLog:
+    db_log = RunLog.model_validate(log)
+    session.add(db_log)
+    if db_log.running_workout_id is not None:
+        workout = session.get(RunningWorkout, db_log.running_workout_id)
+        if workout is not None:
+            workout.status = "completed"
+            workout.updated_at = utc_now()
+            sync_linked_time_block(session, workout.planner_time_block_id, "completed")
+            session.add(workout)
+    session.commit()
+    session.refresh(db_log)
+    record_audit_log(session, actor="user", module="fitness", action="log_run", object_type="run_log", object_id=db_log.id, after=db_log.model_dump())
+    return db_log
+
+
+@router.get("/running/logs/{log_id}", response_model=RunLogRead)
+def get_run_log(log_id: int, session: Session = Depends(get_session)) -> RunLog:
+    log = session.get(RunLog, log_id)
+    if log is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run log not found")
+    return log
+
+
+@router.patch("/running/logs/{log_id}", response_model=RunLogRead)
+def update_run_log(log_id: int, log_update: RunLogUpdate, session: Session = Depends(get_session)) -> RunLog:
+    log = session.get(RunLog, log_id)
+    if log is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run log not found")
+    apply_update(log, log_update)
+    session.add(log)
+    session.commit()
+    session.refresh(log)
+    return log
+
+
+@router.delete("/running/logs/{log_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_run_log(log_id: int, session: Session = Depends(get_session)) -> Response:
+    log = session.get(RunLog, log_id)
+    if log is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run log not found")
+    session.delete(log)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def template_detail(session: Session, template: LiftingWorkoutTemplate) -> LiftingWorkoutTemplateDetail:
+    exercises = list(session.exec(select(LiftingExerciseTemplate).where(LiftingExerciseTemplate.workout_template_id == template.id).order_by(LiftingExerciseTemplate.sequence_order)).all())
+    return LiftingWorkoutTemplateDetail(template=template, exercises=exercises)
+
+
+@router.get("/lifting/templates", response_model=list[LiftingWorkoutTemplateRead])
+def list_lifting_templates(session: Session = Depends(get_session)) -> list[LiftingWorkoutTemplate]:
+    return list(session.exec(select(LiftingWorkoutTemplate).where(LiftingWorkoutTemplate.active == True).order_by(LiftingWorkoutTemplate.name)).all())  # noqa: E712
+
+
+@router.post("/lifting/templates", response_model=LiftingWorkoutTemplateRead, status_code=status.HTTP_201_CREATED)
+def create_lifting_template(template: LiftingWorkoutTemplateCreate, session: Session = Depends(get_session)) -> LiftingWorkoutTemplate:
+    db_template = LiftingWorkoutTemplate.model_validate(template)
+    session.add(db_template)
+    session.commit()
+    session.refresh(db_template)
+    return db_template
+
+
+@router.get("/lifting/templates/{template_id}", response_model=LiftingWorkoutTemplateDetail)
+def get_lifting_template(template_id: int, session: Session = Depends(get_session)) -> LiftingWorkoutTemplateDetail:
+    return template_detail(session, get_template_or_404(session, template_id))
+
+
+@router.patch("/lifting/templates/{template_id}", response_model=LiftingWorkoutTemplateRead)
+def update_lifting_template(template_id: int, template_update: LiftingWorkoutTemplateUpdate, session: Session = Depends(get_session)) -> LiftingWorkoutTemplate:
+    template = get_template_or_404(session, template_id)
+    apply_update(template, template_update)
+    session.add(template)
+    session.commit()
+    session.refresh(template)
+    return template
+
+
+@router.delete("/lifting/templates/{template_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_lifting_template(template_id: int, session: Session = Depends(get_session)) -> Response:
+    template = get_template_or_404(session, template_id)
+    template.active = False
+    template.updated_at = utc_now()
+    session.add(template)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/lifting/templates/seed-defaults", response_model=list[LiftingWorkoutTemplateRead])
+def seed_lifting_templates(session: Session = Depends(get_session)) -> list[LiftingWorkoutTemplate]:
+    seed_default_fitness_data(session)
+    return list_lifting_templates(session)
+
+
+@router.post("/lifting/templates/{template_id}/exercises", response_model=LiftingExerciseTemplateRead, status_code=status.HTTP_201_CREATED)
+def create_lifting_exercise_template(template_id: int, exercise: LiftingExerciseTemplateCreate, session: Session = Depends(get_session)) -> LiftingExerciseTemplate:
+    get_template_or_404(session, template_id)
+    payload = exercise.model_dump()
+    payload["workout_template_id"] = template_id
+    db_exercise = LiftingExerciseTemplate(**payload)
+    session.add(db_exercise)
+    session.commit()
+    session.refresh(db_exercise)
+    return db_exercise
+
+
+@router.patch("/lifting/templates/exercises/{exercise_id}", response_model=LiftingExerciseTemplateRead)
+def update_lifting_exercise_template(exercise_id: int, exercise_update: LiftingExerciseTemplateUpdate, session: Session = Depends(get_session)) -> LiftingExerciseTemplate:
+    exercise = session.get(LiftingExerciseTemplate, exercise_id)
+    if exercise is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exercise template not found")
+    apply_update(exercise, exercise_update)
+    session.add(exercise)
+    session.commit()
+    session.refresh(exercise)
+    return exercise
+
+
+@router.delete("/lifting/templates/exercises/{exercise_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_lifting_exercise_template(exercise_id: int, session: Session = Depends(get_session)) -> Response:
+    exercise = session.get(LiftingExerciseTemplate, exercise_id)
+    if exercise is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exercise template not found")
+    session.delete(exercise)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/lifting/workouts", response_model=list[LiftingWorkoutRead])
+def list_lifting_workouts(session: Session = Depends(get_session)) -> list[LiftingWorkout]:
+    return list(session.exec(select(LiftingWorkout).order_by(LiftingWorkout.planned_date.desc(), LiftingWorkout.created_at.desc())).all())
+
+
+@router.post("/lifting/workouts", response_model=LiftingWorkoutRead, status_code=status.HTTP_201_CREATED)
+def create_lifting_workout(workout: LiftingWorkoutCreate, session: Session = Depends(get_session)) -> LiftingWorkout:
+    db_workout = LiftingWorkout.model_validate(workout)
+    session.add(db_workout)
+    session.commit()
+    session.refresh(db_workout)
+    record_audit_log(session, actor="user", module="fitness", action="create_lifting_workout", object_type="lifting_workout", object_id=db_workout.id, after=db_workout.model_dump())
+    return db_workout
+
+
+@router.get("/lifting/workouts/{workout_id}", response_model=LiftingWorkoutRead)
+def get_lifting_workout(workout_id: int, session: Session = Depends(get_session)) -> LiftingWorkout:
+    return get_lift_workout_or_404(session, workout_id)
+
+
+@router.patch("/lifting/workouts/{workout_id}", response_model=LiftingWorkoutRead)
+def update_lifting_workout(workout_id: int, workout_update: LiftingWorkoutUpdate, session: Session = Depends(get_session)) -> LiftingWorkout:
+    workout = get_lift_workout_or_404(session, workout_id)
+    before = workout.model_dump()
+    apply_update(workout, workout_update)
+    session.add(workout)
+    session.commit()
+    session.refresh(workout)
+    record_audit_log(session, actor="user", module="fitness", action="update_lifting_workout", object_type="lifting_workout", object_id=workout.id, before=before, after=workout.model_dump())
+    return workout
+
+
+@router.delete("/lifting/workouts/{workout_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_lifting_workout(workout_id: int, session: Session = Depends(get_session)) -> Response:
+    workout = get_lift_workout_or_404(session, workout_id)
+    workout.status = "skipped"
+    workout.updated_at = utc_now()
+    session.add(workout)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/lifting/workouts/{workout_id}/request-schedule", response_model=ScheduleRequestRead)
+def request_lifting_schedule(workout_id: int, session: Session = Depends(get_session)) -> ScheduleRequest:
+    return create_lifting_schedule_request(session, get_lift_workout_or_404(session, workout_id))
+
+
+@router.post("/lifting/workouts/{workout_id}/complete", response_model=LiftingWorkoutRead)
+def complete_lifting_workout(workout_id: int, session: Session = Depends(get_session)) -> LiftingWorkout:
+    workout = get_lift_workout_or_404(session, workout_id)
+    before = workout.model_dump()
+    workout.status = "completed"
+    workout.updated_at = utc_now()
+    sync_linked_time_block(session, workout.planner_time_block_id, "completed")
+    session.add(workout)
+    session.commit()
+    session.refresh(workout)
+    record_audit_log(session, actor="user", module="fitness", action="complete_lifting_workout", object_type="lifting_workout", object_id=workout.id, before=before, after=workout.model_dump())
+    return workout
+
+
+@router.post("/lifting/workouts/{workout_id}/skip", response_model=LiftingWorkoutRead)
+def skip_lifting_workout(workout_id: int, session: Session = Depends(get_session)) -> LiftingWorkout:
+    workout = get_lift_workout_or_404(session, workout_id)
+    before = workout.model_dump()
+    workout.status = "skipped"
+    workout.updated_at = utc_now()
+    sync_linked_time_block(session, workout.planner_time_block_id, "skipped")
+    session.add(workout)
+    session.commit()
+    session.refresh(workout)
+    maybe_create_skipped_review(session, source_object_type="LiftingWorkout", source_object_id=workout.id, title=workout.title)
+    record_audit_log(session, actor="user", module="fitness", action="skip_lifting_workout", object_type="lifting_workout", object_id=workout.id, before=before, after=workout.model_dump())
+    return workout
+
+
+@router.get("/lifting/logs", response_model=list[LiftingSetLogRead])
+def list_lifting_logs(session: Session = Depends(get_session)) -> list[LiftingSetLog]:
+    return list(session.exec(select(LiftingSetLog).order_by(LiftingSetLog.created_at.desc())).all())
+
+
+@router.post("/lifting/logs", response_model=LiftingSetLogRead, status_code=status.HTTP_201_CREATED)
+def create_lifting_log(log: LiftingSetLogCreate, session: Session = Depends(get_session)) -> LiftingSetLog:
+    db_log = LiftingSetLog.model_validate(log)
+    session.add(db_log)
+    session.commit()
+    session.refresh(db_log)
+    record_audit_log(session, actor="user", module="fitness", action="log_lifting_set", object_type="lifting_set_log", object_id=db_log.id, after=db_log.model_dump())
+    return db_log
+
+
+@router.patch("/lifting/logs/{set_log_id}", response_model=LiftingSetLogRead)
+def update_lifting_log(set_log_id: int, log_update: LiftingSetLogUpdate, session: Session = Depends(get_session)) -> LiftingSetLog:
+    log = session.get(LiftingSetLog, set_log_id)
+    if log is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lifting log not found")
+    apply_update(log, log_update)
+    session.add(log)
+    session.commit()
+    session.refresh(log)
+    return log
+
+
+@router.delete("/lifting/logs/{set_log_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_lifting_log(set_log_id: int, session: Session = Depends(get_session)) -> Response:
+    log = session.get(LiftingSetLog, set_log_id)
+    if log is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lifting log not found")
+    session.delete(log)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/metrics/week", response_model=FitnessMetricSnapshotRead)
+def get_week_metrics(week_start: date | None = None, session: Session = Depends(get_session)) -> FitnessMetricSnapshot:
+    return recalculate_weekly_metrics(session, week_start_for(week_start or date.today()))
+
+
+@router.post("/metrics/recalculate", response_model=FitnessMetricSnapshotRead)
+def recalculate_metrics(week_start: date | None = None, session: Session = Depends(get_session)) -> FitnessMetricSnapshot:
+    return recalculate_weekly_metrics(session, week_start_for(week_start or date.today()))
+
+
+@router.get("/settings", response_model=FitnessSettingsRead)
+def read_fitness_settings(session: Session = Depends(get_session)) -> FitnessSettings:
+    return get_settings(session)
+
+
+@router.patch("/settings", response_model=FitnessSettingsRead)
+def update_fitness_settings(settings_update: FitnessSettingsUpdate, session: Session = Depends(get_session)) -> FitnessSettings:
+    settings = get_settings(session)
+    apply_update(settings, settings_update)
+    session.add(settings)
+    session.commit()
+    session.refresh(settings)
+    return settings

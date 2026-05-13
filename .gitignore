@@ -1,0 +1,31 @@
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+life_assistant.db
+backend/life_assistant.db
+
+# Node
+node_modules/
+dist/
+*.tsbuildinfo
+frontend/.vite/
+
+# Environment
+.env
+.env.*
+!.env.example
+!backend/.env.example
+!backend/.env.production.example
+!frontend/.env.local.example
+!frontend/.env.production.example
+backend/.env
+frontend/.env.local
+frontend/.env.*.local
+
+# Local development runtime
+.dev/
+*.log

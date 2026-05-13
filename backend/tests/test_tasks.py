@@ -1,0 +1,385 @@
+from collections.abc import Generator
+from datetime import date, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, SQLModel, create_engine
+
+from app.database import get_session
+from app.main import app, seed_default_schedule_data
+
+
+@pytest.fixture
+def client() -> Generator[TestClient, None, None]:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        seed_default_schedule_data(session)
+
+    def get_test_session() -> Generator[Session, None, None]:
+        with Session(test_engine) as session:
+            yield session
+
+    app.dependency_overrides[get_session] = get_test_session
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def test_health_check(client: TestClient) -> None:
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_task_crud_flow(client: TestClient) -> None:
+    created = client.post(
+        "/tasks",
+        json={
+            "title": "Plan the week",
+            "description": "Choose the first three useful tasks.",
+            "priority": "high",
+            "area": "planning",
+        },
+    )
+    assert created.status_code == 201
+    task = created.json()
+    assert task["id"]
+    assert task["title"] == "Plan the week"
+
+    listed = client.get("/tasks")
+    assert listed.status_code == 200
+    assert any(item["id"] == task["id"] for item in listed.json())
+
+    patched = client.patch(f"/tasks/{task['id']}", json={"status": "completed"})
+    assert patched.status_code == 200
+    assert patched.json()["completed_at"] is not None
+
+    deleted = client.delete(f"/tasks/{task['id']}")
+    assert deleted.status_code == 204
+
+
+def test_inbox_crud_flow(client: TestClient) -> None:
+    created = client.post(
+        "/inbox",
+        json={
+            "content": "Remember to sort the utility bill email",
+            "item_type": "note",
+        },
+    )
+    assert created.status_code == 201
+    item = created.json()
+    assert item["id"]
+    assert item["content"] == "Remember to sort the utility bill email"
+    assert item["status"] == "unprocessed"
+    assert item["processed_at"] is None
+
+    listed = client.get("/inbox")
+    assert listed.status_code == 200
+    assert any(inbox_item["id"] == item["id"] for inbox_item in listed.json())
+
+    patched = client.patch(f"/inbox/{item['id']}", json={"status": "processed"})
+    assert patched.status_code == 200
+    assert patched.json()["processed_at"] is not None
+
+    deleted = client.delete(f"/inbox/{item['id']}")
+    assert deleted.status_code == 204
+
+
+def test_habit_creation_and_weekly_logging_flow(client: TestClient) -> None:
+    created = client.post(
+        "/habits",
+        json={
+            "name": "Walk outside",
+            "description": "Short daily walk",
+            "area": "health",
+        },
+    )
+    assert created.status_code == 201
+    habit = created.json()
+    assert habit["id"]
+    assert habit["name"] == "Walk outside"
+    assert habit["frequency"] == "daily"
+
+    listed = client.get("/habits")
+    assert listed.status_code == 200
+    assert any(item["id"] == habit["id"] for item in listed.json())
+
+    today = date.today().isoformat()
+    logged = client.post(f"/habits/{habit['id']}/logs", json={"log_date": today, "completed": True})
+    assert logged.status_code == 201
+    habit_log = logged.json()
+    assert habit_log["habit_id"] == habit["id"]
+    assert habit_log["log_date"] == today
+    assert habit_log["completed"] is True
+
+    week_logs = client.get("/habit-logs/week")
+    assert week_logs.status_code == 200
+    assert any(item["habit_id"] == habit["id"] and item["log_date"] == today for item in week_logs.json())
+
+
+def test_weekly_review_summary_and_reflection_flow(client: TestClient) -> None:
+    completed_task = client.post("/tasks", json={"title": "Finish budget", "status": "completed"})
+    overdue_task = client.post(
+        "/tasks",
+        json={
+            "title": "Renew library card",
+            "due_date": (date.today() - timedelta(days=1)).isoformat(),
+        },
+    )
+    inbox_item = client.post("/inbox", json={"content": "Capture renewal link", "item_type": "link"})
+    habit = client.post("/habits", json={"name": "Read"})
+
+    assert completed_task.status_code == 201
+    assert overdue_task.status_code == 201
+    assert inbox_item.status_code == 201
+    assert habit.status_code == 201
+
+    habit_id = habit.json()["id"]
+    habit_log = client.post(
+        f"/habits/{habit_id}/logs",
+        json={"log_date": date.today().isoformat(), "completed": True},
+    )
+    assert habit_log.status_code == 201
+
+    summary_response = client.get("/weekly-review")
+    assert summary_response.status_code == 200
+    summary = summary_response.json()
+    assert any(task["title"] == "Finish budget" for task in summary["tasks_completed"])
+    assert any(task["title"] == "Renew library card" for task in summary["tasks_overdue"])
+    assert any(item["content"] == "Capture renewal link" for item in summary["inbox_items_captured"])
+    assert any(item["habit_name"] == "Read" and item["completed_count"] == 1 for item in summary["habit_completion_counts"])
+
+    saved_review = client.post(
+        "/weekly-reviews",
+        json={
+            "reflection": "A steady week with useful cleanup.",
+            "priorities_next_week": "Keep the morning routine small.",
+        },
+    )
+    assert saved_review.status_code == 201
+    assert saved_review.json()["reflection"] == "A steady week with useful cleanup."
+
+
+def test_schedule_generation_and_block_edit_flow(client: TestClient) -> None:
+    routines = client.get("/routines")
+    templates = client.get("/schedule-templates")
+    assert routines.status_code == 200
+    assert templates.status_code == 200
+    assert len(routines.json()) >= 7
+    assert any(template["title"] == "Sleep" for template in templates.json())
+
+    routine = client.post(
+        "/routines",
+        json={
+            "title": "Mobility",
+            "category": "training",
+            "day_of_week": date.today().weekday(),
+            "start_time": "15:00",
+            "end_time": "15:20",
+            "estimated_minutes": 20,
+            "priority": "medium",
+            "rigidity": "anchored",
+            "recurrence": "weekly",
+            "status": "active",
+        },
+    )
+    assert routine.status_code == 201
+    routine_id = routine.json()["id"]
+
+    patched_routine = client.patch(f"/routines/{routine_id}", json={"title": "Mobility work"})
+    assert patched_routine.status_code == 200
+    assert patched_routine.json()["title"] == "Mobility work"
+
+    created_task = client.post("/tasks", json={"title": "Draft agenda", "priority": "high"})
+    assert created_task.status_code == 201
+    bill = client.post(
+        "/finance/bills",
+        json={
+            "name": "Internet",
+            "amount": 75,
+            "due_day": date.today().day,
+            "frequency": "monthly",
+            "reminder_days_before": 0,
+        },
+    )
+    assert bill.status_code == 201
+
+    generated = client.post("/schedule/generate-week", json={"week_start": date.today().isoformat()})
+    assert generated.status_code == 201
+    schedule = generated.json()
+    blocks = [block for day in schedule["days"] for block in day["time_blocks"]]
+    assert any(block["source_type"] == "task" and block["title"] == "Draft agenda" for block in blocks)
+    assert any(block["source_type"] == "routine" and block["title"] == "Mobility work" for block in blocks)
+    assert any(block["source_type"] == "bill" and block["title"] == "Bill reminder: Internet" for block in blocks)
+
+    for day in schedule["days"]:
+        day_blocks = sorted(day["time_blocks"], key=lambda block: block["start_time"])
+        for first, second in zip(day_blocks, day_blocks[1:]):
+            assert first["end_time"] <= second["start_time"]
+
+    first_block = blocks[0]
+    updated_block = client.patch(f"/time-blocks/{first_block['id']}", json={"status": "skipped"})
+    assert updated_block.status_code == 200
+    assert updated_block.json()["status"] == "skipped"
+
+    generated_day = client.post("/schedule/generate-day", json={"date": date.today().isoformat()})
+    assert generated_day.status_code == 201
+    assert generated_day.json()["date"] == date.today().isoformat()
+
+    template = client.post(
+        "/schedule-templates",
+        json={
+            "title": "Focus anchor",
+            "category": "deep work",
+            "day_of_week": date.today().weekday(),
+            "start_time": "13:00",
+            "end_time": "14:00",
+            "estimated_minutes": 60,
+            "priority": "high",
+            "rigidity": "fixed",
+            "recurrence": "weekly",
+            "status": "active",
+        },
+    )
+    assert template.status_code == 201
+
+    deleted_routine = client.delete(f"/routines/{routine_id}")
+    assert deleted_routine.status_code == 204
+
+
+def test_finance_crud_and_dashboard_flow(client: TestClient) -> None:
+    account = client.post(
+        "/finance/accounts",
+        json={
+            "name": "Checking",
+            "account_type": "checking",
+            "institution": "Local",
+            "balance": 1200,
+            "currency": "USD",
+            "include_in_net_worth": True,
+            "active": True,
+        },
+    )
+    assert account.status_code == 201
+    account_id = account.json()["id"]
+
+    category = client.post(
+        "/finance/categories",
+        json={
+            "name": "Groceries",
+            "category_type": "expense",
+            "monthly_budget_default": 500,
+            "active": True,
+        },
+    )
+    assert category.status_code == 201
+    category_id = category.json()["id"]
+
+    income = client.post(
+        "/finance/transactions",
+        json={
+            "account_id": account_id,
+            "date": date.today().isoformat(),
+            "description": "Paycheck",
+            "amount": 1000,
+            "transaction_type": "income",
+        },
+    )
+    expense = client.post(
+        "/finance/transactions",
+        json={
+            "account_id": account_id,
+            "date": date.today().isoformat(),
+            "description": "Market",
+            "merchant": "Market",
+            "amount": 42,
+            "transaction_type": "expense",
+            "category_id": category_id,
+        },
+    )
+    assert income.status_code == 201
+    assert expense.status_code == 201
+
+    budget = client.post(
+        "/finance/budgets",
+        json={
+            "month": date.today().month,
+            "year": date.today().year,
+            "category_id": category_id,
+            "budgeted_amount": 500,
+            "actual_amount": 0,
+        },
+    )
+    bill = client.post(
+        "/finance/bills",
+        json={
+            "name": "Hydro",
+            "amount": 90,
+            "due_day": 20,
+            "frequency": "monthly",
+            "account_id": account_id,
+            "category_id": category_id,
+            "autopay": True,
+            "reminder_days_before": 3,
+            "active": True,
+        },
+    )
+    debt = client.post(
+        "/finance/debts",
+        json={
+            "name": "Student loan",
+            "debt_type": "loan",
+            "original_balance": 1000,
+            "current_balance": 300,
+            "interest_rate": 5.5,
+            "minimum_payment": 50,
+            "priority": "medium",
+            "active": True,
+        },
+    )
+    goal = client.post(
+        "/finance/goals",
+        json={
+            "name": "Emergency fund",
+            "target_amount": 1000,
+            "current_amount": 250,
+            "monthly_contribution": 100,
+            "priority": "high",
+            "active": True,
+        },
+    )
+    assert budget.status_code == 201
+    assert bill.status_code == 201
+    assert debt.status_code == 201
+    assert goal.status_code == 201
+
+    patched_account = client.patch(f"/finance/accounts/{account_id}", json={"balance": 1300})
+    patched_category = client.patch(f"/finance/categories/{category_id}", json={"monthly_budget_default": 550})
+    patched_bill = client.patch(f"/finance/bills/{bill.json()['id']}", json={"amount": 95})
+    patched_debt = client.patch(f"/finance/debts/{debt.json()['id']}", json={"current_balance": 275})
+    patched_goal = client.patch(f"/finance/goals/{goal.json()['id']}", json={"current_amount": 300})
+    assert patched_account.status_code == 200
+    assert patched_category.status_code == 200
+    assert patched_bill.status_code == 200
+    assert patched_debt.status_code == 200
+    assert patched_goal.status_code == 200
+
+    month = date.today().strftime("%Y-%m")
+    dashboard = client.get(f"/finance/dashboard?month={month}")
+    assert dashboard.status_code == 200
+    summary = dashboard.json()
+    assert summary["total_cash_balance"] == 1300
+    assert summary["total_debt_balance"] == 275
+    assert summary["net_worth"] == 1025
+    assert summary["monthly_income"] == 1000
+    assert summary["monthly_expenses"] == 42
+    assert any(row["category_name"] == "Groceries" and row["actual_amount"] == 42 for row in summary["budget_vs_actual"])
+    assert any(item["name"] == "Hydro" for item in summary["upcoming_bills"])
+    assert any(item["name"] == "Emergency fund" and item["progress_percent"] == 30 for item in summary["savings_goal_progress"])

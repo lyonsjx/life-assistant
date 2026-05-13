@@ -1,0 +1,185 @@
+from __future__ import annotations
+
+from datetime import date, datetime, time, timedelta, timezone
+import json
+from typing import Protocol
+
+from sqlmodel import Session, select
+
+from ..core.feature_flags import is_feature_enabled
+from ..core.system_log import record_system_log
+from ..models import CalendarIntegration, GoogleBusyEvent, GoogleBusyEventRead, GoogleBusyImportResult, utc_now
+from .calendar_errors import is_sync_token_gone_error, record_calendar_error
+from .google_sync import get_access_token_for_integration, get_connected_google_integration
+
+
+class GoogleBusyClientProtocol(Protocol):
+    def list_calendars(self) -> list[dict]: ...
+    def list_events(
+        self,
+        calendar_id: str,
+        *,
+        time_min: datetime | None = None,
+        time_max: datetime | None = None,
+        sync_token: str | None = None,
+    ) -> dict: ...
+    def refresh_access_token(self, refresh_token: str) -> dict: ...
+
+
+def parse_google_datetime(value: dict, key: str) -> tuple[datetime, bool]:
+    raw = value.get(key, {})
+    if raw.get("dateTime"):
+        text = str(raw["dateTime"]).replace("Z", "+00:00")
+        return datetime.fromisoformat(text), False
+    if raw.get("date"):
+        parsed_date = date.fromisoformat(str(raw["date"]))
+        return datetime.combine(parsed_date, time.min).replace(tzinfo=timezone.utc), True
+    raise ValueError(f"Google event is missing {key}")
+
+
+def upsert_busy_event(
+    session: Session,
+    *,
+    calendar_id: str,
+    calendar_name: str | None,
+    event: dict,
+) -> tuple[GoogleBusyEvent | None, str]:
+    event_id = event.get("id")
+    if not event_id:
+        return None, "skipped"
+    existing = session.exec(
+        select(GoogleBusyEvent).where(
+            GoogleBusyEvent.google_calendar_id == calendar_id,
+            GoogleBusyEvent.google_event_id == str(event_id),
+        )
+    ).first()
+    now = utc_now()
+    status = str(event.get("status") or "confirmed")
+    if status == "cancelled":
+        if existing is None:
+            return None, "skipped"
+        existing.status = "cancelled"
+        existing.last_seen_at = now
+        existing.updated_at = now
+        existing.raw_json = json.dumps(event, default=str, sort_keys=True)
+        session.add(existing)
+        return existing, "cancelled"
+
+    start_time, all_day = parse_google_datetime(event, "start")
+    end_time, _ = parse_google_datetime(event, "end")
+    if existing is None:
+        busy_event = GoogleBusyEvent(
+            google_calendar_id=calendar_id,
+            google_event_id=str(event_id),
+            calendar_name=calendar_name,
+            summary=event.get("summary"),
+            start_time=start_time,
+            end_time=end_time,
+            all_day=all_day,
+            transparency=str(event.get("transparency") or "opaque"),
+            status=status,
+            raw_json=json.dumps(event, default=str, sort_keys=True),
+            last_seen_at=now,
+        )
+        session.add(busy_event)
+        return busy_event, "imported"
+
+    existing.calendar_name = calendar_name
+    existing.summary = event.get("summary")
+    existing.start_time = start_time
+    existing.end_time = end_time
+    existing.all_day = all_day
+    existing.transparency = str(event.get("transparency") or "opaque")
+    existing.status = status
+    existing.raw_json = json.dumps(event, default=str, sort_keys=True)
+    existing.last_seen_at = now
+    existing.updated_at = now
+    session.add(existing)
+    return existing, "updated"
+
+
+def import_google_busy_events(
+    session: Session,
+    *,
+    start: date | None = None,
+    end: date | None = None,
+    client: GoogleBusyClientProtocol | None = None,
+) -> GoogleBusyImportResult:
+    result = GoogleBusyImportResult()
+    if not is_feature_enabled(session, "google_busy_import_enabled", default=True):
+        result.errors.append("Google busy import is disabled by feature flag")
+        return result
+
+    integration = get_connected_google_integration(session)
+    _, google_client = get_access_token_for_integration(integration, client)
+
+    time_min = datetime.combine(start or date.today(), time.min).replace(tzinfo=timezone.utc)
+    time_max = datetime.combine(end or (date.today() + timedelta(days=30)), time.max).replace(tzinfo=timezone.utc)
+
+    try:
+        calendars = google_client.list_calendars()
+        importable = [
+            calendar
+            for calendar in calendars
+            if calendar.get("id")
+            and calendar.get("id") != integration.life_assistant_calendar_id
+            and not calendar.get("deleted", False)
+        ]
+        for calendar in importable:
+            calendar_id = str(calendar["id"])
+            calendar_name = str(calendar.get("summary") or calendar_id)
+            try:
+                payload = google_client.list_events(
+                    calendar_id,
+                    time_min=time_min,
+                    time_max=time_max,
+                    sync_token=integration.busy_sync_token,
+                )
+            except Exception as exc:
+                if not integration.busy_sync_token or not is_sync_token_gone_error(exc):
+                    raise
+                integration.busy_sync_token = None
+                result.full_sync = True
+                payload = google_client.list_events(calendar_id, time_min=time_min, time_max=time_max, sync_token=None)
+            if isinstance(payload, list):
+                payload = {"items": payload}
+
+            for event in payload.get("items", []):
+                saved, status = upsert_busy_event(session, calendar_id=calendar_id, calendar_name=calendar_name, event=event)
+                if status == "imported":
+                    result.imported += 1
+                elif status == "updated":
+                    result.updated += 1
+                elif status == "cancelled":
+                    result.cancelled += 1
+                else:
+                    result.skipped += 1
+                if saved is not None:
+                    session.flush()
+                    result.busy_events.append(GoogleBusyEventRead.model_validate(saved))
+            if payload.get("nextSyncToken"):
+                integration.busy_sync_token = str(payload["nextSyncToken"])
+
+        integration.last_busy_import_at = utc_now()
+        integration.last_error = None
+        integration.updated_at = utc_now()
+        session.add(integration)
+        session.commit()
+        record_system_log(session, level="info", module="calendar", message="Google busy events imported", details=result.model_dump())
+        return result
+    except Exception as exc:
+        integration.status = "error"
+        integration.last_error = str(exc)
+        integration.updated_at = utc_now()
+        session.add(integration)
+        session.commit()
+        result.errors.append(str(exc))
+        record_calendar_error(
+            session,
+            message="Google busy event import failed",
+            error=exc,
+            source_object_type="calendar_integration",
+            source_object_id=integration.id,
+            create_review=True,
+        )
+        return result

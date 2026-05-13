@@ -1,0 +1,184 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+import pytest
+from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, SQLModel, create_engine, select
+
+from app.core.backups import run_backup
+from app.core.feature_flags import is_feature_enabled, seed_default_feature_flags
+from app.core.review_queue import create_finance_import_failure_review
+from app.core.system_log import record_system_log
+from app.database import get_session
+from app.main import app
+from app.models import AuditLog, BackupRunRequest, FinanceImportRun, Reminder, ReviewItem, SystemLog, utc_now
+
+
+@pytest.fixture
+def session() -> Generator[Session, None, None]:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as db_session:
+        seed_default_feature_flags(db_session)
+        yield db_session
+
+
+@pytest.fixture
+def client(session: Session) -> Generator[TestClient, None, None]:
+    def get_test_session() -> Generator[Session, None, None]:
+        yield session
+
+    app.dependency_overrides[get_session] = get_test_session
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def test_creating_action_item(client: TestClient) -> None:
+    response = client.post(
+        "/core/actions",
+        json={
+            "title": "Review schedule",
+            "description": "Check generated blocks",
+            "source_module": "planner",
+            "status": "suggested",
+            "priority": "medium",
+        },
+    )
+
+    assert response.status_code == 201
+    payload = response.json()
+    assert payload["title"] == "Review schedule"
+    assert payload["source_module"] == "planner"
+
+
+def test_resolving_review_item(client: TestClient) -> None:
+    created = client.post(
+        "/core/review",
+        json={
+            "source_module": "finance",
+            "title": "Import needs review",
+            "severity": "warning",
+            "status": "open",
+        },
+    )
+    assert created.status_code == 201
+
+    resolved = client.post(f"/core/review/{created.json()['id']}/resolve")
+
+    assert resolved.status_code == 200
+    assert resolved.json()["status"] == "resolved"
+    assert resolved.json()["resolved_at"] is not None
+
+
+def test_audit_log_records_before_after(client: TestClient, session: Session) -> None:
+    created = client.post(
+        "/core/actions",
+        json={
+            "title": "Original",
+            "source_module": "core",
+            "status": "suggested",
+            "priority": "low",
+        },
+    )
+    action_id = created.json()["id"]
+
+    response = client.patch(f"/core/actions/{action_id}", json={"title": "Updated", "priority": "high"})
+
+    assert response.status_code == 200
+    audit = session.exec(select(AuditLog).where(AuditLog.action == "update_action_item")).first()
+    assert audit is not None
+    assert audit.before_json is not None and "Original" in audit.before_json
+    assert audit.after_json is not None and "Updated" in audit.after_json
+
+
+def test_system_log_records_error(session: Session) -> None:
+    entry = record_system_log(
+        session,
+        level="error",
+        module="calendar",
+        message="Sync failed",
+        details={"reason": "test"},
+    )
+
+    saved = session.get(SystemLog, entry.id)
+    assert saved is not None
+    assert saved.level == "error"
+    assert "test" in (saved.details_json or "")
+
+
+def test_feature_flag_can_disable_module_feature(client: TestClient, session: Session) -> None:
+    flags = client.get("/core/feature-flags").json()
+    finance_flag = next(flag for flag in flags if flag["key"] == "finance.imports")
+
+    response = client.patch(f"/core/feature-flags/{finance_flag['id']}", json={"enabled": False})
+
+    assert response.status_code == 200
+    assert response.json()["enabled"] is False
+    assert is_feature_enabled(session, "finance.imports") is False
+
+
+def test_backup_run_creates_backup_file(session: Session, tmp_path: Path) -> None:
+    backup = run_backup(session, BackupRunRequest(backup_type="database", backup_folder=str(tmp_path)))
+
+    assert backup.status == "completed"
+    assert backup.file_path is not None
+    assert Path(backup.file_path).exists()
+
+
+def test_backup_endpoint_creates_backup_file(client: TestClient, tmp_path: Path) -> None:
+    response = client.post("/core/backups/run", json={"backup_type": "database", "backup_folder": str(tmp_path)})
+
+    assert response.status_code == 201
+    assert Path(response.json()["file_path"]).exists()
+
+
+def test_finance_style_failure_creates_review_item(session: Session) -> None:
+    run = FinanceImportRun(
+        original_filename="bad.csv",
+        file_extension=".csv",
+        status="failed",
+        error_message="Could not parse file",
+    )
+    session.add(run)
+    session.commit()
+    session.refresh(run)
+
+    review = create_finance_import_failure_review(session, run)
+
+    saved = session.get(ReviewItem, review.id)
+    assert saved is not None
+    assert saved.source_module == "finance"
+    assert saved.source_object_id == run.id
+    assert saved.status == "open"
+
+
+def test_mobile_health_summary_returns_compact_status(client: TestClient, session: Session) -> None:
+    session.add(ReviewItem(source_module="core", title="Check setup", severity="important", status="open"))
+    session.add(
+        Reminder(
+            title="Do thing",
+            source_module="core",
+            source_object_type="manual",
+            reminder_type="time_based",
+            trigger_at=utc_now(),
+            status="pending",
+        )
+    )
+    session.commit()
+
+    response = client.get("/core/health/mobile-summary")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["backend_status"] == "ok"
+    assert payload["open_review_count"] >= 1
+    assert payload["critical_review_count"] >= 1
+    assert payload["today_reminder_count"] >= 1

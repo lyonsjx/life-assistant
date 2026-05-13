@@ -1,0 +1,276 @@
+import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
+import { CalendarCheck, ExternalLink, Loader2, RefreshCw, Unplug } from "lucide-react";
+
+import {
+  disconnectGoogleCalendar,
+  fixGoogleLifeAssistantCalendar,
+  getGoogleBusyEvents,
+  getGoogleCalendarConnectUrl,
+  getGoogleCalendarStatus,
+  getGoogleCalendarSyncLog,
+  importGoogleBusyEvents,
+  syncGoogleCalendar,
+} from "./api";
+import type { CalendarSyncMapping, GoogleBusyEvent, GoogleBusyImportResult, GoogleCalendarStatus, GoogleCalendarSyncResult } from "./types";
+
+const buttonClass =
+  "inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:cursor-not-allowed disabled:bg-stone-400";
+const secondaryButtonClass =
+  "inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800 disabled:cursor-not-allowed disabled:bg-stone-100 disabled:text-stone-400";
+
+function formatDateTime(value: string | null) {
+  if (!value) return "Never";
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(value));
+}
+
+export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => void | Promise<void> }) {
+  const [status, setStatus] = useState<GoogleCalendarStatus | null>(null);
+  const [syncLog, setSyncLog] = useState<CalendarSyncMapping[]>([]);
+  const [busyEvents, setBusyEvents] = useState<GoogleBusyEvent[]>([]);
+  const [syncResult, setSyncResult] = useState<GoogleCalendarSyncResult | null>(null);
+  const [busyImportResult, setBusyImportResult] = useState<GoogleBusyImportResult | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function loadCalendar() {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const [statusResult, logResult, busyResult] = await Promise.all([getGoogleCalendarStatus(), getGoogleCalendarSyncLog(), getGoogleBusyEvents()]);
+      setStatus(statusResult);
+      setSyncLog(logResult);
+      setBusyEvents(busyResult);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to load calendar settings");
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadCalendar();
+  }, []);
+
+  async function handleDisconnect() {
+    setIsSaving(true);
+    setError(null);
+    try {
+      await disconnectGoogleCalendar();
+      await loadCalendar();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to disconnect Google Calendar");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function handleSyncNow() {
+    setIsSaving(true);
+    setError(null);
+    try {
+      const result = await syncGoogleCalendar();
+      setSyncResult(result);
+      await loadCalendar();
+      await onAfterSync?.();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to sync Google Calendar");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function handleImportBusy() {
+    setIsSaving(true);
+    setError(null);
+    try {
+      const result = await importGoogleBusyEvents();
+      setBusyImportResult(result);
+      await loadCalendar();
+      await onAfterSync?.();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to import Google busy events");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function handleFixCalendar() {
+    setIsSaving(true);
+    setError(null);
+    try {
+      await fixGoogleLifeAssistantCalendar();
+      await loadCalendar();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to verify the Life Assistant calendar");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  const integration = status?.integration ?? null;
+  const connected = integration?.status === "connected";
+
+  return (
+    <section className="grid gap-6">
+      <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h2 className="text-xl font-semibold">Google Calendar</h2>
+            <p className="mt-1 text-sm text-stone-500">One-way sync from Life Assistant to a dedicated Google Calendar.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <a className={buttonClass} href={getGoogleCalendarConnectUrl()}>
+              <ExternalLink className="h-4 w-4" aria-hidden="true" />
+              Connect Google Calendar
+            </a>
+            <button type="button" className={secondaryButtonClass} onClick={handleDisconnect} disabled={!connected || isSaving}>
+              <Unplug className="h-4 w-4" aria-hidden="true" />
+              Disconnect
+            </button>
+            <button type="button" className={secondaryButtonClass} onClick={handleSyncNow} disabled={!connected || isSaving}>
+              {isSaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
+              Sync Now
+            </button>
+            <button type="button" className={secondaryButtonClass} onClick={handleImportBusy} disabled={!connected || isSaving}>
+              Import Busy Events
+            </button>
+            <button type="button" className={secondaryButtonClass} onClick={handleFixCalendar} disabled={!connected || isSaving}>
+              Fix Calendar
+            </button>
+          </div>
+        </div>
+
+        {!status?.configured ? (
+          <div className="mt-5 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            Google Calendar OAuth is not configured. Set the Google Calendar environment variables on the backend.
+          </div>
+        ) : null}
+        {error ? <div className="mt-5 rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div> : null}
+      </section>
+
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <Metric label="Connection" value={integration?.status ?? "disconnected"} />
+        <Metric label="Google account" value={integration?.google_account_email ?? "Not connected"} />
+        <Metric label="Calendar" value={integration?.life_assistant_calendar_name ?? "Not selected"} />
+        <Metric label="Last sync" value={formatDateTime(integration?.last_sync_at ?? null)} />
+        <Metric label="Last busy import" value={formatDateTime(integration?.last_busy_import_at ?? null)} />
+        <Metric label="Sync status" value={integration?.last_sync_status ?? "none"} />
+      </section>
+
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Metric label="Life Assistant calendar ID" value={integration?.life_assistant_calendar_id ?? "Not created"} />
+        <Metric label="Busy events" value={String(busyEvents.length)} />
+        <Metric label="Token expiry" value={formatDateTime(integration?.token_expiry ?? null)} />
+        <Metric label="App sync target" value="Life Assistant only" />
+      </section>
+
+      {integration?.last_error ? (
+        <section className="rounded-lg border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">
+          <h3 className="mb-2 font-semibold">Last error</h3>
+          <p>{integration.last_error}</p>
+        </section>
+      ) : null}
+
+      {syncResult ? (
+        <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <h3 className="mb-4 text-lg font-semibold">Sync Result</h3>
+          <div className="flex flex-wrap gap-2 text-sm">
+            <Pill>Synced {syncResult.synced}</Pill>
+            <Pill>Skipped {syncResult.skipped}</Pill>
+            <Pill>Deleted {syncResult.deleted}</Pill>
+            <Pill>Errors {syncResult.errors.length}</Pill>
+          </div>
+          {syncResult.errors.length ? (
+            <div className="mt-4 grid gap-2">
+              {syncResult.errors.map((message) => (
+                <p key={message} className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
+                  {message}
+                </p>
+              ))}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {busyImportResult ? (
+        <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <h3 className="mb-4 text-lg font-semibold">Busy Import Result</h3>
+          <div className="flex flex-wrap gap-2 text-sm">
+            <Pill>Imported {busyImportResult.imported}</Pill>
+            <Pill>Updated {busyImportResult.updated}</Pill>
+            <Pill>Cancelled {busyImportResult.cancelled}</Pill>
+            <Pill>Skipped {busyImportResult.skipped}</Pill>
+            {busyImportResult.full_sync ? <Pill>Full sync</Pill> : null}
+            <Pill>Errors {busyImportResult.errors.length}</Pill>
+          </div>
+        </section>
+      ) : null}
+
+      <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+        <div className="mb-4 flex items-center gap-2">
+          <CalendarCheck className="h-5 w-5 text-cyan-800" aria-hidden="true" />
+          <h3 className="text-lg font-semibold">Recent Sync Log</h3>
+        </div>
+        {isLoading ? (
+          <p className="inline-flex items-center gap-2 text-sm text-stone-500">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            Loading calendar settings
+          </p>
+        ) : syncLog.length === 0 ? (
+          <p className="text-sm text-stone-500">No synced time blocks yet.</p>
+        ) : (
+          <div className="grid gap-3">
+            {syncLog.map((row) => (
+              <div key={row.id} className="rounded-md border border-stone-200 bg-stone-50 px-3 py-2">
+                <p className="font-medium text-slate-900">
+                  {row.local_object_type} #{row.local_object_id}
+                </p>
+                <p className="mt-1 text-sm text-stone-500">
+                  {row.status} - {formatDateTime(row.last_synced_at)} - {row.google_event_id}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+        <h3 className="mb-4 text-lg font-semibold">Imported Busy Events</h3>
+        {busyEvents.length === 0 ? (
+          <p className="text-sm text-stone-500">No external Google busy events imported yet.</p>
+        ) : (
+          <div className="grid gap-3">
+            {busyEvents.slice(0, 8).map((event) => (
+              <div key={event.id} className="rounded-md border border-stone-200 bg-stone-50 px-3 py-2">
+                <p className="font-medium text-slate-900">{event.summary ?? "Busy"}</p>
+                <p className="mt-1 text-sm text-stone-500">
+                  {event.calendar_name ?? event.google_calendar_id} - {formatDateTime(event.start_time)} - {event.transparency}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </section>
+  );
+}
+
+function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg border border-stone-200 bg-white px-4 py-3 shadow-sm">
+      <p className="text-sm text-stone-500">{label}</p>
+      <p className="mt-1 break-words text-lg font-semibold text-slate-900">{value}</p>
+    </div>
+  );
+}
+
+function Pill({ children }: { children: ReactNode }) {
+  return <span className="rounded-full bg-stone-50 px-3 py-1 font-semibold text-slate-700 ring-1 ring-stone-200">{children}</span>;
+}

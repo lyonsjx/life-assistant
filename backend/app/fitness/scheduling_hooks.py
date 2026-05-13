@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+from sqlmodel import Session, select
+
+from ..models import LiftingWorkout, RunningWorkout, ScheduleRequest, ScheduleRequestCreate, TimeBlock, utc_now
+from ..scheduling.schedule_requests import create_schedule_request
+
+
+def _existing_request(session: Session, *, source_object_type: str, source_object_id: int | None) -> ScheduleRequest | None:
+    if source_object_id is None:
+        return None
+    return session.exec(
+        select(ScheduleRequest).where(
+            ScheduleRequest.source_module == "fitness",
+            ScheduleRequest.source_object_type == source_object_type,
+            ScheduleRequest.source_object_id == source_object_id,
+            ScheduleRequest.status.in_(["pending", "scheduled"]),
+        )
+    ).first()
+
+
+def estimated_run_minutes(workout: RunningWorkout) -> int:
+    if workout.planned_duration_minutes:
+        return workout.planned_duration_minutes
+    if workout.planned_distance:
+        return max(20, int(round(workout.planned_distance * 10)))
+    return 45
+
+
+def create_running_schedule_request(session: Session, workout: RunningWorkout, *, flexible: bool = False) -> ScheduleRequest:
+    if workout.id is None:
+        raise ValueError("Running workout must be saved before scheduling.")
+    existing = _existing_request(session, source_object_type="RunningWorkout", source_object_id=workout.id)
+    if existing is not None:
+        return existing
+    request = create_schedule_request(
+        session,
+        ScheduleRequestCreate(
+            title=workout.title,
+            description=workout.notes,
+            source_module="fitness",
+            source_object_type="RunningWorkout",
+            source_object_id=workout.id,
+            requested_category="fitness",
+            estimated_minutes=estimated_run_minutes(workout),
+            priority="high" if workout.planned_intensity == "hard" or workout.workout_type in {"long_run", "tempo", "intervals"} else "medium",
+            rigidity="anchored",
+            earliest_date=workout.planned_date,
+            latest_date=None if flexible else workout.planned_date,
+            preferred_days=str(workout.planned_date.weekday()),
+            preferred_time_of_day="afternoon" if workout.planned_intensity == "hard" else "morning",
+        ),
+        actor="system",
+    )
+    workout.schedule_request_id = request.id
+    workout.status = "scheduled"
+    workout.updated_at = utc_now()
+    session.add(workout)
+    session.commit()
+    return request
+
+
+def create_lifting_schedule_request(session: Session, workout: LiftingWorkout, *, flexible: bool = False) -> ScheduleRequest:
+    if workout.id is None:
+        raise ValueError("Lifting workout must be saved before scheduling.")
+    existing = _existing_request(session, source_object_type="LiftingWorkout", source_object_id=workout.id)
+    if existing is not None:
+        return existing
+    request = create_schedule_request(
+        session,
+        ScheduleRequestCreate(
+            title=workout.title,
+            description=workout.notes,
+            source_module="fitness",
+            source_object_type="LiftingWorkout",
+            source_object_id=workout.id,
+            requested_category="fitness",
+            estimated_minutes=workout.planned_duration_minutes or 60,
+            priority="high" if workout.focus in {"lower", "legs"} else "medium",
+            rigidity="anchored",
+            earliest_date=workout.planned_date,
+            latest_date=None if flexible else workout.planned_date,
+            preferred_days=str(workout.planned_date.weekday()),
+            preferred_time_of_day="afternoon",
+        ),
+        actor="system",
+    )
+    workout.schedule_request_id = request.id
+    workout.status = "scheduled"
+    workout.updated_at = utc_now()
+    session.add(workout)
+    session.commit()
+    return request
+
+
+def link_generated_time_block(session: Session, request: ScheduleRequest) -> None:
+    if request.generated_time_block_id is None:
+        return
+    block = session.get(TimeBlock, request.generated_time_block_id)
+    if block is None:
+        return
+    if request.source_object_type == "RunningWorkout" and request.source_object_id is not None:
+        workout = session.get(RunningWorkout, request.source_object_id)
+        if workout is not None:
+            workout.planner_time_block_id = block.id
+            workout.status = "scheduled"
+            workout.updated_at = utc_now()
+            session.add(workout)
+    if request.source_object_type == "LiftingWorkout" and request.source_object_id is not None:
+        workout = session.get(LiftingWorkout, request.source_object_id)
+        if workout is not None:
+            workout.planner_time_block_id = block.id
+            workout.status = "scheduled"
+            workout.updated_at = utc_now()
+            session.add(workout)
+    session.commit()
+
+
+def create_next_week_fitness_requests(session: Session, *, week_start: date) -> int:
+    end = week_start + timedelta(days=6)
+    created = 0
+    for workout in session.exec(select(RunningWorkout).where(RunningWorkout.planned_date >= week_start, RunningWorkout.planned_date <= end, RunningWorkout.status == "planned")).all():
+        create_running_schedule_request(session, workout)
+        created += 1
+    for workout in session.exec(select(LiftingWorkout).where(LiftingWorkout.planned_date >= week_start, LiftingWorkout.planned_date <= end, LiftingWorkout.status == "planned")).all():
+        create_lifting_schedule_request(session, workout)
+        created += 1
+    return created

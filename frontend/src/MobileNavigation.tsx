@@ -1,0 +1,112 @@
+import { Bot, CalendarDays, Command, Dumbbell, Home, Lightbulb, ListTodo, Menu, Settings, ShieldCheck, ShoppingBasket, Utensils, X } from "lucide-react";
+
+type Props = {
+  activeView: string;
+  isMoreOpen: boolean;
+  enabledModules: Set<string>;
+  reviewCount: number;
+  reminderCount: number;
+  onNavigate: (view: string, options?: { mealsView?: "grocery" }) => void;
+  onMoreOpen: () => void;
+  onMoreClose: () => void;
+  onCommandOpen: () => void;
+};
+
+const primaryTabs = [
+  { view: "today", label: "Today", icon: ListTodo },
+  { view: "planner", label: "Planner", icon: CalendarDays },
+  { view: "assistant", label: "Assistant", icon: Bot },
+  { view: "review", label: "Review", icon: ShieldCheck },
+];
+
+export default function MobileNavigation({ activeView, isMoreOpen, enabledModules, reviewCount, reminderCount, onNavigate, onMoreOpen, onMoreClose, onCommandOpen }: Props) {
+  const moreItems = [
+    { view: "meals", label: "Meals", icon: Utensils, module: "meals" },
+    { view: "meals", label: "Grocery List", icon: ShoppingBasket, module: "meals", mealsView: "grocery" as const },
+    { view: "fitness", label: "Fitness", icon: Dumbbell, module: "fitness" },
+    { view: "fitness", label: "Garmin", icon: Dumbbell, module: "fitness" },
+    { view: "housework", label: "Housework", icon: Home, module: "housework" },
+    { view: "finances", label: "Finance", icon: ShieldCheck, module: "finance" },
+    { view: "reminders", label: "Reminders", icon: ListTodo, module: "reminders", count: reminderCount },
+    { view: "insights", label: "Insights", icon: Lightbulb },
+    { view: "settings", label: "Settings", icon: Settings },
+    { view: "system", label: "System", icon: ShieldCheck },
+  ].filter((item) => !item.module || enabledModules.has(item.module));
+
+  return (
+    <>
+      <button
+        type="button"
+        className="fixed bottom-20 right-4 z-40 inline-flex h-14 w-14 items-center justify-center rounded-full bg-cyan-800 text-white shadow-lg md:hidden"
+        onClick={onCommandOpen}
+        aria-label="Open command palette"
+      >
+        <Command className="h-6 w-6" aria-hidden="true" />
+      </button>
+
+      <nav className="fixed bottom-0 left-0 right-0 z-40 border-t border-stone-200 bg-white/95 px-2 pb-[env(safe-area-inset-bottom)] pt-2 shadow-[0_-8px_20px_rgba(15,23,42,0.08)] backdrop-blur md:hidden" aria-label="Mobile navigation">
+        <div className="grid grid-cols-5 gap-1">
+          {primaryTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeView === tab.view;
+            return (
+              <button
+                key={tab.view}
+                type="button"
+                className={`flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-md text-xs font-semibold ${active ? "bg-cyan-50 text-cyan-900" : "text-stone-600"}`}
+                onClick={() => onNavigate(tab.view)}
+              >
+                <Icon className="h-5 w-5" aria-hidden="true" />
+                <span>{tab.label}</span>
+                {tab.view === "review" && reviewCount ? <span className="absolute mt-[-36px] ml-8 rounded-full bg-rose-600 px-1.5 text-[10px] text-white">{reviewCount}</span> : null}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            className={`flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-md text-xs font-semibold ${isMoreOpen ? "bg-cyan-50 text-cyan-900" : "text-stone-600"}`}
+            onClick={isMoreOpen ? onMoreClose : onMoreOpen}
+          >
+            <Menu className="h-5 w-5" aria-hidden="true" />
+            <span>More</span>
+          </button>
+        </div>
+      </nav>
+
+      {isMoreOpen ? (
+        <div className="fixed inset-0 z-50 bg-slate-950/40 md:hidden" role="dialog" aria-modal="true">
+          <div className="absolute bottom-0 left-0 right-0 max-h-[80vh] overflow-y-auto rounded-t-2xl bg-white p-4 pb-8 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-lg font-semibold">More</h2>
+              <button type="button" className="rounded-md p-2 text-stone-600 hover:bg-stone-100" onClick={onMoreClose} aria-label="Close more menu">
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              {moreItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={`${item.label}-${item.view}`}
+                    type="button"
+                    className="flex min-h-16 items-center gap-3 rounded-lg border border-stone-200 bg-stone-50 px-3 py-3 text-left font-semibold text-slate-800"
+                    onClick={() => {
+                      onNavigate(item.view, item.mealsView ? { mealsView: item.mealsView } : undefined);
+                      onMoreClose();
+                    }}
+                  >
+                    <Icon className="h-5 w-5 text-cyan-800" aria-hidden="true" />
+                    <span>
+                      {item.label}
+                      {item.count ? <span className="ml-2 rounded-full bg-rose-600 px-1.5 text-xs text-white">{item.count}</span> : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}

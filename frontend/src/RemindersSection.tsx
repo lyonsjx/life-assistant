@@ -1,0 +1,416 @@
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { Bell, CheckCircle2, Clock3, EyeOff, Loader2, Moon, Plus, RotateCw, Settings, TimerReset } from "lucide-react";
+
+import {
+  completeReminder,
+  createReminder,
+  createReminderRule,
+  dismissReminder,
+  getNotificationEvents,
+  getOverdueReminders,
+  getReminderRules,
+  getReminderSettings,
+  getReminders,
+  getTodayReminders,
+  getUpcomingReminders,
+  seedReminderRules,
+  snoozeReminder,
+  triggerDueReminders,
+  updateReminderRule,
+  updateReminderSettings,
+} from "./api";
+import type { NewReminder, NewReminderRule, NotificationEvent, Reminder, ReminderRule, ReminderSettings } from "./types";
+
+const emptyReminder: NewReminder = {
+  title: "",
+  description: "",
+  source_module: "core",
+  source_object_type: "manual",
+  source_object_id: null,
+  reminder_type: "time_based",
+  trigger_at: "",
+  due_at: "",
+  recurrence_rule: "",
+  priority: "medium",
+  status: "pending",
+  snoozed_until: null,
+  action_url: "",
+  category: "general",
+};
+
+const emptyRule: NewReminderRule = {
+  name: "",
+  source_module: "",
+  source_object_type: "TimeBlock",
+  category: "",
+  offset_minutes: 15,
+  offset_direction: "before",
+  default_priority: "medium",
+  enabled: true,
+};
+
+function formatDateTime(value: string | null) {
+  if (!value) return "Not set";
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
+}
+
+function badgeClass(value: string) {
+  if (["completed", "delivered", "enabled", "low"].includes(value)) return "bg-emerald-50 text-emerald-700 ring-emerald-200";
+  if (["dismissed", "snoozed", "medium"].includes(value)) return "bg-amber-50 text-amber-700 ring-amber-200";
+  if (["overdue", "failed", "high", "triggered"].includes(value)) return "bg-rose-50 text-rose-700 ring-rose-200";
+  return "bg-stone-50 text-stone-700 ring-stone-200";
+}
+
+function reminderPayload(form: NewReminder): NewReminder {
+  return {
+    ...form,
+    description: form.description || null,
+    source_object_type: form.source_object_type || null,
+    source_object_id: form.source_object_id ? Number(form.source_object_id) : null,
+    trigger_at: form.trigger_at || null,
+    due_at: form.due_at || null,
+    recurrence_rule: form.recurrence_rule || null,
+    action_url: form.action_url || null,
+    category: form.category || null,
+  };
+}
+
+function ReminderCard({ reminder, onAction }: { reminder: Reminder; onAction: (reminder: Reminder, action: "snooze" | "dismiss" | "complete", minutes?: number) => void }) {
+  return (
+    <article className="rounded-lg border border-stone-200 bg-stone-50 p-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-semibold text-slate-950">{reminder.title}</h3>
+            <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(reminder.priority)}`}>{reminder.priority}</span>
+            <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(reminder.status)}`}>{reminder.status}</span>
+          </div>
+          {reminder.description ? <p className="mt-2 text-sm leading-6 text-slate-600">{reminder.description}</p> : null}
+          <p className="mt-2 text-sm text-stone-500">
+            Trigger {formatDateTime(reminder.trigger_at)} · Due {formatDateTime(reminder.due_at)}
+          </p>
+          <p className="mt-1 text-xs uppercase tracking-wide text-stone-500">{reminder.source_module} · {reminder.reminder_type}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800" onClick={() => onAction(reminder, "snooze", 15)}>
+            <Moon className="h-4 w-4" aria-hidden="true" />
+            15 min
+          </button>
+          <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800" onClick={() => onAction(reminder, "snooze", 60)}>
+            <Clock3 className="h-4 w-4" aria-hidden="true" />
+            1 hour
+          </button>
+          <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800" onClick={() => onAction(reminder, "complete")}>
+            <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+            Complete
+          </button>
+          <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => onAction(reminder, "dismiss")}>
+            <EyeOff className="h-4 w-4" aria-hidden="true" />
+            Dismiss
+          </button>
+          {reminder.action_url ? <a className="inline-flex min-h-9 items-center rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" href={reminder.action_url}>Open</a> : null}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+export default function RemindersSection() {
+  const [today, setToday] = useState<Reminder[]>([]);
+  const [upcoming, setUpcoming] = useState<Reminder[]>([]);
+  const [overdue, setOverdue] = useState<Reminder[]>([]);
+  const [allReminders, setAllReminders] = useState<Reminder[]>([]);
+  const [rules, setRules] = useState<ReminderRule[]>([]);
+  const [settings, setSettings] = useState<ReminderSettings | null>(null);
+  const [events, setEvents] = useState<NotificationEvent[]>([]);
+  const [reminderForm, setReminderForm] = useState<NewReminder>(emptyReminder);
+  const [ruleForm, setRuleForm] = useState<NewReminderRule>(emptyRule);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const snoozed = useMemo(() => allReminders.filter((reminder) => reminder.status === "snoozed"), [allReminders]);
+  const completedOrDismissed = useMemo(() => allReminders.filter((reminder) => ["completed", "dismissed"].includes(reminder.status)).slice(0, 10), [allReminders]);
+  const failedEvents = useMemo(() => events.filter((event) => event.status === "failed"), [events]);
+
+  async function loadReminders() {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const [todayRows, upcomingRows, overdueRows, reminders, ruleRows, settingsRow, eventRows] = await Promise.all([
+        getTodayReminders(),
+        getUpcomingReminders(),
+        getOverdueReminders(),
+        getReminders(),
+        getReminderRules(),
+        getReminderSettings(),
+        getNotificationEvents(),
+      ]);
+      setToday(todayRows);
+      setUpcoming(upcomingRows);
+      setOverdue(overdueRows);
+      setAllReminders(reminders);
+      setRules(ruleRows);
+      setSettings(settingsRow);
+      setEvents(eventRows);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to load reminders");
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadReminders();
+  }, []);
+
+  async function handleTriggerDue() {
+    setError(null);
+    try {
+      await triggerDueReminders();
+      await loadReminders();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to trigger reminders");
+    }
+  }
+
+  async function handleReminderAction(reminder: Reminder, action: "snooze" | "dismiss" | "complete", minutes?: number) {
+    setError(null);
+    try {
+      if (action === "snooze") await snoozeReminder(reminder.id, { minutes: minutes ?? settings?.default_snooze_minutes ?? 30 });
+      if (action === "dismiss") await dismissReminder(reminder.id);
+      if (action === "complete") await completeReminder(reminder.id);
+      await loadReminders();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : `Unable to ${action} reminder`);
+    }
+  }
+
+  async function handleCreateReminder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    try {
+      await createReminder(reminderPayload(reminderForm));
+      setReminderForm(emptyReminder);
+      await loadReminders();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to create reminder");
+    }
+  }
+
+  async function handleCreateRule(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    try {
+      await createReminderRule({
+        ...ruleForm,
+        source_module: ruleForm.source_module || null,
+        source_object_type: ruleForm.source_object_type || null,
+        category: ruleForm.category || null,
+      });
+      setRuleForm(emptyRule);
+      await loadReminders();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to create rule");
+    }
+  }
+
+  async function handleToggleRule(rule: ReminderRule) {
+    setError(null);
+    try {
+      const updated = await updateReminderRule(rule.id, { enabled: !rule.enabled });
+      setRules((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to update rule");
+    }
+  }
+
+  async function handleSeedRules() {
+    setError(null);
+    try {
+      setRules(await seedReminderRules());
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to seed rules");
+    }
+  }
+
+  async function handleSettingsChange(update: Partial<ReminderSettings>) {
+    setError(null);
+    try {
+      setSettings(await updateReminderSettings(update));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to update settings");
+    }
+  }
+
+  const renderList = (items: Reminder[], empty: string) =>
+    items.length === 0 ? (
+      <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">{empty}</p>
+    ) : (
+      <div className="grid gap-3">{items.map((reminder) => <ReminderCard key={reminder.id} reminder={reminder} onAction={handleReminderAction} />)}</div>
+    );
+
+  return (
+    <div className="grid gap-6">
+      {error ? <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div> : null}
+
+      <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-xl font-semibold">Reminders</h2>
+            <p className="mt-1 text-sm text-stone-500">{today.length} today · {overdue.length} overdue · {snoozed.length} snoozed</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void loadReminders()} disabled={isLoading}>
+              {isLoading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RotateCw className="h-4 w-4" aria-hidden="true" />}
+              Refresh
+            </button>
+            <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => void handleTriggerDue()}>
+              <Bell className="h-4 w-4" aria-hidden="true" />
+              Trigger Due
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section className="grid gap-6 lg:grid-cols-[1fr_24rem]">
+        <div className="grid gap-6">
+          <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold"><Clock3 className="h-5 w-5" aria-hidden="true" />Today</h2>
+            {renderList(today, "No reminders for today.")}
+          </section>
+
+          <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold"><TimerReset className="h-5 w-5" aria-hidden="true" />Overdue</h2>
+            {renderList(overdue, "No overdue reminders.")}
+          </section>
+
+          <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="mb-4 text-lg font-semibold">Upcoming</h2>
+            {renderList(upcoming.slice(0, 10), "No upcoming reminders.")}
+          </section>
+
+          <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="mb-4 text-lg font-semibold">Snoozed</h2>
+            {renderList(snoozed, "No snoozed reminders.")}
+          </section>
+
+          <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="mb-4 text-lg font-semibold">Dismissed / Completed</h2>
+            {renderList(completedOrDismissed, "No dismissed or completed reminders yet.")}
+          </section>
+        </div>
+
+        <aside className="grid content-start gap-6">
+          <form onSubmit={handleCreateReminder} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="text-lg font-semibold">Create Reminder</h2>
+            <div className="mt-4 grid gap-3">
+              <input className="rounded-md border border-stone-300 px-3 py-2" placeholder="Title" value={reminderForm.title} onChange={(event) => setReminderForm((current) => ({ ...current, title: event.target.value }))} required />
+              <textarea className="min-h-20 rounded-md border border-stone-300 px-3 py-2" placeholder="Description" value={reminderForm.description ?? ""} onChange={(event) => setReminderForm((current) => ({ ...current, description: event.target.value }))} />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <input className="rounded-md border border-stone-300 px-3 py-2" placeholder="Module" value={reminderForm.source_module} onChange={(event) => setReminderForm((current) => ({ ...current, source_module: event.target.value }))} />
+                <select className="rounded-md border border-stone-300 px-3 py-2" value={reminderForm.priority} onChange={(event) => setReminderForm((current) => ({ ...current, priority: event.target.value }))}>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                </select>
+              </div>
+              <label className="grid gap-1 text-sm font-medium text-slate-700">
+                Trigger
+                <input className="rounded-md border border-stone-300 px-3 py-2" type="datetime-local" value={reminderForm.trigger_at ?? ""} onChange={(event) => setReminderForm((current) => ({ ...current, trigger_at: event.target.value }))} />
+              </label>
+              <label className="grid gap-1 text-sm font-medium text-slate-700">
+                Due
+                <input className="rounded-md border border-stone-300 px-3 py-2" type="datetime-local" value={reminderForm.due_at ?? ""} onChange={(event) => setReminderForm((current) => ({ ...current, due_at: event.target.value }))} />
+              </label>
+              <button type="submit" className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white">
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Add Reminder
+              </button>
+            </div>
+          </form>
+
+          <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="flex items-center gap-2 text-lg font-semibold"><Settings className="h-5 w-5" aria-hidden="true" />Settings</h2>
+            {settings ? (
+              <div className="mt-4 grid gap-3">
+                <label className="flex items-center justify-between gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm">
+                  In-app reminders
+                  <input type="checkbox" checked={settings.in_app_enabled} onChange={(event) => void handleSettingsChange({ in_app_enabled: event.target.checked })} />
+                </label>
+                <label className="grid gap-1 text-sm font-medium text-slate-700">
+                  Default snooze minutes
+                  <input className="rounded-md border border-stone-300 px-3 py-2" type="number" value={settings.default_snooze_minutes} onChange={(event) => void handleSettingsChange({ default_snooze_minutes: Number(event.target.value) })} />
+                </label>
+                <label className="flex items-center justify-between gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm">
+                  Daily digest
+                  <input type="checkbox" checked={settings.daily_digest_enabled} onChange={(event) => void handleSettingsChange({ daily_digest_enabled: event.target.checked })} />
+                </label>
+                <label className="flex items-center justify-between gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm">
+                  Weekly digest
+                  <input type="checkbox" checked={settings.weekly_digest_enabled} onChange={(event) => void handleSettingsChange({ weekly_digest_enabled: event.target.checked })} />
+                </label>
+              </div>
+            ) : null}
+          </section>
+        </aside>
+      </section>
+
+      <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-lg font-semibold">Reminder Rules</h2>
+            <p className="mt-1 text-sm text-stone-500">{rules.length} rules</p>
+          </div>
+          <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void handleSeedRules()}>
+            <RotateCw className="h-4 w-4" aria-hidden="true" />
+            Seed Defaults
+          </button>
+        </div>
+
+        <form onSubmit={handleCreateRule} className="mb-5 grid gap-3 rounded-lg border border-stone-200 bg-stone-50 p-4 md:grid-cols-6">
+          <input className="rounded-md border border-stone-300 px-3 py-2 md:col-span-2" placeholder="Rule name" value={ruleForm.name} onChange={(event) => setRuleForm((current) => ({ ...current, name: event.target.value }))} required />
+          <input className="rounded-md border border-stone-300 px-3 py-2" placeholder="Module" value={ruleForm.source_module ?? ""} onChange={(event) => setRuleForm((current) => ({ ...current, source_module: event.target.value }))} />
+          <input className="rounded-md border border-stone-300 px-3 py-2" placeholder="Category" value={ruleForm.category ?? ""} onChange={(event) => setRuleForm((current) => ({ ...current, category: event.target.value }))} />
+          <input className="rounded-md border border-stone-300 px-3 py-2" type="number" value={ruleForm.offset_minutes} onChange={(event) => setRuleForm((current) => ({ ...current, offset_minutes: Number(event.target.value) }))} />
+          <button type="submit" className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white">
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Add Rule
+          </button>
+        </form>
+
+        <div className="grid gap-3">
+          {rules.map((rule) => (
+            <article key={rule.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="font-semibold text-slate-950">{rule.name}</p>
+                  <p className="mt-1 text-sm text-stone-600">{rule.source_module ?? "any"} · {rule.source_object_type ?? "any"} · {rule.category ?? "any"} · {rule.offset_minutes} min {rule.offset_direction}</p>
+                </div>
+                <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void handleToggleRule(rule)}>
+                  {rule.enabled ? "Disable" : "Enable"}
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+        <h2 className="text-lg font-semibold">Notification Events</h2>
+        <p className="mt-1 text-sm text-stone-500">{failedEvents.length} failed events</p>
+        <div className="mt-4 grid gap-3">
+          {events.slice(0, 12).map((event) => (
+            <article key={event.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(event.status)}`}>{event.event_type} · {event.status}</span>
+                <span className="text-xs text-stone-500">{formatDateTime(event.delivered_at ?? event.created_at)}</span>
+              </div>
+              {event.message ? <p className="mt-2 text-sm text-slate-700">{event.message}</p> : null}
+              {event.error_message ? <p className="mt-2 text-sm text-rose-700">{event.error_message}</p> : null}
+            </article>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}

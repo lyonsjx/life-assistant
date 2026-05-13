@@ -1,0 +1,911 @@
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Archive, CheckCircle2, EyeOff, Loader2, RotateCw, ToggleLeft, ToggleRight } from "lucide-react";
+
+import {
+  cleanupBackups,
+  createJsonExport,
+  createPreMigrationBackup,
+  dismissCoreReviewItem,
+  getBackupSettings,
+  getGoogleCalendarStatus,
+  getAuditLog,
+  getAssistantActionLogs,
+  getAssistantProposals,
+  getBackups,
+  getCoreHealth,
+  getCoreDevHealth,
+  getProductionHealth,
+  getCoreReviewItems,
+  getExports,
+  getFeatureFlags,
+  getMigrationRuns,
+  getMigrationStatus,
+  getNotificationEvents,
+  getOverdueReminders,
+  getRestores,
+  getSystemLog,
+  resolveCoreReviewItem,
+  runDatabaseBackup,
+  runFilesBackup,
+  runFullBackup,
+  restoreBackup,
+  syncGoogleCalendar,
+  triggerDueReminders,
+  updateFeatureFlag,
+  validateRestore,
+} from "./api";
+import ModuleInsightsPanel from "./ModuleInsightsPanel";
+import type {
+  AuditLog,
+  AssistantActionLog,
+  AssistantProposal,
+  BackupSettings,
+  BackupValidationSummary,
+  BackupRun,
+  ExportRun,
+  FeatureFlag,
+  DevHealthSummary,
+  GoogleCalendarStatus,
+  MigrationRun,
+  MigrationStatus,
+  NotificationEvent,
+  ProductionHealthSummary,
+  Reminder,
+  RestoreRun,
+  ReviewItem,
+  SystemHealthDetail,
+  SystemLog,
+} from "./types";
+
+function formatDateTime(value: string | null) {
+  if (!value) return "Not yet";
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(value));
+}
+
+function badgeClass(value: string) {
+  if (["completed", "resolved", "connected", "success", "info"].includes(value)) {
+    return "bg-emerald-50 text-emerald-700 ring-emerald-200";
+  }
+  if (["failed", "error", "important"].includes(value)) {
+    return "bg-rose-50 text-rose-700 ring-rose-200";
+  }
+  if (["warning", "running", "open"].includes(value)) {
+    return "bg-amber-50 text-amber-700 ring-amber-200";
+  }
+  return "bg-stone-50 text-stone-700 ring-stone-200";
+}
+
+function formatBytes(value: number | null | undefined) {
+  if (!value) return "0 B";
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  if (value < 1024 * 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(value / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+function parseValidationSummary(run: RestoreRun | null): BackupValidationSummary | null {
+  if (!run?.validation_summary_json) return null;
+  try {
+    return JSON.parse(run.validation_summary_json) as BackupValidationSummary;
+  } catch {
+    return null;
+  }
+}
+
+export default function SystemSection() {
+  const [reviewItems, setReviewItems] = useState<ReviewItem[]>([]);
+  const [systemLogs, setSystemLogs] = useState<SystemLog[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [featureFlags, setFeatureFlags] = useState<FeatureFlag[]>([]);
+  const [backups, setBackups] = useState<BackupRun[]>([]);
+  const [backupSettings, setBackupSettings] = useState<BackupSettings | null>(null);
+  const [exportRuns, setExportRuns] = useState<ExportRun[]>([]);
+  const [restoreRuns, setRestoreRuns] = useState<RestoreRun[]>([]);
+  const [migrationStatus, setMigrationStatus] = useState<MigrationStatus | null>(null);
+  const [migrationRuns, setMigrationRuns] = useState<MigrationRun[]>([]);
+  const [health, setHealth] = useState<SystemHealthDetail | null>(null);
+  const [devHealth, setDevHealth] = useState<DevHealthSummary | null>(null);
+  const [productionHealth, setProductionHealth] = useState<ProductionHealthSummary | null>(null);
+  const [calendarStatus, setCalendarStatus] = useState<GoogleCalendarStatus | null>(null);
+  const [overdueReminders, setOverdueReminders] = useState<Reminder[]>([]);
+  const [notificationEvents, setNotificationEvents] = useState<NotificationEvent[]>([]);
+  const [assistantProposals, setAssistantProposals] = useState<AssistantProposal[]>([]);
+  const [assistantActionLogs, setAssistantActionLogs] = useState<AssistantActionLog[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [activeJob, setActiveJob] = useState<string | null>(null);
+  const [restorePath, setRestorePath] = useState("");
+  const [restoreType, setRestoreType] = useState("full");
+  const [restoreConfirmed, setRestoreConfirmed] = useState(false);
+  const [restoreValidation, setRestoreValidation] = useState<RestoreRun | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const recentErrors = useMemo(() => systemLogs.filter((log) => log.level === "error").slice(0, 6), [systemLogs]);
+  const validationSummary = useMemo(() => parseValidationSummary(restoreValidation), [restoreValidation]);
+  const assistantFlags = useMemo(
+    () => ({
+      console: featureFlags.find((flag) => flag.key === "assistant_console_enabled")?.enabled ?? false,
+      ai: featureFlags.find((flag) => flag.key === "ai_assistant_enabled")?.enabled ?? false,
+      writes: featureFlags.find((flag) => flag.key === "assistant_write_actions_enabled")?.enabled ?? false,
+    }),
+    [featureFlags],
+  );
+
+  async function loadSystem() {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const [
+        reviews,
+        logs,
+        audit,
+        flags,
+        backupRuns,
+        settings,
+        exports,
+        restores,
+        migration,
+        migrationHistory,
+        healthSummary,
+        devHealthSummary,
+        productionSummary,
+        calendar,
+        reminders,
+        events,
+        proposals,
+        assistantLogs,
+      ] = await Promise.all([
+        getCoreReviewItems({ status_filter: "open" }),
+        getSystemLog({ limit: 25 }),
+        getAuditLog(25),
+        getFeatureFlags(),
+        getBackups(),
+        getBackupSettings(),
+        getExports(),
+        getRestores(),
+        getMigrationStatus(),
+        getMigrationRuns(),
+        getCoreHealth(),
+        getCoreDevHealth().catch(() => null),
+        getProductionHealth().catch(() => null),
+        getGoogleCalendarStatus(),
+        getOverdueReminders(),
+        getNotificationEvents(),
+        getAssistantProposals(),
+        getAssistantActionLogs(),
+      ]);
+      setReviewItems(reviews);
+      setSystemLogs(logs);
+      setAuditLogs(audit);
+      setFeatureFlags(flags);
+      setBackups(backupRuns);
+      setBackupSettings(settings);
+      setExportRuns(exports);
+      setRestoreRuns(restores);
+      setMigrationStatus(migration);
+      setMigrationRuns(migrationHistory);
+      setHealth(healthSummary);
+      setDevHealth(devHealthSummary);
+      setProductionHealth(productionSummary);
+      setCalendarStatus(calendar);
+      setOverdueReminders(reminders);
+      setNotificationEvents(events);
+      setAssistantProposals(proposals);
+      setAssistantActionLogs(assistantLogs);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to load system data");
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadSystem();
+  }, []);
+
+  async function handleResolve(reviewId: number) {
+    setError(null);
+    try {
+      const updated = await resolveCoreReviewItem(reviewId);
+      setReviewItems((items) => items.filter((item) => item.id !== updated.id));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to resolve review item");
+    }
+  }
+
+  async function handleDismiss(reviewId: number) {
+    setError(null);
+    try {
+      const updated = await dismissCoreReviewItem(reviewId);
+      setReviewItems((items) => items.filter((item) => item.id !== updated.id));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to dismiss review item");
+    }
+  }
+
+  async function handleToggleFlag(flag: FeatureFlag) {
+    setError(null);
+    try {
+      const updated = await updateFeatureFlag(flag.id, { enabled: !flag.enabled });
+      setFeatureFlags((flags) => flags.map((current) => (current.id === updated.id ? updated : current)));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to update feature flag");
+    }
+  }
+
+  async function handleRunBackup(backupType: "database" | "files" | "full") {
+    setActiveJob(`backup-${backupType}`);
+    setError(null);
+    try {
+      const runner = backupType === "database" ? runDatabaseBackup : backupType === "files" ? runFilesBackup : runFullBackup;
+      const created = await runner({ backup_type: backupType });
+      setBackups((current) => [created, ...current]);
+      await loadSystem();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to run backup");
+    } finally {
+      setActiveJob(null);
+    }
+  }
+
+  async function handleCleanupBackups() {
+    setActiveJob("cleanup");
+    setError(null);
+    try {
+      await cleanupBackups({});
+      await loadSystem();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to clean up backups");
+    } finally {
+      setActiveJob(null);
+    }
+  }
+
+  async function handleCreateExport() {
+    setActiveJob("export");
+    setError(null);
+    try {
+      const created = await createJsonExport();
+      setExportRuns((current) => [created, ...current]);
+      await loadSystem();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to create export");
+    } finally {
+      setActiveJob(null);
+    }
+  }
+
+  async function handleValidateRestore() {
+    if (!restorePath.trim()) return;
+    setActiveJob("validate-restore");
+    setError(null);
+    try {
+      const validated = await validateRestore({ file_path: restorePath.trim() });
+      setRestoreValidation(validated);
+      setRestoreRuns((current) => [validated, ...current]);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to validate backup");
+    } finally {
+      setActiveJob(null);
+    }
+  }
+
+  async function handleRestore() {
+    if (!restorePath.trim()) return;
+    setActiveJob("restore");
+    setError(null);
+    try {
+      const restored = await restoreBackup({
+        file_path: restorePath.trim(),
+        restore_type: restoreType,
+        dry_run: false,
+        confirm: restoreConfirmed,
+      });
+      setRestoreRuns((current) => [restored, ...current]);
+      await loadSystem();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to restore backup");
+    } finally {
+      setActiveJob(null);
+    }
+  }
+
+  async function handlePreMigrationBackup() {
+    setActiveJob("migration-backup");
+    setError(null);
+    try {
+      const created = await createPreMigrationBackup();
+      setMigrationRuns((current) => [created, ...current]);
+      await loadSystem();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to create migration backup");
+    } finally {
+      setActiveJob(null);
+    }
+  }
+
+  async function handleCalendarSync() {
+    setError(null);
+    try {
+      await syncGoogleCalendar();
+      await loadSystem();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to sync Google Calendar");
+    }
+  }
+
+  async function handleTriggerReminders() {
+    setError(null);
+    try {
+      await triggerDueReminders();
+      await loadSystem();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to trigger due reminders");
+    }
+  }
+
+  return (
+    <div className="grid gap-6">
+      {error ? <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div> : null}
+
+      <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-xl font-semibold">System Health</h2>
+            <p className="mt-1 text-sm text-stone-500">{health?.warnings.length ?? 0} warnings</p>
+          </div>
+          <span className={`w-fit rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(health?.database_reachable ? "completed" : "failed")}`}>
+            {health?.database_reachable ? "database reachable" : "database issue"}
+          </span>
+        </div>
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+            <p className="text-sm text-stone-500">Last successful backup</p>
+            <p className="mt-1 font-semibold">{formatDateTime(health?.last_successful_backup?.finished_at ?? null)}</p>
+          </div>
+          <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+            <p className="text-sm text-stone-500">Failed backups</p>
+            <p className="mt-1 font-semibold">{health?.failed_backup_count ?? 0}</p>
+          </div>
+          <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+            <p className="text-sm text-stone-500">Critical review items</p>
+            <p className="mt-1 font-semibold">{health?.open_critical_review_items ?? 0}</p>
+          </div>
+          <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+            <p className="text-sm text-stone-500">Free disk space</p>
+            <p className="mt-1 font-semibold">{formatBytes(health?.disk_free_bytes)}</p>
+          </div>
+        </div>
+        {health?.warnings.length ? (
+          <div className="mt-4 grid gap-2">
+            {health.warnings.slice(0, 4).map((warning) => (
+              <p key={warning} className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                {warning}
+              </p>
+            ))}
+          </div>
+        ) : null}
+        <div className="mt-5 rounded-lg border border-cyan-100 bg-cyan-50 p-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h3 className="font-semibold text-cyan-950">Developer Access</h3>
+              <p className="mt-1 text-sm text-cyan-900">Use `make dev` and `make mobile-url` from the repository root for local phone access.</p>
+            </div>
+            <span className={`w-fit rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(devHealth?.app_status === "ok" ? "completed" : "warning")}`}>
+              {devHealth?.app_status ?? "unknown"}
+            </span>
+          </div>
+          <div className="mt-3 grid gap-3 md:grid-cols-3">
+            <div className="rounded-md bg-white/70 p-3">
+              <p className="text-xs font-semibold uppercase text-cyan-700">Backend</p>
+              <p className="mt-1 text-sm text-cyan-950">http://localhost:8000</p>
+            </div>
+            <div className="rounded-md bg-white/70 p-3">
+              <p className="text-xs font-semibold uppercase text-cyan-700">Frontend</p>
+              <p className="mt-1 text-sm text-cyan-950">http://localhost:5173</p>
+            </div>
+            <div className="rounded-md bg-white/70 p-3">
+              <p className="text-xs font-semibold uppercase text-cyan-700">LAN access</p>
+              <p className="mt-1 text-sm text-cyan-950">{devHealth?.local_network_access_enabled ? "enabled" : "disabled"}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="mt-3 rounded-md border border-cyan-200 bg-white px-3 py-2 text-sm font-semibold text-cyan-900"
+            onClick={() => void navigator.clipboard?.writeText("http://localhost:5173")}
+          >
+            Copy local frontend URL
+          </button>
+        </div>
+
+        <div className="mt-5 rounded-lg border border-indigo-100 bg-indigo-50 p-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h3 className="font-semibold text-indigo-950">Production / Railway</h3>
+              <p className="mt-1 text-sm text-indigo-900">Deployment health uses env-driven database, storage, CORS, auth, and scheduler settings.</p>
+            </div>
+            <span className={`w-fit rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(productionHealth?.app_status === "ok" ? "completed" : "warning")}`}>
+              {productionHealth?.app_env ?? "unknown"}
+            </span>
+          </div>
+          <div className="mt-3 grid gap-3 md:grid-cols-4">
+            <div className="rounded-md bg-white/70 p-3">
+              <p className="text-xs font-semibold uppercase text-indigo-700">Database</p>
+              <p className="mt-1 text-sm text-indigo-950">{productionHealth?.database_type ?? "unknown"} / {productionHealth?.database_status ?? "unknown"}</p>
+            </div>
+            <div className="rounded-md bg-white/70 p-3">
+              <p className="text-xs font-semibold uppercase text-indigo-700">Storage</p>
+              <p className="mt-1 text-sm text-indigo-950">{productionHealth?.storage_writable ? "writable" : "not writable"}</p>
+            </div>
+            <div className="rounded-md bg-white/70 p-3">
+              <p className="text-xs font-semibold uppercase text-indigo-700">Scheduler</p>
+              <p className="mt-1 text-sm text-indigo-950">{productionHealth?.scheduler_enabled ? "enabled" : "disabled"}</p>
+            </div>
+            <div className="rounded-md bg-white/70 p-3">
+              <p className="text-xs font-semibold uppercase text-indigo-700">Auth</p>
+              <p className="mt-1 text-sm text-indigo-950">{productionHealth?.auth_enabled ? "enabled" : "needs setup"}</p>
+            </div>
+          </div>
+          <div className="mt-3 grid gap-2 text-sm text-indigo-950">
+            <p className="break-all">Data dir: {productionHealth?.data_dir ?? "not reported"}</p>
+            {productionHealth?.frontend_public_url ? <p className="break-all">Frontend: {productionHealth.frontend_public_url}</p> : null}
+            {productionHealth?.backend_public_url ? <p className="break-all">Backend: {productionHealth.backend_public_url}</p> : null}
+          </div>
+          {productionHealth?.warnings.length ? (
+            <div className="mt-3 grid gap-2">
+              {productionHealth.warnings.slice(0, 4).map((warning) => (
+                <p key={warning} className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  {warning}
+                </p>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </section>
+
+      <ModuleInsightsPanel sourceModule="system" title="System Insights" />
+
+      <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-xl font-semibold">Assistant</h2>
+            <p className="mt-1 text-sm text-stone-500">Guarded console status, proposals, and recent action results.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(assistantFlags.console ? "completed" : "disabled")}`}>console {assistantFlags.console ? "on" : "off"}</span>
+            <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(assistantFlags.ai ? "completed" : "disabled")}`}>AI {assistantFlags.ai ? "on" : "off"}</span>
+            <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(assistantFlags.writes ? "warning" : "disabled")}`}>writes {assistantFlags.writes ? "approval-enabled" : "off"}</span>
+          </div>
+        </div>
+        <div className="grid gap-3 md:grid-cols-3">
+          <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+            <p className="text-sm text-stone-500">Open proposals</p>
+            <p className="mt-1 text-2xl font-semibold">{assistantProposals.filter((proposal) => proposal.status === "proposed").length}</p>
+          </div>
+          <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+            <p className="text-sm text-stone-500">Failed proposals</p>
+            <p className="mt-1 text-2xl font-semibold">{assistantProposals.filter((proposal) => proposal.status === "failed").length}</p>
+          </div>
+          <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+            <p className="text-sm text-stone-500">Recent action failures</p>
+            <p className="mt-1 text-2xl font-semibold">{assistantActionLogs.filter((log) => log.status === "failed").length}</p>
+          </div>
+        </div>
+        {assistantProposals.length ? (
+          <div className="mt-4 grid gap-2">
+            {assistantProposals.slice(0, 4).map((proposal) => (
+              <div key={proposal.id} className="flex flex-col gap-1 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm sm:flex-row sm:items-center sm:justify-between">
+                <span className="font-semibold">{proposal.title}</span>
+                <span className={`w-fit rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ${badgeClass(proposal.status)}`}>{proposal.status}</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </section>
+
+      <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-xl font-semibold">Review Queue</h2>
+            <p className="mt-1 text-sm text-stone-500">{reviewItems.length} open items</p>
+          </div>
+          <button
+            type="button"
+            className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
+            onClick={() => void loadSystem()}
+            disabled={isLoading}
+          >
+            {isLoading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RotateCw className="h-4 w-4" aria-hidden="true" />}
+            Refresh
+          </button>
+        </div>
+
+        {reviewItems.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">
+            No open review items.
+          </div>
+        ) : (
+          <div className="grid gap-3">
+            {reviewItems.map((item) => (
+              <article key={item.id} className="rounded-lg border border-stone-200 bg-stone-50 p-4">
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-base font-semibold text-slate-950">{item.title}</h3>
+                      <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(item.severity)}`}>
+                        {item.severity}
+                      </span>
+                    </div>
+                    {item.description ? <p className="mt-2 text-sm leading-6 text-slate-600">{item.description}</p> : null}
+                    <p className="mt-2 text-xs uppercase tracking-wide text-stone-500">{item.source_module}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="inline-flex min-h-9 items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-100"
+                      onClick={() => void handleResolve(item.id)}
+                    >
+                      <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                      Resolve
+                    </button>
+                    <button
+                      type="button"
+                      className="inline-flex min-h-9 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-stone-400"
+                      onClick={() => void handleDismiss(item.id)}
+                    >
+                      <EyeOff className="h-4 w-4" aria-hidden="true" />
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="grid gap-6 lg:grid-cols-2">
+        <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h2 className="text-xl font-semibold">Exports</h2>
+              <p className="mt-1 text-sm text-stone-500">User-readable JSON archives without secrets</p>
+            </div>
+            <button
+              type="button"
+              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:bg-stone-400"
+              onClick={() => void handleCreateExport()}
+              disabled={activeJob !== null}
+            >
+              {activeJob === "export" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Archive className="h-4 w-4" aria-hidden="true" />}
+              Export JSON
+            </button>
+          </div>
+          <div className="mt-4 grid gap-3">
+            {exportRuns.slice(0, 4).map((run) => (
+              <article key={run.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(run.status)}`}>{run.status}</span>
+                  <span className="text-xs text-stone-500">{formatDateTime(run.finished_at ?? run.started_at)}</span>
+                </div>
+                <p className="mt-2 text-xs text-stone-500">{formatBytes(run.file_size_bytes)}</p>
+                {run.file_path ? <p className="mt-2 break-all text-xs text-stone-600">{run.file_path}</p> : null}
+                {run.error_message ? <p className="mt-2 text-sm text-rose-700">{run.error_message}</p> : null}
+              </article>
+            ))}
+            {exportRuns.length === 0 ? <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">No exports yet.</p> : null}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <h2 className="text-xl font-semibold">Restore</h2>
+          <p className="mt-1 text-sm text-stone-500">Restore creates a full pre-restore backup before changing data.</p>
+          <div className="mt-4 grid gap-3">
+            <label className="grid gap-1 text-sm font-semibold text-slate-700">
+              Backup file path
+              <input
+                className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-cyan-700"
+                value={restorePath}
+                onChange={(event) => {
+                  setRestorePath(event.target.value);
+                  setRestoreValidation(null);
+                }}
+                placeholder="~/Documents/LifeAssistant/backups/life-assistant-full-..."
+              />
+            </label>
+            <label className="grid gap-1 text-sm font-semibold text-slate-700">
+              Restore type
+              <select
+                className="min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-cyan-700"
+                value={restoreType}
+                onChange={(event) => setRestoreType(event.target.value)}
+              >
+                <option value="full">Full</option>
+                <option value="database">Database only</option>
+                <option value="files">Files only</option>
+              </select>
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800 disabled:bg-stone-100"
+                onClick={() => void handleValidateRestore()}
+                disabled={activeJob !== null || !restorePath.trim()}
+              >
+                {activeJob === "validate-restore" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
+                Validate
+              </button>
+              <button
+                type="button"
+                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-rose-700 px-3 py-2 text-sm font-semibold text-white transition hover:bg-rose-800 disabled:bg-stone-400"
+                onClick={() => void handleRestore()}
+                disabled={activeJob !== null || !validationSummary?.valid || !restoreConfirmed}
+              >
+                {activeJob === "restore" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <AlertTriangle className="h-4 w-4" aria-hidden="true" />}
+                Restore
+              </button>
+            </div>
+            <label className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              <input className="mt-1" type="checkbox" checked={restoreConfirmed} onChange={(event) => setRestoreConfirmed(event.target.checked)} />
+              <span>I understand this will replace current local data after creating a pre-restore backup.</span>
+            </label>
+            {validationSummary ? (
+              <div className={`rounded-md border px-3 py-2 text-sm ${validationSummary.valid ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-rose-200 bg-rose-50 text-rose-800"}`}>
+                <p className="font-semibold">{validationSummary.valid ? "Backup is valid" : "Backup is not valid"}</p>
+                <p className="mt-1">Type: {validationSummary.backup_type ?? "unknown"} - files: {validationSummary.included_files.length}</p>
+                {validationSummary.errors.map((item) => <p key={item} className="mt-1">{item}</p>)}
+                {validationSummary.warnings.map((item) => <p key={item} className="mt-1">{item}</p>)}
+              </div>
+            ) : null}
+            {restoreRuns.slice(0, 2).map((run) => (
+              <article key={run.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(run.status)}`}>{run.status}</span>
+                  <span className="text-xs text-stone-500">{formatDateTime(run.finished_at ?? run.started_at)}</span>
+                </div>
+                <p className="mt-2 break-all text-xs text-stone-600">{run.backup_file_path}</p>
+                {run.error_message ? <p className="mt-2 text-sm text-rose-700">{run.error_message}</p> : null}
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="grid gap-6 lg:grid-cols-2">
+        <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h2 className="text-xl font-semibold">Migration Safety</h2>
+              <p className="mt-1 text-sm text-stone-500">{migrationStatus?.message ?? "Checking migration status"}</p>
+            </div>
+            <button
+              type="button"
+              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800 disabled:bg-stone-100"
+              onClick={() => void handlePreMigrationBackup()}
+              disabled={activeJob !== null}
+            >
+              {activeJob === "migration-backup" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Archive className="h-4 w-4" aria-hidden="true" />}
+              Pre-Migration Backup
+            </button>
+          </div>
+          <div className="mt-4 grid gap-3">
+            <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+              <p className="text-sm text-stone-500">Alembic configured</p>
+              <p className="mt-1 font-semibold">{migrationStatus?.alembic_configured ? "Yes" : "No"}</p>
+            </div>
+            {migrationRuns.slice(0, 3).map((run) => (
+              <article key={run.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(run.status)}`}>{run.status}</span>
+                  <span className="text-xs text-stone-500">{formatDateTime(run.finished_at ?? run.started_at)}</span>
+                </div>
+                {run.pre_migration_backup_path ? <p className="mt-2 break-all text-xs text-stone-600">{run.pre_migration_backup_path}</p> : null}
+                {run.error_message ? <p className="mt-2 text-sm text-rose-700">{run.error_message}</p> : null}
+              </article>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <h2 className="text-xl font-semibold">Storage Locations</h2>
+          <div className="mt-4 grid gap-3">
+            <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+              <p className="text-sm text-stone-500">Backup settings</p>
+              <p className="mt-1 text-sm text-slate-700">
+                Retain {backupSettings?.backup_retention_days ?? 90} days, max {backupSettings?.max_backup_count ?? 50} backups.
+              </p>
+              <p className="mt-1 text-sm text-slate-700">
+                Failed imports {backupSettings?.include_failed_import_files ? "included" : "excluded"}; housework photos {backupSettings?.include_housework_photos ? "included" : "excluded"}.
+              </p>
+            </div>
+            {health?.storage_folders.map((folder) => (
+              <article key={folder.path} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="break-all text-sm font-semibold text-slate-950">{folder.path}</p>
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(folder.exists && folder.is_dir ? "completed" : "warning")}`}>
+                    {folder.exists && folder.is_dir ? "available" : "missing"}
+                  </span>
+                </div>
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="grid gap-6 lg:grid-cols-2">
+        <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <h2 className="text-xl font-semibold">Recent Errors</h2>
+          <div className="mt-4 grid gap-3">
+            {recentErrors.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">No recent errors.</p>
+            ) : (
+              recentErrors.map((log) => (
+                <article key={log.id} className="rounded-lg border border-rose-100 bg-rose-50 p-3">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" aria-hidden="true" />
+                    <div>
+                      <p className="text-sm font-semibold text-rose-900">{log.message}</p>
+                      <p className="mt-1 text-xs text-rose-700">{log.module} - {formatDateTime(log.created_at)}</p>
+                    </div>
+                  </div>
+                </article>
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h2 className="text-xl font-semibold">Backups</h2>
+              <p className="mt-1 text-sm text-stone-500">{backups.length} recorded runs</p>
+              <p className="mt-1 break-all text-xs text-stone-500">{backupSettings?.backup_folder ?? health?.backup_folder}</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {(["full", "database", "files"] as const).map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:bg-stone-400"
+                  onClick={() => void handleRunBackup(type)}
+                  disabled={activeJob !== null}
+                >
+                  {activeJob === `backup-${type}` ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Archive className="h-4 w-4" aria-hidden="true" />}
+                  {type === "database" ? "Run DB" : type === "files" ? "Run Files" : "Run Full"}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800 disabled:bg-stone-100"
+                onClick={() => void handleCleanupBackups()}
+                disabled={activeJob !== null}
+              >
+                {activeJob === "cleanup" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RotateCw className="h-4 w-4" aria-hidden="true" />}
+                Cleanup
+              </button>
+            </div>
+          </div>
+          <div className="mt-4 grid gap-3">
+            {backups.slice(0, 5).map((backup) => (
+              <article key={backup.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(backup.status)}`}>{backup.status}</span>
+                    <span className="text-xs font-semibold uppercase tracking-wide text-stone-500">{backup.backup_type}</span>
+                  </div>
+                  <span className="text-xs text-stone-500">{formatDateTime(backup.finished_at ?? backup.started_at)}</span>
+                </div>
+                <p className="mt-2 text-xs text-stone-500">
+                  {formatBytes(backup.file_size_bytes)} {backup.checksum_sha256 ? `- sha256 ${backup.checksum_sha256.slice(0, 12)}...` : ""}
+                </p>
+                {backup.file_path ? <p className="mt-2 break-all text-xs text-stone-600">{backup.file_path}</p> : null}
+                {backup.error_message ? <p className="mt-2 text-sm text-rose-700">{backup.error_message}</p> : null}
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="grid gap-6 lg:grid-cols-2">
+        <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-semibold">Calendar Sync</h2>
+              <p className="mt-1 text-sm text-stone-500">{calendarStatus?.integration?.status ?? "disconnected"}</p>
+            </div>
+            <button
+              type="button"
+              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800 disabled:bg-stone-100"
+              onClick={() => void handleCalendarSync()}
+              disabled={calendarStatus?.integration?.status !== "connected"}
+            >
+              <RotateCw className="h-4 w-4" aria-hidden="true" />
+              Sync Now
+            </button>
+          </div>
+          <div className="mt-4 grid gap-3">
+            <div className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2">
+              <p className="text-sm text-stone-500">Last sync</p>
+              <p className="mt-1 font-semibold">{formatDateTime(calendarStatus?.integration?.last_sync_at ?? null)}</p>
+            </div>
+            <div className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2">
+              <p className="text-sm text-stone-500">Open calendar review items</p>
+              <p className="mt-1 font-semibold">{reviewItems.filter((item) => item.source_module === "calendar").length}</p>
+            </div>
+            {calendarStatus?.integration?.last_error ? <p className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{calendarStatus.integration.last_error}</p> : null}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-semibold">Reminder Scheduler</h2>
+              <p className="mt-1 text-sm text-stone-500">{overdueReminders.length} overdue reminders</p>
+            </div>
+            <button
+              type="button"
+              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
+              onClick={() => void handleTriggerReminders()}
+            >
+              <RotateCw className="h-4 w-4" aria-hidden="true" />
+              Trigger Due
+            </button>
+          </div>
+          <div className="mt-4 grid gap-3">
+            <div className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2">
+              <p className="text-sm text-stone-500">Failed notification events</p>
+              <p className="mt-1 font-semibold">{notificationEvents.filter((event) => event.status === "failed").length}</p>
+            </div>
+            {overdueReminders.slice(0, 3).map((reminder) => (
+              <article key={reminder.id} className="rounded-lg border border-rose-100 bg-rose-50 p-3">
+                <p className="text-sm font-semibold text-rose-950">{reminder.title}</p>
+                <p className="mt-1 text-xs text-rose-700">{reminder.source_module} - due {formatDateTime(reminder.due_at)}</p>
+              </article>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <h2 className="text-xl font-semibold">Feature Flags</h2>
+          <div className="mt-4 grid gap-3">
+            {featureFlags.map((flag) => (
+              <button
+                key={flag.id}
+                type="button"
+                className="flex min-h-14 items-center justify-between gap-3 rounded-lg border border-stone-200 bg-stone-50 p-3 text-left transition hover:border-cyan-700"
+                onClick={() => void handleToggleFlag(flag)}
+              >
+                <span>
+                  <span className="block text-sm font-semibold text-slate-950">{flag.key}</span>
+                  {flag.description ? <span className="mt-1 block text-xs text-stone-500">{flag.description}</span> : null}
+                </span>
+                {flag.enabled ? <ToggleRight className="h-6 w-6 text-cyan-800" aria-hidden="true" /> : <ToggleLeft className="h-6 w-6 text-stone-400" aria-hidden="true" />}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <h2 className="text-xl font-semibold">Recent Audit Log</h2>
+          <div className="mt-4 grid gap-3">
+            {auditLogs.map((log) => (
+              <article key={log.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-semibold text-slate-950">{log.action}</p>
+                  <span className="text-xs text-stone-500">{formatDateTime(log.created_at)}</span>
+                </div>
+                <p className="mt-1 text-xs uppercase tracking-wide text-stone-500">
+                  {log.actor} - {log.module} - {log.object_type}
+                </p>
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

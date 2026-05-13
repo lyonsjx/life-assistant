@@ -1,0 +1,463 @@
+from __future__ import annotations
+
+import json
+import re
+from html.parser import HTMLParser
+from urllib.parse import urlparse
+
+import httpx
+from sqlmodel import Session, select
+
+from ..core.audit_log import record_audit_log
+from ..core.review_queue import create_review_item, dismiss_review_item, resolve_review_item
+from ..core.system_log import record_system_log
+from ..models import (
+    Recipe,
+    RecipeImportRaw,
+    RecipeImportRun,
+    RecipeIngredient,
+    RecipeInstruction,
+    RecipeTag,
+    RecipeTagLink,
+    ReviewItem,
+    utc_now,
+)
+from .normalization import parse_ingredient_line
+
+
+class JsonLdParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self._in_json_ld = False
+        self._buffer: list[str] = []
+        self.scripts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() != "script":
+            return
+        attrs_dict = {key.lower(): value or "" for key, value in attrs}
+        script_type = attrs_dict.get("type", "").lower()
+        if "ld+json" in script_type:
+            self._in_json_ld = True
+            self._buffer = []
+
+    def handle_data(self, data: str) -> None:
+        if self._in_json_ld:
+            self._buffer.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "script" and self._in_json_ld:
+            self.scripts.append("".join(self._buffer).strip())
+            self._in_json_ld = False
+            self._buffer = []
+
+
+def fetch_url(url: str) -> tuple[str, str]:
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"}:
+        raise ValueError("Only http and https recipe URLs can be imported.")
+    response = httpx.get(
+        url,
+        follow_redirects=True,
+        timeout=15,
+        headers={"User-Agent": "LifeAssistantLocalRecipeImporter/0.1"},
+    )
+    if response.status_code in {401, 402, 403}:
+        raise RuntimeError("Recipe page appears restricted or login-required.")
+    response.raise_for_status()
+    content_type = response.headers.get("content-type", "")
+    if "text/html" not in content_type and "application/xhtml" not in content_type and not response.text.lstrip().startswith("<"):
+        raise RuntimeError("Recipe importer expects a public HTML page with JSON-LD metadata.")
+    return response.text, str(response.url)
+
+
+def import_recipe_url(session: Session, url: str) -> RecipeImportRun:
+    run = RecipeImportRun(source_url=url, status="processing", parser_name="json_ld_recipe")
+    session.add(run)
+    session.commit()
+    session.refresh(run)
+    try:
+        html, final_url = fetch_url(url)
+        recipe_json = extract_recipe_json_ld(html)
+        if recipe_json is None:
+            raise RuntimeError("No schema.org Recipe JSON-LD metadata found.")
+        parsed = parse_recipe_json(recipe_json, final_url)
+        run.source_url = final_url
+        run.detected_site_name = parsed["source_site_name"]
+        run.extracted_title = parsed["title"]
+        run.raw_metadata_json = json.dumps(recipe_json, sort_keys=True)
+
+        raw = RecipeImportRaw(
+            import_run_id=run.id,
+            raw_json=json.dumps(recipe_json, sort_keys=True),
+            raw_text=parsed["title"],
+            parsed_title=parsed["title"],
+            parsed_servings=parsed["servings"],
+            parsed_ingredients_json=json.dumps(parsed["ingredients"]),
+            parsed_instructions_json=json.dumps(parsed["instructions"]),
+            parsed_nutrition_json=json.dumps(parsed["nutrition"]),
+            status="parsed",
+        )
+        session.add(raw)
+
+        if parsed["confidence_score"] >= 0.75:
+            recipe = create_recipe_from_parsed(session, parsed, source_type="url_import")
+            run.recipe_id = recipe.id
+            run.status = "imported"
+            raw.status = "imported"
+        else:
+            run.status = "needs_review"
+            raw.status = "needs_review"
+        run.updated_at = utc_now()
+        session.add(run)
+        session.commit()
+        session.refresh(run)
+        if run.status == "needs_review":
+            try:
+                review = create_review_item(
+                    session,
+                    source_module="meals",
+                    source_object_type="recipe_import_run",
+                    source_object_id=run.id,
+                    title=f"Recipe import needs review: {run.extracted_title or run.source_url}",
+                    description="The recipe importer found structured data but needs review before creating a recipe.",
+                    severity="warning",
+                    action_url="/meals/imports",
+                )
+                run.review_item_id = review.id
+                session.add(run)
+                session.commit()
+                session.refresh(run)
+            except Exception:
+                pass
+        if run.status == "imported":
+            record_audit_log(
+                session,
+                actor="system",
+                module="meals",
+                action="import_recipe",
+                object_type="recipe",
+                object_id=run.recipe_id,
+                after={"import_run_id": run.id, "source_url": run.source_url, "title": run.extracted_title},
+            )
+        return run
+    except Exception as exc:
+        run.status = "failed"
+        run.error_message = str(exc)
+        run.updated_at = utc_now()
+        session.add(run)
+        session.commit()
+        session.refresh(run)
+        try:
+            record_system_log(
+                session,
+                level="error",
+                module="meals",
+                message="Recipe import failed",
+                details={"run_id": run.id, "source_url": run.source_url, "error": run.error_message},
+            )
+        except Exception:
+            pass
+        try:
+            review = create_review_item(
+                session,
+                source_module="meals",
+                source_object_type="recipe_import_run",
+                source_object_id=run.id,
+                title=f"Recipe import failed: {run.source_url}",
+                description=run.error_message or "Recipe import failed and needs review.",
+                severity="warning",
+                action_url="/meals/imports",
+            )
+            run.review_item_id = review.id
+            session.add(run)
+            session.commit()
+            session.refresh(run)
+        except Exception:
+            pass
+        return run
+
+
+def approve_recipe_import(session: Session, run_id: int) -> Recipe:
+    run = session.get(RecipeImportRun, run_id)
+    if run is None:
+        raise ValueError("Recipe import run not found.")
+    raw = session.exec(select(RecipeImportRaw).where(RecipeImportRaw.import_run_id == run_id)).first()
+    if raw is None or not raw.raw_json:
+        raise ValueError("No parsed recipe metadata is available to approve.")
+    parsed = parse_recipe_json(json.loads(raw.raw_json), run.source_url)
+    recipe = create_recipe_from_parsed(session, parsed, source_type="url_import")
+    run.recipe_id = recipe.id
+    run.status = "imported"
+    run.updated_at = utc_now()
+    raw.status = "imported"
+    raw.updated_at = utc_now()
+    session.add(run)
+    session.add(raw)
+    session.commit()
+    session.refresh(recipe)
+    if run.review_item_id is not None:
+        review = session.get(ReviewItem, run.review_item_id)
+        if review is not None and review.status == "open":
+            resolve_review_item(session, review)
+    record_audit_log(
+        session,
+        actor="user",
+        module="meals",
+        action="approve_recipe_import",
+        object_type="recipe_import_run",
+        object_id=run.id,
+        after={"recipe_id": recipe.id, "source_url": run.source_url},
+    )
+    return recipe
+
+
+def reject_recipe_import(session: Session, run_id: int) -> RecipeImportRun:
+    run = session.get(RecipeImportRun, run_id)
+    if run is None:
+        raise ValueError("Recipe import run not found.")
+    run.status = "failed"
+    run.error_message = "Rejected during review."
+    run.updated_at = utc_now()
+    raw = session.exec(select(RecipeImportRaw).where(RecipeImportRaw.import_run_id == run_id)).first()
+    if raw is not None:
+        raw.status = "failed"
+        raw.error_message = "Rejected during review."
+        raw.updated_at = utc_now()
+        session.add(raw)
+    session.add(run)
+    session.commit()
+    session.refresh(run)
+    if run.review_item_id is not None:
+        review = session.get(ReviewItem, run.review_item_id)
+        if review is not None and review.status == "open":
+            dismiss_review_item(session, review)
+    record_audit_log(
+        session,
+        actor="user",
+        module="meals",
+        action="reject_recipe_import",
+        object_type="recipe_import_run",
+        object_id=run.id,
+        after={"source_url": run.source_url, "status": run.status},
+    )
+    return run
+
+
+def extract_recipe_json_ld(html: str) -> dict | None:
+    parser = JsonLdParser()
+    parser.feed(html)
+    for script in parser.scripts:
+        try:
+            loaded = json.loads(script)
+        except json.JSONDecodeError:
+            continue
+        recipe = find_recipe_object(loaded)
+        if recipe:
+            return recipe
+    return None
+
+
+def find_recipe_object(value) -> dict | None:  # type: ignore[no-untyped-def]
+    if isinstance(value, list):
+        for item in value:
+            found = find_recipe_object(item)
+            if found:
+                return found
+    if isinstance(value, dict):
+        recipe_type = value.get("@type")
+        if isinstance(recipe_type, list):
+            is_recipe = any(str(item).lower() == "recipe" for item in recipe_type)
+        else:
+            is_recipe = str(recipe_type).lower() == "recipe"
+        if is_recipe:
+            return value
+        graph = value.get("@graph")
+        if graph:
+            return find_recipe_object(graph)
+    return None
+
+
+def parse_recipe_json(recipe_json: dict, source_url: str) -> dict:
+    publisher = recipe_json.get("publisher") or {}
+    if isinstance(publisher, list):
+        publisher = publisher[0] if publisher else {}
+    source_site_name = (
+        publisher.get("name")
+        if isinstance(publisher, dict)
+        else None
+    ) or urlparse(source_url).netloc
+    ingredients = recipe_json.get("recipeIngredient") or []
+    if isinstance(ingredients, str):
+        ingredients = [ingredients]
+    instructions = flatten_instructions(recipe_json.get("recipeInstructions") or [])
+    nutrition = recipe_json.get("nutrition") or {}
+    if not isinstance(nutrition, dict):
+        nutrition = {}
+    servings = parse_servings(recipe_json.get("recipeYield"))
+    keywords = recipe_json.get("keywords") or []
+    if isinstance(keywords, str):
+        keywords = [keyword.strip() for keyword in re.split(r",|;", keywords) if keyword.strip()]
+    recipe_category = recipe_json.get("recipeCategory")
+    if isinstance(recipe_category, list):
+        recipe_category = recipe_category[0] if recipe_category else None
+
+    title = str(recipe_json.get("name") or "").strip()
+    confidence = 0
+    confidence += 0.35 if title else 0
+    confidence += 0.35 if ingredients else 0
+    confidence += 0.2 if instructions else 0
+    confidence += 0.1 if source_url else 0
+
+    image = recipe_json.get("image")
+    if isinstance(image, list):
+        image = image[0] if image else None
+    if isinstance(image, dict):
+        image = image.get("url")
+
+    return {
+        "title": title or "Imported recipe",
+        "description": recipe_json.get("description"),
+        "source_url": source_url,
+        "source_site_name": source_site_name,
+        "image_url": image,
+        "servings": servings or 1,
+        "prep_minutes": parse_duration_minutes(recipe_json.get("prepTime")),
+        "cook_minutes": parse_duration_minutes(recipe_json.get("cookTime")),
+        "total_minutes": parse_duration_minutes(recipe_json.get("totalTime")),
+        "cuisine": recipe_json.get("recipeCuisine") if isinstance(recipe_json.get("recipeCuisine"), str) else None,
+        "meal_type": normalize_meal_type(recipe_category),
+        "ingredients": [str(ingredient).strip() for ingredient in ingredients if str(ingredient).strip()],
+        "instructions": instructions,
+        "nutrition": {
+            "calories_per_serving": parse_number(nutrition.get("calories")),
+            "protein_grams": parse_number(nutrition.get("proteinContent")),
+            "carbs_grams": parse_number(nutrition.get("carbohydrateContent")),
+            "fat_grams": parse_number(nutrition.get("fatContent")),
+            "fiber_grams": parse_number(nutrition.get("fiberContent")),
+            "sugar_grams": parse_number(nutrition.get("sugarContent")),
+            "sodium_mg": parse_number(nutrition.get("sodiumContent")),
+        },
+        "tags": keywords,
+        "confidence_score": confidence,
+    }
+
+
+def create_recipe_from_parsed(session: Session, parsed: dict, source_type: str = "url_import") -> Recipe:
+    nutrition = parsed.get("nutrition") or {}
+    recipe = Recipe(
+        title=parsed["title"],
+        description=parsed.get("description"),
+        source_type=source_type,
+        source_url=parsed.get("source_url"),
+        source_site_name=parsed.get("source_site_name"),
+        image_url=parsed.get("image_url"),
+        servings=parsed.get("servings") or 1,
+        prep_minutes=parsed.get("prep_minutes"),
+        cook_minutes=parsed.get("cook_minutes"),
+        total_minutes=parsed.get("total_minutes"),
+        cuisine=parsed.get("cuisine"),
+        meal_type=parsed.get("meal_type") or "other",
+        calories_per_serving=nutrition.get("calories_per_serving"),
+        protein_grams=nutrition.get("protein_grams"),
+        carbs_grams=nutrition.get("carbs_grams"),
+        fat_grams=nutrition.get("fat_grams"),
+        fiber_grams=nutrition.get("fiber_grams"),
+        sugar_grams=nutrition.get("sugar_grams"),
+        sodium_mg=nutrition.get("sodium_mg"),
+        active=True,
+    )
+    session.add(recipe)
+    session.flush()
+    for ingredient_line in parsed.get("ingredients", []):
+        parsed_ingredient = parse_ingredient_line(ingredient_line)
+        session.add(
+            RecipeIngredient(
+                recipe_id=recipe.id,
+                ingredient_name=parsed_ingredient.ingredient_name,
+                normalized_ingredient_name=parsed_ingredient.normalized_name,
+                quantity=parsed_ingredient.quantity,
+                unit=parsed_ingredient.unit,
+                preparation_note=parsed_ingredient.preparation_note,
+                grocery_category=parsed_ingredient.grocery_category,
+            )
+        )
+    for index, instruction in enumerate(parsed.get("instructions", []), start=1):
+        session.add(RecipeInstruction(recipe_id=recipe.id, step_number=index, instruction_text=instruction))
+    for tag_name in parsed.get("tags", []):
+        add_recipe_tag(session, recipe.id, tag_name, "custom")
+    session.commit()
+    session.refresh(recipe)
+    return recipe
+
+
+def add_recipe_tag(session: Session, recipe_id: int, name: str, tag_type: str = "custom") -> None:
+    cleaned = " ".join(name.lower().strip().split())
+    if not cleaned:
+        return
+    tag = session.exec(select(RecipeTag).where(RecipeTag.name == cleaned)).first()
+    if tag is None:
+        tag = RecipeTag(name=cleaned, tag_type=tag_type)
+        session.add(tag)
+        session.flush()
+    existing = session.exec(select(RecipeTagLink).where(RecipeTagLink.recipe_id == recipe_id, RecipeTagLink.tag_id == tag.id)).first()
+    if existing is None:
+        session.add(RecipeTagLink(recipe_id=recipe_id, tag_id=tag.id))
+
+
+def flatten_instructions(value) -> list[str]:  # type: ignore[no-untyped-def]
+    instructions: list[str] = []
+    if isinstance(value, str):
+        return [value.strip()] if value.strip() else []
+    if isinstance(value, list):
+        for item in value:
+            instructions.extend(flatten_instructions(item))
+    if isinstance(value, dict):
+        if "itemListElement" in value:
+            instructions.extend(flatten_instructions(value["itemListElement"]))
+        elif "text" in value:
+            text = str(value["text"]).strip()
+            if text:
+                instructions.append(text)
+        elif "name" in value:
+            text = str(value["name"]).strip()
+            if text:
+                instructions.append(text)
+    return instructions
+
+
+def parse_duration_minutes(value) -> int | None:  # type: ignore[no-untyped-def]
+    if not value:
+        return None
+    text = str(value)
+    match = re.match(r"P(?:T)?(?:(\d+)H)?(?:(\d+)M)?", text)
+    if match:
+        hours = int(match.group(1) or 0)
+        minutes = int(match.group(2) or 0)
+        return hours * 60 + minutes
+    return int(parse_number(text) or 0) or None
+
+
+def parse_servings(value) -> float | None:  # type: ignore[no-untyped-def]
+    if isinstance(value, list):
+        value = value[0] if value else None
+    return parse_number(value)
+
+
+def parse_number(value) -> float | None:  # type: ignore[no-untyped-def]
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    match = re.search(r"\d+(?:\.\d+)?", str(value).replace(",", ""))
+    return float(match.group(0)) if match else None
+
+
+def normalize_meal_type(value) -> str:
+    text = str(value or "").lower()
+    for meal_type in ["breakfast", "lunch", "dinner", "snack", "dessert"]:
+        if meal_type in text:
+            return meal_type
+    if "prep" in text:
+        return "meal_prep"
+    return "other"

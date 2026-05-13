@@ -1,0 +1,671 @@
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
+import { Activity, CalendarPlus, CheckCircle2, RefreshCw, SkipForward } from "lucide-react";
+
+import {
+  clearGarminSession,
+  completeLiftingWorkout,
+  completeRunningWorkout,
+  connectGarmin,
+  createLiftingLog,
+  createLiftingWorkout,
+  createRunLog,
+  createRunningWorkout,
+  disconnectGarmin,
+  generateDefaultHybridFitnessPlan,
+  getFitnessDashboard,
+  getFitnessPlans,
+  getGarminActivities,
+  getGarminDailySteps,
+  getGarminSleep,
+  getGarminStatus,
+  getGarminSummary,
+  getGarminSyncRuns,
+  getGarminVo2Max,
+  getLiftingLogs,
+  getLiftingTemplates,
+  getLiftingWorkouts,
+  getRunLogs,
+  getRunningWorkouts,
+  recalculateFitnessMetrics,
+  requestLiftingWorkoutSchedule,
+  requestRunningWorkoutSchedule,
+  seedLiftingTemplates,
+  skipLiftingWorkout,
+  skipRunningWorkout,
+  syncGarminAll,
+} from "./api";
+import ModuleInsightsPanel from "./ModuleInsightsPanel";
+import type {
+  FitnessDashboardSummary,
+  FitnessPlan,
+  GarminActivityImport,
+  GarminDailyStepMetric,
+  GarminSleepMetric,
+  GarminStatus,
+  GarminSummary,
+  GarminSyncRun,
+  GarminVO2MaxMetric,
+  LiftingSetLog,
+  LiftingWorkout,
+  LiftingWorkoutTemplate,
+  NewLiftingSetLog,
+  NewLiftingWorkout,
+  NewRunLog,
+  NewRunningWorkout,
+  RunLog,
+  RunningWorkout,
+} from "./types";
+
+type FitnessView = "dashboard" | "running" | "lifting" | "templates" | "activity" | "plans" | "progress" | "garmin" | "review";
+
+const today = new Date();
+const localToday = new Date(today.getTime() - today.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+
+const initialRun: NewRunningWorkout = {
+  fitness_plan_id: null,
+  title: "Easy Run",
+  workout_type: "easy",
+  planned_date: localToday,
+  planned_distance: 4,
+  planned_distance_unit: "mi",
+  planned_duration_minutes: 40,
+  planned_intensity: "easy",
+  target_pace: null,
+  status: "planned",
+  schedule_request_id: null,
+  planner_time_block_id: null,
+  notes: null,
+};
+
+const initialLift: NewLiftingWorkout = {
+  fitness_plan_id: null,
+  workout_template_id: null,
+  title: "Upper A",
+  planned_date: localToday,
+  planned_duration_minutes: 60,
+  focus: "upper",
+  status: "planned",
+  schedule_request_id: null,
+  planner_time_block_id: null,
+  notes: null,
+};
+
+const initialRunLog: NewRunLog = {
+  running_workout_id: null,
+  date: localToday,
+  distance: 4,
+  distance_unit: "mi",
+  duration_minutes: 40,
+  average_pace: null,
+  average_heart_rate: null,
+  max_heart_rate: null,
+  perceived_effort: 5,
+  route_name: null,
+  weather: null,
+  notes: null,
+  source: "manual",
+  garmin_activity_id: null,
+  calories: null,
+  cadence: null,
+  elevation_gain: null,
+  training_effect: null,
+  vo2_max: null,
+};
+
+const initialLiftLog: NewLiftingSetLog = {
+  lifting_workout_id: null,
+  exercise_name: "Back Squat",
+  set_number: 1,
+  reps: 5,
+  weight: null,
+  weight_unit: "lb",
+  duration_seconds: null,
+  distance: null,
+  distance_unit: null,
+  perceived_effort: 7,
+  completed: true,
+  notes: null,
+};
+
+const tabs: { id: FitnessView; label: string }[] = [
+  { id: "dashboard", label: "Dashboard" },
+  { id: "running", label: "Running" },
+  { id: "lifting", label: "Lifting" },
+  { id: "templates", label: "Templates" },
+  { id: "activity", label: "Activity Log" },
+  { id: "plans", label: "Plans" },
+  { id: "progress", label: "Progress" },
+  { id: "garmin", label: "Garmin" },
+  { id: "review", label: "Review" },
+];
+
+function weekStartKey() {
+  const now = new Date();
+  const monday = new Date(now);
+  monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+  return new Date(monday.getTime() - monday.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+}
+
+function numberOrNull(value: string): number | null {
+  return value === "" ? null : Number(value);
+}
+
+function formatDate(value: string | null | undefined) {
+  if (!value) return "No date";
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(`${value}T00:00:00`));
+}
+
+function formatDateTime(value: string | null | undefined) {
+  if (!value) return "Not yet";
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
+}
+
+const inputClass = "min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100";
+const buttonClass = "inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:cursor-not-allowed disabled:bg-stone-400";
+const secondaryButtonClass = "inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800 disabled:cursor-not-allowed disabled:opacity-60";
+
+export default function FitnessSection() {
+  const [activeTab, setActiveTab] = useState<FitnessView>("dashboard");
+  const [dashboard, setDashboard] = useState<FitnessDashboardSummary | null>(null);
+  const [plans, setPlans] = useState<FitnessPlan[]>([]);
+  const [runs, setRuns] = useState<RunningWorkout[]>([]);
+  const [lifts, setLifts] = useState<LiftingWorkout[]>([]);
+  const [templates, setTemplates] = useState<LiftingWorkoutTemplate[]>([]);
+  const [runLogs, setRunLogs] = useState<RunLog[]>([]);
+  const [liftingLogs, setLiftingLogs] = useState<LiftingSetLog[]>([]);
+  const [garminStatus, setGarminStatus] = useState<GarminStatus | null>(null);
+  const [garminSummary, setGarminSummary] = useState<GarminSummary | null>(null);
+  const [garminSyncRuns, setGarminSyncRuns] = useState<GarminSyncRun[]>([]);
+  const [garminActivities, setGarminActivities] = useState<GarminActivityImport[]>([]);
+  const [garminSteps, setGarminSteps] = useState<GarminDailyStepMetric[]>([]);
+  const [garminVo2, setGarminVo2] = useState<GarminVO2MaxMetric[]>([]);
+  const [garminSleep, setGarminSleep] = useState<GarminSleepMetric[]>([]);
+  const [garminEmail, setGarminEmail] = useState("");
+  const [garminPassword, setGarminPassword] = useState("");
+  const [runForm, setRunForm] = useState<NewRunningWorkout>(initialRun);
+  const [liftForm, setLiftForm] = useState<NewLiftingWorkout>(initialLift);
+  const [runLogForm, setRunLogForm] = useState<NewRunLog>(initialRunLog);
+  const [liftLogForm, setLiftLogForm] = useState<NewLiftingSetLog>(initialLiftLog);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const weekStart = useMemo(() => weekStartKey(), []);
+
+  async function loadFitness() {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const [dashboardData, planData, runData, liftData, templateData, runLogData, liftLogData, garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData] = await Promise.all([
+        getFitnessDashboard(weekStart),
+        getFitnessPlans(),
+        getRunningWorkouts(),
+        getLiftingWorkouts(),
+        getLiftingTemplates(),
+        getRunLogs(),
+        getLiftingLogs(),
+        getGarminStatus(),
+        getGarminSummary(),
+        getGarminSyncRuns(),
+        getGarminActivities(),
+        getGarminDailySteps(),
+        getGarminVo2Max(),
+        getGarminSleep(),
+      ]);
+      setDashboard(dashboardData);
+      setPlans(planData);
+      setRuns(runData);
+      setLifts(liftData);
+      setTemplates(templateData);
+      setRunLogs(runLogData);
+      setLiftingLogs(liftLogData);
+      setGarminStatus(garminStatusData);
+      setGarminSummary(garminSummaryData);
+      setGarminSyncRuns(syncRunData);
+      setGarminActivities(activitiesData);
+      setGarminSteps(stepsData);
+      setGarminVo2(vo2Data);
+      setGarminSleep(sleepData);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to load fitness data");
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadFitness();
+  }, []);
+
+  async function runAction(action: () => Promise<unknown>) {
+    setIsSaving(true);
+    setError(null);
+    try {
+      await action();
+      await loadFitness();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Fitness action failed");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function submitRun(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await runAction(async () => {
+      await createRunningWorkout(runForm);
+      setRunForm(initialRun);
+    });
+  }
+
+  async function submitLift(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await runAction(async () => {
+      await createLiftingWorkout(liftForm);
+      setLiftForm(initialLift);
+    });
+  }
+
+  async function submitRunLog(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await runAction(async () => {
+      await createRunLog(runLogForm);
+      setRunLogForm(initialRunLog);
+    });
+  }
+
+  async function submitLiftLog(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await runAction(async () => {
+      await createLiftingLog(liftLogForm);
+      setLiftLogForm(initialLiftLog);
+    });
+  }
+
+  const mileagePercent = dashboard?.weekly_mileage_target ? Math.min(100, Math.round((dashboard.weekly_mileage_completed / dashboard.weekly_mileage_target) * 100)) : 0;
+  const effectiveGarminSummary = garminSummary ?? dashboard?.garmin_summary ?? null;
+  const latestGarminSteps = effectiveGarminSummary?.latest_steps ?? null;
+  const latestGarminStepsDetail = latestGarminSteps ? `Latest imported day: ${formatDate(latestGarminSteps.date)}` : undefined;
+
+  return (
+    <section className="grid gap-6">
+      {error ? <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div> : null}
+
+      <div className="flex flex-wrap gap-2">
+        {tabs.map((tab) => (
+          <button key={tab.id} type="button" className={activeTab === tab.id ? buttonClass : secondaryButtonClass} onClick={() => setActiveTab(tab.id)}>
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === "dashboard" ? (
+        <>
+          <section className="grid gap-4 md:grid-cols-4">
+            <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
+              <p className="text-sm text-stone-500">Mileage</p>
+              <p className="mt-1 text-2xl font-semibold">{dashboard?.weekly_mileage_completed ?? 0} / {dashboard?.weekly_mileage_target ?? 0} mi</p>
+              <div className="mt-3 h-2 rounded-full bg-stone-100">
+                <div className="h-2 rounded-full bg-cyan-700" style={{ width: `${mileagePercent}%` }} />
+              </div>
+            </div>
+            <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
+              <p className="text-sm text-stone-500">Planned</p>
+              <p className="mt-1 text-2xl font-semibold">{dashboard?.planned_workouts_this_week ?? 0}</p>
+            </div>
+            <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
+              <p className="text-sm text-stone-500">Completed</p>
+              <p className="mt-1 text-2xl font-semibold">{dashboard?.completed_workouts_this_week ?? 0}</p>
+            </div>
+            <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
+              <p className="text-sm text-stone-500">Skipped</p>
+              <p className="mt-1 text-2xl font-semibold">{dashboard?.skipped_workouts_this_week ?? 0}</p>
+            </div>
+            <MetricCard label="VO2 max" value={effectiveGarminSummary?.latest_vo2_max ? `${effectiveGarminSummary.latest_vo2_max.vo2_max}` : "No data"} />
+            <MetricCard label="Latest steps" value={latestGarminSteps ? `${latestGarminSteps.steps}` : "No data"} detail={latestGarminStepsDetail} />
+            <MetricCard label="7-day avg steps" value={effectiveGarminSummary?.seven_day_average_steps ? `${effectiveGarminSummary.seven_day_average_steps}` : "No data"} />
+            <MetricCard label="Garmin sync" value={garminStatus?.integration?.last_successful_sync_at ? formatDateTime(garminStatus.integration.last_successful_sync_at) : garminStatus?.integration?.status ?? "Disabled"} />
+          </section>
+
+          <ModuleInsightsPanel sourceModules={["fitness", "garmin"]} title="Fitness Insights" />
+
+          <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-lg font-semibold">Current Plan</h2>
+                <p className="mt-1 text-sm text-stone-600">{dashboard?.active_plan?.name ?? "No active plan yet"}</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={buttonClass} disabled={isSaving} onClick={() => void runAction(() => generateDefaultHybridFitnessPlan(weekStart))}>
+                  <Activity className="h-4 w-4" aria-hidden="true" />
+                  Generate Default Hybrid Plan
+                </button>
+                <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void runAction(() => recalculateFitnessMetrics(weekStart))}>
+                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                  Recalculate Metrics
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section className="grid gap-4 lg:grid-cols-2">
+            <ListPanel title="Next Run" empty="No run planned." items={dashboard?.next_running_workout ? [dashboard.next_running_workout] : []} render={(run) => <WorkoutRow workout={run} type="run" />} />
+            <ListPanel title="Next Lift" empty="No lift planned." items={dashboard?.next_lifting_workout ? [dashboard.next_lifting_workout] : []} render={(lift) => <WorkoutRow workout={lift} type="lift" />} />
+            <ListPanel title="Latest Garmin Activities" empty="No Garmin activities imported." items={garminActivities.slice(0, 4)} render={(activity) => (
+              <div>
+                <p className="font-semibold text-slate-950">{activity.activity_name ?? activity.activity_type ?? "Garmin activity"}</p>
+                <p className="text-sm text-stone-600">{formatDateTime(activity.start_time)} - {activity.distance ?? 0} {activity.distance_unit}</p>
+              </div>
+            )} />
+            <ListPanel title="Recovery Snapshot" empty="No Garmin recovery data." items={effectiveGarminSummary?.latest_recovery ? [effectiveGarminSummary.latest_recovery] : []} render={(recovery) => (
+              <div>
+                <p className="font-semibold text-slate-950">Training readiness {recovery.training_readiness ?? "unknown"}</p>
+                <p className="text-sm text-stone-600">HRV {recovery.hrv_status ?? "unknown"} - recovery {recovery.recovery_time_hours ?? "unknown"}h</p>
+              </div>
+            )} />
+          </section>
+        </>
+      ) : null}
+
+      {activeTab === "running" ? (
+        <section className="grid gap-6 lg:grid-cols-[22rem_1fr]">
+          <form onSubmit={submitRun} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="mb-4 text-lg font-semibold">Add Run</h2>
+            <div className="grid gap-3">
+              <input className={inputClass} value={runForm.title} onChange={(event) => setRunForm({ ...runForm, title: event.target.value })} placeholder="Title" />
+              <input className={inputClass} type="date" value={runForm.planned_date} onChange={(event) => setRunForm({ ...runForm, planned_date: event.target.value })} />
+              <div className="grid grid-cols-2 gap-3">
+                <input className={inputClass} type="number" value={runForm.planned_distance ?? ""} onChange={(event) => setRunForm({ ...runForm, planned_distance: numberOrNull(event.target.value) })} placeholder="Distance" />
+                <select className={inputClass} value={runForm.workout_type} onChange={(event) => setRunForm({ ...runForm, workout_type: event.target.value })}>
+                  <option value="easy">Easy</option>
+                  <option value="tempo">Tempo</option>
+                  <option value="intervals">Intervals</option>
+                  <option value="long_run">Long run</option>
+                  <option value="recovery">Recovery</option>
+                </select>
+              </div>
+              <select className={inputClass} value={runForm.planned_intensity} onChange={(event) => setRunForm({ ...runForm, planned_intensity: event.target.value })}>
+                <option value="easy">Easy</option>
+                <option value="moderate">Moderate</option>
+                <option value="hard">Hard</option>
+              </select>
+              <button className={buttonClass} disabled={isSaving}>Add Run</button>
+            </div>
+          </form>
+          <WorkoutList
+            title="Planned Runs"
+            workouts={runs}
+            type="run"
+            onSchedule={(id) => runAction(() => requestRunningWorkoutSchedule(id))}
+            onComplete={(id) => runAction(() => completeRunningWorkout(id))}
+            onSkip={(id) => runAction(() => skipRunningWorkout(id))}
+          />
+        </section>
+      ) : null}
+
+      {activeTab === "lifting" ? (
+        <section className="grid gap-6 lg:grid-cols-[22rem_1fr]">
+          <form onSubmit={submitLift} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="mb-4 text-lg font-semibold">Add Lift</h2>
+            <div className="grid gap-3">
+              <input className={inputClass} value={liftForm.title} onChange={(event) => setLiftForm({ ...liftForm, title: event.target.value })} placeholder="Title" />
+              <input className={inputClass} type="date" value={liftForm.planned_date} onChange={(event) => setLiftForm({ ...liftForm, planned_date: event.target.value })} />
+              <select className={inputClass} value={liftForm.focus} onChange={(event) => setLiftForm({ ...liftForm, focus: event.target.value })}>
+                <option value="lower">Lower</option>
+                <option value="upper">Upper</option>
+                <option value="full_body">Full body</option>
+                <option value="push">Push</option>
+                <option value="pull">Pull</option>
+                <option value="legs">Legs</option>
+              </select>
+              <select className={inputClass} value={liftForm.workout_template_id ?? ""} onChange={(event) => setLiftForm({ ...liftForm, workout_template_id: numberOrNull(event.target.value) })}>
+                <option value="">No template</option>
+                {templates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
+              </select>
+              <button className={buttonClass} disabled={isSaving}>Add Lift</button>
+            </div>
+          </form>
+          <WorkoutList
+            title="Planned Lifts"
+            workouts={lifts}
+            type="lift"
+            onSchedule={(id) => runAction(() => requestLiftingWorkoutSchedule(id))}
+            onComplete={(id) => runAction(() => completeLiftingWorkout(id))}
+            onSkip={(id) => runAction(() => skipLiftingWorkout(id))}
+          />
+        </section>
+      ) : null}
+
+      {activeTab === "templates" ? (
+        <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-lg font-semibold">Workout Templates</h2>
+            <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void runAction(seedLiftingTemplates)}>Seed Defaults</button>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            {templates.map((template) => (
+              <article key={template.id} className="rounded-lg border border-stone-200 bg-stone-50 p-4">
+                <p className="font-semibold text-slate-950">{template.name}</p>
+                <p className="mt-1 text-sm text-stone-600">{template.focus}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {activeTab === "activity" ? (
+        <section className="grid gap-6 lg:grid-cols-2">
+          <form onSubmit={submitRunLog} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="mb-4 text-lg font-semibold">Log Run</h2>
+            <div className="grid gap-3">
+              <select className={inputClass} value={runLogForm.running_workout_id ?? ""} onChange={(event) => setRunLogForm({ ...runLogForm, running_workout_id: numberOrNull(event.target.value) })}>
+                <option value="">Manual run</option>
+                {runs.map((run) => <option key={run.id} value={run.id}>{run.title} - {formatDate(run.planned_date)}</option>)}
+              </select>
+              <input className={inputClass} type="date" value={runLogForm.date} onChange={(event) => setRunLogForm({ ...runLogForm, date: event.target.value })} />
+              <input className={inputClass} type="number" value={runLogForm.distance} onChange={(event) => setRunLogForm({ ...runLogForm, distance: Number(event.target.value) })} />
+              <input className={inputClass} type="number" value={runLogForm.duration_minutes ?? ""} onChange={(event) => setRunLogForm({ ...runLogForm, duration_minutes: numberOrNull(event.target.value) })} placeholder="Minutes" />
+              <button className={buttonClass} disabled={isSaving}>Log Run</button>
+            </div>
+          </form>
+          <form onSubmit={submitLiftLog} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="mb-4 text-lg font-semibold">Log Lift Set</h2>
+            <div className="grid gap-3">
+              <select className={inputClass} value={liftLogForm.lifting_workout_id ?? ""} onChange={(event) => setLiftLogForm({ ...liftLogForm, lifting_workout_id: numberOrNull(event.target.value) })}>
+                <option value="">Manual set</option>
+                {lifts.map((lift) => <option key={lift.id} value={lift.id}>{lift.title} - {formatDate(lift.planned_date)}</option>)}
+              </select>
+              <input className={inputClass} value={liftLogForm.exercise_name} onChange={(event) => setLiftLogForm({ ...liftLogForm, exercise_name: event.target.value })} placeholder="Exercise" />
+              <div className="grid grid-cols-3 gap-3">
+                <input className={inputClass} type="number" value={liftLogForm.set_number} onChange={(event) => setLiftLogForm({ ...liftLogForm, set_number: Number(event.target.value) })} />
+                <input className={inputClass} type="number" value={liftLogForm.reps ?? ""} onChange={(event) => setLiftLogForm({ ...liftLogForm, reps: numberOrNull(event.target.value) })} placeholder="Reps" />
+                <input className={inputClass} type="number" value={liftLogForm.weight ?? ""} onChange={(event) => setLiftLogForm({ ...liftLogForm, weight: numberOrNull(event.target.value) })} placeholder="Weight" />
+              </div>
+              <button className={buttonClass} disabled={isSaving}>Log Set</button>
+            </div>
+          </form>
+        </section>
+      ) : null}
+
+      {activeTab === "plans" ? (
+        <ListPanel title="Fitness Plans" empty="No plans yet." items={plans} render={(plan) => (
+          <div>
+            <p className="font-semibold text-slate-950">{plan.name}</p>
+            <p className="text-sm text-stone-600">{plan.status} - {plan.weekly_mileage_target ?? 0} mi target - {plan.lifting_days_per_week ?? 0} lifting days</p>
+          </div>
+        )} />
+      ) : null}
+
+      {activeTab === "progress" ? (
+        <section className="grid gap-4 md:grid-cols-3">
+          <MetricCard label="Weekly mileage" value={`${dashboard?.metric_snapshot?.total_running_distance ?? 0} ${dashboard?.metric_snapshot?.total_running_distance_unit ?? "mi"}`} />
+          <MetricCard label="Run minutes" value={`${dashboard?.metric_snapshot?.total_running_duration_minutes ?? 0}`} />
+          <MetricCard label="Lifting volume" value={`${dashboard?.metric_snapshot?.total_lifting_volume ?? 0}`} />
+          <MetricCard label="VO2 max latest" value={`${dashboard?.metric_snapshot?.vo2_max_latest ?? "No data"}`} />
+          <MetricCard label="VO2 max change" value={`${dashboard?.metric_snapshot?.vo2_max_change ?? "No data"}`} />
+          <MetricCard label="Weekly steps" value={`${dashboard?.metric_snapshot?.weekly_steps_total ?? 0}`} />
+          <MetricCard label="Average steps" value={`${dashboard?.metric_snapshot?.weekly_steps_average ?? "No data"}`} />
+          <MetricCard label="Average sleep" value={dashboard?.metric_snapshot?.average_sleep_seconds ? `${Math.round(dashboard.metric_snapshot.average_sleep_seconds / 60)} min` : "No data"} />
+          <MetricCard label="Average stress" value={`${dashboard?.metric_snapshot?.average_stress ?? "No data"}`} />
+          <ListPanel title="VO2 Max Trend" empty="No VO2 max data." items={garminVo2.slice(0, 8)} render={(item) => (
+            <div className="flex items-center justify-between gap-3">
+              <span className="font-medium">{formatDate(item.date)}</span>
+              <span>{item.vo2_max} {item.sport ? `(${item.sport})` : ""}</span>
+            </div>
+          )} />
+          <ListPanel title="Daily Steps Trend" empty="No step data." items={garminSteps.slice(0, 8)} render={(item) => (
+            <div className="flex items-center justify-between gap-3">
+              <span className="font-medium">{formatDate(item.date)}</span>
+              <span>{item.steps}{item.step_goal ? ` / ${item.step_goal}` : ""}</span>
+            </div>
+          )} />
+          <ListPanel title="Sleep Trend" empty="No sleep data." items={garminSleep.slice(0, 8)} render={(item) => (
+            <div className="flex items-center justify-between gap-3">
+              <span className="font-medium">{formatDate(item.sleep_date)}</span>
+              <span>{item.duration_seconds ? `${Math.round(item.duration_seconds / 3600)}h` : "Duration unknown"}{item.sleep_score ? ` - score ${item.sleep_score}` : ""}</span>
+            </div>
+          )} />
+        </section>
+      ) : null}
+
+      {activeTab === "garmin" ? (
+        <section className="grid gap-6">
+          <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+              <div>
+                <h2 className="text-lg font-semibold">Garmin Connect</h2>
+                <p className="mt-1 text-sm text-stone-600">
+                  {garminStatus?.feature_enabled
+                    ? `Status: ${garminStatus.integration?.status ?? "disconnected"}`
+                    : "Garmin imports are disabled. Enable garmin_connect_import_enabled in Feature Flags first."}
+                </p>
+                <p className="mt-1 text-sm text-stone-500">Package: {garminStatus?.package_available ? "installed" : "not installed"} - Last sync: {formatDateTime(garminStatus?.integration?.last_successful_sync_at)}</p>
+                {garminStatus?.integration?.auth_storage_mode === "encrypted_credentials" ? <p className="mt-1 text-sm text-stone-500">Credentials saved locally and encrypted. Leave the fields blank for future syncs.</p> : null}
+                {garminStatus?.integration?.last_error ? <p className="mt-2 text-sm text-rose-700">{garminStatus.integration.last_error}</p> : null}
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2 lg:w-[28rem]">
+                <input className={inputClass} value={garminEmail} onChange={(event) => setGarminEmail(event.target.value)} placeholder={garminStatus?.integration?.garmin_account_email ?? "Garmin email"} />
+                <input className={inputClass} type="password" value={garminPassword} onChange={(event) => setGarminPassword(event.target.value)} placeholder="Password, saved encrypted" />
+                <button type="button" className={buttonClass} disabled={isSaving || !garminStatus?.feature_enabled} onClick={() => void runAction(() => connectGarmin({ email: garminEmail || null, password: garminPassword || null, store_session: true }))}>Save & Connect</button>
+                <button type="button" className={buttonClass} disabled={isSaving || !garminStatus?.feature_enabled} onClick={() => void runAction(() => syncGarminAll({ email: garminEmail || null, password: garminPassword || null }))}>Sync Garmin</button>
+                <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void runAction(disconnectGarmin)}>Disconnect</button>
+                <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void runAction(clearGarminSession)}>Clear Saved Login</button>
+              </div>
+            </div>
+          </section>
+          <section className="grid gap-4 md:grid-cols-4">
+            <MetricCard label="Latest VO2 max" value={effectiveGarminSummary?.latest_vo2_max ? `${effectiveGarminSummary.latest_vo2_max.vo2_max}` : "No data"} />
+            <MetricCard label="Latest steps" value={latestGarminSteps ? `${latestGarminSteps.steps}` : "No data"} detail={latestGarminStepsDetail} />
+            <MetricCard label="Weekly steps" value={`${effectiveGarminSummary?.weekly_steps_total ?? 0}`} />
+            <MetricCard label="Step goal days" value={`${effectiveGarminSummary?.step_goal_days_hit ?? 0}`} />
+          </section>
+          <section className="grid gap-4 lg:grid-cols-2">
+            <ListPanel title="Recent Sync Runs" empty="No Garmin syncs yet." items={garminSyncRuns.slice(0, 8)} render={(run) => (
+              <div>
+                <p className="font-semibold text-slate-950">{run.sync_type} - {run.status}</p>
+                <p className="text-sm text-stone-600">{run.records_imported} imported - {formatDateTime(run.finished_at ?? run.started_at)}</p>
+              </div>
+            )} />
+            <ListPanel title="Imported Activities" empty="No Garmin activities imported." items={garminActivities.slice(0, 8)} render={(activity) => (
+              <div>
+                <p className="font-semibold text-slate-950">{activity.activity_name ?? activity.activity_type ?? "Activity"}</p>
+                <p className="text-sm text-stone-600">{formatDateTime(activity.start_time)} - {activity.distance ?? 0} {activity.distance_unit}</p>
+              </div>
+            )} />
+          </section>
+        </section>
+      ) : null}
+
+      {activeTab === "review" ? (
+        <section className="grid gap-4 lg:grid-cols-2">
+          <ListPanel title="Fitness Review Items" empty="No fitness review items." items={dashboard?.review_items ?? []} render={(item) => (
+            <div>
+              <p className="font-semibold text-slate-950">{item.title}</p>
+              <p className="text-sm text-stone-600">{item.severity} - {formatDateTime(item.created_at)}</p>
+            </div>
+          )} />
+          <ListPanel title="Fitness Conflicts" empty="No fitness conflicts." items={dashboard?.schedule_conflicts ?? []} render={(item) => (
+            <div>
+              <p className="font-semibold text-slate-950">{item.title}</p>
+              <p className="text-sm text-stone-600">{item.severity}</p>
+            </div>
+          )} />
+        </section>
+      ) : null}
+
+      {isLoading ? <div className="rounded-lg border border-stone-200 bg-white p-5 text-sm text-stone-600">Loading fitness data...</div> : null}
+    </section>
+  );
+}
+
+function MetricCard({ label, value, detail }: { label: string; value: string; detail?: string }) {
+  return (
+    <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
+      <p className="text-sm text-stone-500">{label}</p>
+      <p className="mt-1 text-2xl font-semibold">{value}</p>
+      {detail ? <p className="mt-1 text-xs text-stone-500">{detail}</p> : null}
+    </div>
+  );
+}
+
+function ListPanel<T>({ title, items, empty, render }: { title: string; items: T[]; empty: string; render: (item: T) => ReactNode }) {
+  return (
+    <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+      <h2 className="mb-4 text-lg font-semibold">{title}</h2>
+      {!items.length ? (
+        <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-sm text-stone-600">{empty}</p>
+      ) : (
+        <div className="grid gap-3">
+          {items.map((item, index) => (
+            <article key={index} className="rounded-lg border border-stone-200 bg-stone-50 p-4">{render(item)}</article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function WorkoutRow({ workout, type }: { workout: RunningWorkout | LiftingWorkout; type: "run" | "lift" }) {
+  const detail = type === "run" ? `${(workout as RunningWorkout).planned_distance ?? 0} ${(workout as RunningWorkout).planned_distance_unit}` : `${(workout as LiftingWorkout).planned_duration_minutes} min`;
+  return (
+    <div>
+      <p className="font-semibold text-slate-950">{workout.title}</p>
+      <p className="mt-1 text-sm text-stone-600">{formatDate(workout.planned_date)} - {detail} - {workout.status}</p>
+    </div>
+  );
+}
+
+function WorkoutList({ title, workouts, type, onSchedule, onComplete, onSkip }: { title: string; workouts: (RunningWorkout | LiftingWorkout)[]; type: "run" | "lift"; onSchedule: (id: number) => Promise<unknown>; onComplete: (id: number) => Promise<unknown>; onSkip: (id: number) => Promise<unknown> }) {
+  return (
+    <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+      <h2 className="mb-4 text-lg font-semibold">{title}</h2>
+      {!workouts.length ? (
+        <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-sm text-stone-600">No workouts yet.</p>
+      ) : (
+        <div className="grid gap-3">
+          {workouts.slice(0, 12).map((workout) => (
+            <article key={workout.id} className="rounded-lg border border-stone-200 bg-stone-50 p-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <WorkoutRow workout={workout} type={type} />
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className={secondaryButtonClass} onClick={() => void onSchedule(workout.id)}>
+                    <CalendarPlus className="h-4 w-4" aria-hidden="true" />
+                    Schedule
+                  </button>
+                  <button type="button" className={secondaryButtonClass} onClick={() => void onComplete(workout.id)}>
+                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                    Complete
+                  </button>
+                  <button type="button" className={secondaryButtonClass} onClick={() => void onSkip(workout.id)}>
+                    <SkipForward className="h-4 w-4" aria-hidden="true" />
+                    Skip
+                  </button>
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

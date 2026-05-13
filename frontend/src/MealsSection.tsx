@@ -1,0 +1,2048 @@
+import { useEffect, useMemo, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+import {
+  CalendarDays,
+  CheckCircle2,
+  Copy,
+  Heart,
+  Loader2,
+  Plus,
+  ShoppingBasket,
+  Soup,
+  Trash2,
+} from "lucide-react";
+
+import {
+  addPantryStaplesToGroceryList,
+  addRecipeTag,
+  approveRecipeImport,
+  completeMealPrepSession,
+  completeShoppingTrip,
+  copyGroceryListText,
+  createGroceryListItem,
+  createGroceryStore,
+  createMealPlan,
+  createMealPlanEntry,
+  createMealPrepSession,
+  createPantryItem,
+  createRecipe,
+  createRecipeIngredient,
+  createRecipeInstruction,
+  createRecipeTag,
+  createShoppingTrip,
+  deleteGroceryListItem,
+  deleteMealPlanEntry,
+  deletePantryItem,
+  deleteRecipe,
+  deleteRecipeIngredient,
+  deleteRecipeInstruction,
+  duplicateMealPlan,
+  generateGroceryList,
+  generateMealPlan,
+  getGroceryList,
+  getGroceryLists,
+  getGroceryStores,
+  getLowStockPantryItems,
+  getMealGroceryCategories,
+  getMealPlan,
+  getMealPlans,
+  getMealPrepSessions,
+  getMealsDashboard,
+  getPantryItems,
+  getRecipe,
+  getRecipeImport,
+  getRecipeImports,
+  getRecipeTags,
+  getRecipes,
+  getShoppingTrips,
+  importRecipeUrl,
+  markGroceryListCompleted,
+  rejectRecipeImport,
+  requestMealPrepSchedule,
+  requestShoppingTripSchedule,
+  removeRecipeTag,
+  toggleRecipeFavorite,
+  updateGroceryListItem,
+  updateMealPlanEntry,
+  updateMealPrepSession,
+  updatePantryItem,
+  updateRecipe,
+  updateRecipeIngredient,
+  updateRecipeInstruction,
+  updateShoppingTrip,
+} from "./api";
+import ModuleInsightsPanel from "./ModuleInsightsPanel";
+import type {
+  GroceryList,
+  GroceryListDetail,
+  GroceryListItem,
+  GroceryStore,
+  MealPlan,
+  MealPlanDetail,
+  MealPlanEntry,
+  MealPrepSession,
+  MealsDashboardSummary,
+  NewGroceryListItem,
+  NewGroceryStore,
+  NewMealPlan,
+  NewMealPlanEntry,
+  NewMealPrepSession,
+  NewPantryItem,
+  NewRecipe,
+  NewRecipeIngredient,
+  NewRecipeInstruction,
+  NewRecipeTag,
+  NewShoppingTrip,
+  PantryItem,
+  Recipe,
+  RecipeDetail,
+  RecipeImportDetail,
+  RecipeImportRun,
+  RecipeTag,
+  ShoppingTrip,
+} from "./types";
+
+type MealsView = "dashboard" | "recipes" | "plan" | "grocery" | "pantry" | "shopping" | "imports" | "prep";
+
+const inputClass =
+  "rounded-md border border-stone-300 px-3 py-2 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100";
+const buttonClass =
+  "inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:cursor-not-allowed disabled:bg-stone-400";
+const secondaryButtonClass =
+  "inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800 disabled:cursor-not-allowed disabled:bg-stone-100 disabled:text-stone-400";
+
+const mealSlots = ["breakfast", "lunch", "dinner", "snack", "meal_prep"];
+const mealTypes = ["breakfast", "lunch", "dinner", "snack", "meal_prep", "dessert", "other"];
+const difficultyOptions = ["easy", "medium", "hard", "unknown"];
+const defaultCategories = ["Produce", "Meat & Seafood", "Dairy & Eggs", "Bakery", "Pantry", "Frozen", "Other"];
+
+function localDate(value = new Date()) {
+  return new Date(value.getTime() - value.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+}
+
+function weekStart(value = new Date()) {
+  const date = new Date(value);
+  const dayOffset = (date.getDay() + 6) % 7;
+  date.setDate(date.getDate() - dayOffset);
+  return localDate(date);
+}
+
+function addDays(dateKey: string, days: number) {
+  const date = new Date(`${dateKey}T00:00:00`);
+  date.setDate(date.getDate() + days);
+  return localDate(date);
+}
+
+function formatDate(value: string | null) {
+  if (!value) return "No date";
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(new Date(`${value}T00:00:00`));
+}
+
+function compactDate(value: string | null) {
+  if (!value) return "";
+  return new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date(`${value}T00:00:00`));
+}
+
+function asNullableNumber(value: string) {
+  return value ? Number(value) : null;
+}
+
+function toNumber(value: string, fallback = 0) {
+  return value === "" ? fallback : Number(value);
+}
+
+function maybePlural(value: number | null, unit: string | null) {
+  if (value === null) return unit ?? "";
+  return `${value}${unit ? ` ${unit}` : ""}`;
+}
+
+const initialRecipe: NewRecipe = {
+  title: "",
+  description: "",
+  source_type: "manual",
+  source_url: null,
+  source_site_name: null,
+  image_url: null,
+  servings: 2,
+  prep_minutes: null,
+  cook_minutes: null,
+  total_minutes: null,
+  difficulty: "unknown",
+  cuisine: "",
+  meal_type: "dinner",
+  health_score: null,
+  calories_per_serving: null,
+  protein_grams: null,
+  carbs_grams: null,
+  fat_grams: null,
+  fiber_grams: null,
+  sugar_grams: null,
+  sodium_mg: null,
+  notes: "",
+  favorite: false,
+  active: true,
+};
+
+const initialPlan: NewMealPlan = {
+  week_start_date: weekStart(),
+  name: "Weekly Meal Plan",
+  status: "draft",
+  notes: "",
+};
+
+const initialEntry: NewMealPlanEntry = {
+  meal_plan_id: 0,
+  recipe_id: 0,
+  date: localDate(),
+  meal_slot: "dinner",
+  servings_planned: 1,
+  leftovers_expected: false,
+  status: "planned",
+  notes: "",
+};
+
+const initialPantryItem: NewPantryItem = {
+  name: "",
+  normalized_name: "",
+  quantity: null,
+  unit: "",
+  grocery_category: "Pantry",
+  expiration_date: null,
+  staple: false,
+  low_stock_threshold: null,
+  active: true,
+};
+
+const initialGroceryItem: NewGroceryListItem = {
+  grocery_list_id: 0,
+  ingredient_name: "",
+  normalized_ingredient_name: "",
+  quantity: null,
+  unit: "",
+  grocery_category: "Other",
+  source_recipe_ids: "[]",
+  already_in_pantry: false,
+  checked: false,
+  estimated_price: null,
+  store: "",
+  notes: "",
+};
+
+const initialStore: NewGroceryStore = {
+  name: "",
+  address: "",
+  preferred: false,
+  notes: "",
+};
+
+const initialShoppingTrip: NewShoppingTrip = {
+  grocery_list_id: null,
+  store_id: null,
+  planned_date: addDays(weekStart(), 6),
+  planned_start_time: "15:00",
+  planned_end_time: "16:00",
+  status: "planned",
+  schedule_request_id: null,
+  planner_time_block_id: null,
+  notes: "",
+};
+
+const initialMealPrep: NewMealPrepSession = {
+  meal_plan_id: null,
+  planned_date: addDays(weekStart(), 6),
+  planned_start_time: "16:30",
+  planned_end_time: "18:00",
+  recipes_to_prep: "[]",
+  schedule_request_id: null,
+  planner_time_block_id: null,
+  status: "planned",
+  notes: "",
+};
+
+const initialTag: NewRecipeTag = {
+  name: "",
+  tag_type: "custom",
+};
+
+function parseIngredientLine(recipeId: number, line: string): NewRecipeIngredient {
+  const cleaned = line.trim();
+  const parts = cleaned.split(/\s+/);
+  const quantity = parts.length > 1 && !Number.isNaN(Number(parts[0])) ? Number(parts[0]) : null;
+  const commonUnits = new Set(["cup", "cups", "tbsp", "tsp", "lb", "lbs", "g", "kg", "oz", "can", "cans"]);
+  const unit = quantity !== null && commonUnits.has(parts[1]?.toLowerCase()) ? parts[1].toLowerCase() : "";
+  return {
+    recipe_id: recipeId,
+    ingredient_name: cleaned,
+    normalized_ingredient_name: "",
+    quantity,
+    unit,
+    preparation_note: "",
+    optional: false,
+    grocery_category: "Other",
+    pantry_match_id: null,
+  };
+}
+
+export default function MealsSection({ initialView = "dashboard" }: { initialView?: MealsView }) {
+  const [view, setView] = useState<MealsView>(initialView);
+  const [dashboard, setDashboard] = useState<MealsDashboardSummary | null>(null);
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [recipeDetails, setRecipeDetails] = useState<Record<number, RecipeDetail>>({});
+  const [selectedRecipeId, setSelectedRecipeId] = useState<number | null>(null);
+  const [selectedRecipe, setSelectedRecipe] = useState<RecipeDetail | null>(null);
+  const [tags, setTags] = useState<RecipeTag[]>([]);
+  const [categories, setCategories] = useState<string[]>(defaultCategories);
+  const [mealPlans, setMealPlans] = useState<MealPlan[]>([]);
+  const [selectedPlanId, setSelectedPlanId] = useState<number | null>(null);
+  const [selectedPlan, setSelectedPlan] = useState<MealPlanDetail | null>(null);
+  const [groceryLists, setGroceryLists] = useState<GroceryList[]>([]);
+  const [selectedGroceryListId, setSelectedGroceryListId] = useState<number | null>(null);
+  const [selectedGroceryList, setSelectedGroceryList] = useState<GroceryListDetail | null>(null);
+  const [pantry, setPantry] = useState<PantryItem[]>([]);
+  const [lowStock, setLowStock] = useState<PantryItem[]>([]);
+  const [stores, setStores] = useState<GroceryStore[]>([]);
+  const [shoppingTrips, setShoppingTrips] = useState<ShoppingTrip[]>([]);
+  const [mealPrepSessions, setMealPrepSessions] = useState<MealPrepSession[]>([]);
+  const [imports, setImports] = useState<RecipeImportRun[]>([]);
+  const [selectedImport, setSelectedImport] = useState<RecipeImportDetail | null>(null);
+  const [recipeForm, setRecipeForm] = useState<NewRecipe>(initialRecipe);
+  const [ingredientLines, setIngredientLines] = useState("");
+  const [instructionLines, setInstructionLines] = useState("");
+  const [editingRecipeId, setEditingRecipeId] = useState<number | null>(null);
+  const [ingredientEdit, setIngredientEdit] = useState<Record<number, string>>({});
+  const [instructionEdit, setInstructionEdit] = useState<Record<number, string>>({});
+  const [tagForm, setTagForm] = useState(initialTag);
+  const [tagToAdd, setTagToAdd] = useState("");
+  const [importUrl, setImportUrl] = useState("");
+  const [recipeFilters, setRecipeFilters] = useState({
+    search: "",
+    mealType: "",
+    tagId: "",
+    maxTime: "",
+    highProtein: false,
+    highFiber: false,
+    quick: false,
+    favorites: false,
+  });
+  const [planForm, setPlanForm] = useState(initialPlan);
+  const [entryForm, setEntryForm] = useState(initialEntry);
+  const [generatorForm, setGeneratorForm] = useState({
+    week_start_date: weekStart(),
+    breakfasts: 2,
+    lunches: 3,
+    dinners: 5,
+    snacks: 2,
+    high_protein: true,
+    quick_meals: false,
+    meal_prep_friendly: false,
+    vegetarian: false,
+    max_cooking_time: "",
+    avoid_repeated_recipes: true,
+  });
+  const [removePantryItems, setRemovePantryItems] = useState(false);
+  const [hideCheckedGroceryItems, setHideCheckedGroceryItems] = useState(false);
+  const [groceryItemForm, setGroceryItemForm] = useState(initialGroceryItem);
+  const [copiedText, setCopiedText] = useState("");
+  const [pantryForm, setPantryForm] = useState(initialPantryItem);
+  const [editingPantryId, setEditingPantryId] = useState<number | null>(null);
+  const [pantryFilter, setPantryFilter] = useState("all");
+  const [storeForm, setStoreForm] = useState(initialStore);
+  const [shoppingForm, setShoppingForm] = useState(initialShoppingTrip);
+  const [mealPrepForm, setMealPrepForm] = useState(initialMealPrep);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function loadMeals(preferredPlanId = selectedPlanId, preferredListId = selectedGroceryListId, preferredRecipeId = selectedRecipeId) {
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      const [summary, recipeList, tagList, categoryList, planList, groceryListList, pantryList, lowStockList, storeList, tripList, prepList, importList] =
+        await Promise.all([
+          getMealsDashboard(weekStart()),
+          getRecipes(),
+          getRecipeTags(),
+          getMealGroceryCategories(),
+          getMealPlans(),
+          getGroceryLists(),
+          getPantryItems(),
+          getLowStockPantryItems(),
+          getGroceryStores(),
+          getShoppingTrips(),
+          getMealPrepSessions(),
+          getRecipeImports(),
+        ]);
+
+      const detailPairs = await Promise.all(
+        recipeList.slice(0, 60).map(async (recipe) => {
+          try {
+            return [recipe.id, await getRecipe(recipe.id)] as const;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      const detailMap = Object.fromEntries(detailPairs.filter(Boolean) as Array<readonly [number, RecipeDetail]>);
+      const planId = preferredPlanId ?? summary.active_meal_plan?.id ?? planList[0]?.id ?? null;
+      const groceryListId = preferredListId ?? summary.grocery_list_id ?? groceryListList[0]?.id ?? null;
+      const planDetail = planId ? await getMealPlan(planId) : null;
+      const groceryDetail = groceryListId ? await getGroceryList(groceryListId) : null;
+      const recipeDetail = preferredRecipeId ? await getRecipe(preferredRecipeId) : null;
+
+      setDashboard(summary);
+      setRecipes(recipeList);
+      setRecipeDetails(detailMap);
+      setSelectedRecipe(recipeDetail);
+      setTags(tagList);
+      setCategories(categoryList.length ? categoryList : defaultCategories);
+      setMealPlans(planList);
+      setSelectedPlanId(planId);
+      setSelectedPlan(planDetail);
+      setGroceryLists(groceryListList);
+      setSelectedGroceryListId(groceryListId);
+      setSelectedGroceryList(groceryDetail);
+      setPantry(pantryList);
+      setLowStock(lowStockList);
+      setStores(storeList);
+      setShoppingTrips(tripList);
+      setMealPrepSessions(prepList);
+      setImports(importList);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to load meals data");
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadMeals();
+  }, []);
+
+  const recipeName = (recipeId: number) => recipes.find((recipe) => recipe.id === recipeId)?.title ?? `Recipe ${recipeId}`;
+  const groceryListName = (listId: number | null) => groceryLists.find((list) => list.id === listId)?.name ?? "No grocery list";
+  const storeName = (storeId: number | null) => stores.find((store) => store.id === storeId)?.name ?? "No store";
+
+  const filteredRecipes = useMemo(() => {
+    return recipes.filter((recipe) => {
+      const detail = recipeDetails[recipe.id];
+      const matchesSearch = recipeFilters.search ? recipe.title.toLowerCase().includes(recipeFilters.search.toLowerCase()) : true;
+      const matchesType = recipeFilters.mealType ? recipe.meal_type === recipeFilters.mealType : true;
+      const matchesTag = recipeFilters.tagId ? detail?.tags.some((tag) => String(tag.id) === recipeFilters.tagId) : true;
+      const matchesTime = recipeFilters.maxTime ? (recipe.total_minutes ?? 999) <= Number(recipeFilters.maxTime) : true;
+      const matchesProtein = recipeFilters.highProtein ? (recipe.protein_grams ?? 0) >= 25 : true;
+      const matchesFiber = recipeFilters.highFiber ? (recipe.fiber_grams ?? 0) >= 8 : true;
+      const matchesQuick = recipeFilters.quick ? (recipe.total_minutes ?? 999) <= 30 : true;
+      const matchesFavorite = recipeFilters.favorites ? recipe.favorite : true;
+      return matchesSearch && matchesType && matchesTag && matchesTime && matchesProtein && matchesFiber && matchesQuick && matchesFavorite;
+    });
+  }, [recipeDetails, recipeFilters, recipes]);
+
+  const weekDays = useMemo(() => {
+    const start = selectedPlan?.meal_plan.week_start_date ?? weekStart();
+    return Array.from({ length: 7 }, (_, index) => addDays(start, index));
+  }, [selectedPlan]);
+
+  const entriesByDate = useMemo(() => {
+    const grouped: Record<string, MealPlanEntry[]> = {};
+    for (const entry of selectedPlan?.entries ?? []) {
+      grouped[entry.date] = [...(grouped[entry.date] ?? []), entry];
+    }
+    return grouped;
+  }, [selectedPlan]);
+
+  const groceryItemsByCategory = useMemo(() => {
+    const grouped: Record<string, GroceryListItem[]> = {};
+    for (const item of selectedGroceryList?.items ?? []) {
+      if (hideCheckedGroceryItems && item.checked) continue;
+      grouped[item.grocery_category || "Other"] = [...(grouped[item.grocery_category || "Other"] ?? []), item];
+    }
+    return grouped;
+  }, [hideCheckedGroceryItems, selectedGroceryList]);
+  const groceryProgress = useMemo(() => {
+    const items = selectedGroceryList?.items ?? [];
+    return { checked: items.filter((item) => item.checked).length, total: items.length };
+  }, [selectedGroceryList]);
+
+  useEffect(() => {
+    setView(initialView);
+  }, [initialView]);
+
+  const filteredPantry = useMemo(() => {
+    if (pantryFilter === "staples") return pantry.filter((item) => item.staple);
+    if (pantryFilter === "low") return lowStock;
+    if (pantryFilter === "expiring") {
+      const limit = addDays(localDate(), 7);
+      return pantry.filter((item) => item.expiration_date && item.expiration_date <= limit);
+    }
+    return pantry;
+  }, [lowStock, pantry, pantryFilter]);
+
+  async function selectRecipe(recipeId: number) {
+    setSelectedRecipeId(recipeId);
+    const detail = await getRecipe(recipeId);
+    setSelectedRecipe(detail);
+  }
+
+  async function selectPlan(planId: number) {
+    setSelectedPlanId(planId);
+    setSelectedPlan(await getMealPlan(planId));
+  }
+
+  async function selectGroceryList(listId: number) {
+    setSelectedGroceryListId(listId);
+    setSelectedGroceryList(await getGroceryList(listId));
+  }
+
+  function beginRecipeEdit(recipe: Recipe) {
+    const { id, created_at, updated_at, ...editable } = recipe;
+    void id;
+    void created_at;
+    void updated_at;
+    setEditingRecipeId(recipe.id);
+    setRecipeForm(editable);
+    setIngredientLines("");
+    setInstructionLines("");
+    setView("recipes");
+  }
+
+  async function saveRecipe(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!recipeForm.title.trim()) {
+      setError("Recipe title is required.");
+      return;
+    }
+    setIsSaving(true);
+    setError(null);
+
+    try {
+      const payload = {
+        ...recipeForm,
+        title: recipeForm.title.trim(),
+        description: recipeForm.description?.trim() || null,
+        cuisine: recipeForm.cuisine?.trim() || null,
+        notes: recipeForm.notes?.trim() || null,
+        source_url: recipeForm.source_url?.trim() || null,
+        source_site_name: recipeForm.source_site_name?.trim() || null,
+        image_url: recipeForm.image_url?.trim() || null,
+      };
+      const saved = editingRecipeId ? await updateRecipe(editingRecipeId, payload) : await createRecipe(payload);
+      if (!editingRecipeId) {
+        const lines = ingredientLines.split("\n").map((line) => line.trim()).filter(Boolean);
+        for (const line of lines) {
+          await createRecipeIngredient(saved.id, parseIngredientLine(saved.id, line));
+        }
+        const steps = instructionLines.split("\n").map((line) => line.trim()).filter(Boolean);
+        for (const [index, step] of steps.entries()) {
+          await createRecipeInstruction(saved.id, { recipe_id: saved.id, step_number: index + 1, instruction_text: step });
+        }
+      }
+      setRecipeForm(initialRecipe);
+      setIngredientLines("");
+      setInstructionLines("");
+      setEditingRecipeId(null);
+      setSelectedRecipeId(saved.id);
+      await loadMeals(selectedPlanId, selectedGroceryListId, saved.id);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save recipe");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveIngredient(recipeId: number) {
+    const value = ingredientEdit[recipeId]?.trim();
+    if (!value) return;
+    setIsSaving(true);
+    try {
+      await createRecipeIngredient(recipeId, parseIngredientLine(recipeId, value));
+      setIngredientEdit((current) => ({ ...current, [recipeId]: "" }));
+      await loadMeals(selectedPlanId, selectedGroceryListId, recipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to add ingredient");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveInstruction(recipeId: number) {
+    const value = instructionEdit[recipeId]?.trim();
+    if (!value) return;
+    setIsSaving(true);
+    try {
+      const nextStep = (selectedRecipe?.instructions.length ?? 0) + 1;
+      await createRecipeInstruction(recipeId, { recipe_id: recipeId, step_number: nextStep, instruction_text: value });
+      setInstructionEdit((current) => ({ ...current, [recipeId]: "" }));
+      await loadMeals(selectedPlanId, selectedGroceryListId, recipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to add instruction");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveTag(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!tagForm.name.trim()) return;
+    setIsSaving(true);
+    try {
+      const tag = await createRecipeTag({ ...tagForm, name: tagForm.name.trim() });
+      setTagForm(initialTag);
+      setTags((current) => (current.some((item) => item.id === tag.id) ? current : [...current, tag]));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save tag");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function attachTag(recipeId: number) {
+    if (!tagToAdd) return;
+    setIsSaving(true);
+    try {
+      const detail = await addRecipeTag(recipeId, Number(tagToAdd));
+      setSelectedRecipe(detail);
+      setRecipeDetails((current) => ({ ...current, [recipeId]: detail }));
+      setTagToAdd("");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to add tag");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function detachTag(recipeId: number, tagId: number) {
+    setIsSaving(true);
+    try {
+      await removeRecipeTag(recipeId, tagId);
+      await loadMeals(selectedPlanId, selectedGroceryListId, recipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to remove tag");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function runRecipeImport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!importUrl.trim()) return;
+    setIsSaving(true);
+    setError(null);
+    try {
+      const run = await importRecipeUrl(importUrl.trim());
+      setImportUrl("");
+      if (run.recipe_id) {
+        setSelectedRecipeId(run.recipe_id);
+      }
+      await loadMeals(selectedPlanId, selectedGroceryListId, run.recipe_id ?? selectedRecipeId);
+      setView("imports");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to import recipe");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function inspectImport(runId: number) {
+    setSelectedImport(await getRecipeImport(runId));
+  }
+
+  async function approveImport(runId: number) {
+    setIsSaving(true);
+    try {
+      const recipe = await approveRecipeImport(runId);
+      setSelectedRecipeId(recipe.id);
+      await loadMeals(selectedPlanId, selectedGroceryListId, recipe.id);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to approve import");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function rejectImport(runId: number) {
+    setIsSaving(true);
+    try {
+      await rejectRecipeImport(runId);
+      setSelectedImport(null);
+      await loadMeals();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to reject import");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveMealPlan(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSaving(true);
+    try {
+      const plan = await createMealPlan(planForm);
+      setPlanForm({ ...initialPlan, week_start_date: plan.week_start_date });
+      await loadMeals(plan.id, selectedGroceryListId, selectedRecipeId);
+      setView("plan");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to create meal plan");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function runMealPlanGenerator() {
+    setIsSaving(true);
+    try {
+      const plan = await generateMealPlan({
+        week_start_date: generatorForm.week_start_date,
+        breakfasts: generatorForm.breakfasts,
+        lunches: generatorForm.lunches,
+        dinners: generatorForm.dinners,
+        snacks: generatorForm.snacks,
+        high_protein: generatorForm.high_protein,
+        quick_meals: generatorForm.quick_meals,
+        meal_prep_friendly: generatorForm.meal_prep_friendly,
+        vegetarian: generatorForm.vegetarian,
+        max_cooking_time: generatorForm.max_cooking_time ? Number(generatorForm.max_cooking_time) : null,
+        avoid_repeated_recipes: generatorForm.avoid_repeated_recipes,
+      });
+      await loadMeals(plan.id, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to generate meal plan");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function duplicateSelectedPlan() {
+    if (!selectedPlanId) return;
+    setIsSaving(true);
+    try {
+      const plan = await duplicateMealPlan(selectedPlanId);
+      await loadMeals(plan.id, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to duplicate meal plan");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveMealPlanEntry(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedPlanId || !entryForm.recipe_id) {
+      setError("Choose a meal plan and recipe first.");
+      return;
+    }
+    setIsSaving(true);
+    try {
+      await createMealPlanEntry(selectedPlanId, { ...entryForm, meal_plan_id: selectedPlanId });
+      setEntryForm({ ...initialEntry, meal_plan_id: selectedPlanId, date: entryForm.date });
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to add meal");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function patchMealEntry(entryId: number, update: Partial<MealPlanEntry>) {
+    setIsSaving(true);
+    try {
+      await updateMealPlanEntry(entryId, update);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to update meal");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function removeMealEntry(entryId: number) {
+    setIsSaving(true);
+    try {
+      await deleteMealPlanEntry(entryId);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to remove meal");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function generateListFromPlan() {
+    if (!selectedPlanId) return;
+    setIsSaving(true);
+    try {
+      const list = await generateGroceryList({ meal_plan_id: selectedPlanId, remove_pantry_items: removePantryItems });
+      await loadMeals(selectedPlanId, list.id, selectedRecipeId);
+      setView("grocery");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to generate grocery list");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveGroceryItem(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedGroceryListId || !groceryItemForm.ingredient_name.trim()) return;
+    setIsSaving(true);
+    try {
+      await createGroceryListItem(selectedGroceryListId, { ...groceryItemForm, grocery_list_id: selectedGroceryListId });
+      setGroceryItemForm({ ...initialGroceryItem, grocery_list_id: selectedGroceryListId });
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to add grocery item");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function patchGroceryItem(itemId: number, update: Partial<GroceryListItem>) {
+    setIsSaving(true);
+    try {
+      await updateGroceryListItem(itemId, update);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to update grocery item");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function removeGroceryItem(itemId: number) {
+    setIsSaving(true);
+    try {
+      await deleteGroceryListItem(itemId);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to remove grocery item");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function copySelectedGroceryList() {
+    if (!selectedGroceryListId) return;
+    try {
+      const result = await copyGroceryListText(selectedGroceryListId);
+      setCopiedText(result.text);
+      await navigator.clipboard?.writeText(result.text);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to copy grocery list");
+    }
+  }
+
+  async function completeSelectedGroceryList() {
+    if (!selectedGroceryListId) return;
+    setIsSaving(true);
+    try {
+      await markGroceryListCompleted(selectedGroceryListId);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to complete grocery list");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function addLowStockToSelectedList() {
+    if (!selectedGroceryListId) return;
+    setIsSaving(true);
+    try {
+      await addPantryStaplesToGroceryList(selectedGroceryListId);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to add pantry staples");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function savePantry(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!pantryForm.name.trim()) return;
+    setIsSaving(true);
+    try {
+      editingPantryId ? await updatePantryItem(editingPantryId, pantryForm) : await createPantryItem(pantryForm);
+      setPantryForm(initialPantryItem);
+      setEditingPantryId(null);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save pantry item");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function removePantry(pantryId: number) {
+    setIsSaving(true);
+    try {
+      await deletePantryItem(pantryId);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to remove pantry item");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveStore(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!storeForm.name.trim()) return;
+    setIsSaving(true);
+    try {
+      await createGroceryStore(storeForm);
+      setStoreForm(initialStore);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save grocery store");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveShopping(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSaving(true);
+    try {
+      await createShoppingTrip(shoppingForm);
+      setShoppingForm({ ...initialShoppingTrip, grocery_list_id: selectedGroceryListId });
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save shopping trip");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function patchShopping(tripId: number, update: Partial<ShoppingTrip>) {
+    setIsSaving(true);
+    try {
+      await updateShoppingTrip(tripId, update);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to update shopping trip");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function requestShoppingSchedule(tripId: number) {
+    setIsSaving(true);
+    try {
+      await requestShoppingTripSchedule(tripId);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to request shopping schedule");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveMealPrep(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSaving(true);
+    try {
+      await createMealPrepSession(mealPrepForm);
+      setMealPrepForm({ ...initialMealPrep, meal_plan_id: selectedPlanId });
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save meal prep session");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function patchMealPrep(sessionId: number, update: Partial<MealPrepSession>) {
+    setIsSaving(true);
+    try {
+      await updateMealPrepSession(sessionId, update);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to update meal prep");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function requestPrepSchedule(sessionId: number) {
+    setIsSaving(true);
+    try {
+      await requestMealPrepSchedule(sessionId);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to request meal prep schedule");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  return (
+    <section className="grid gap-6">
+      <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h2 className="text-xl font-semibold">Meals</h2>
+            <p className="mt-1 text-sm text-stone-500">Recipes, weekly meal plans, groceries, pantry, shopping, and prep.</p>
+          </div>
+          <form onSubmit={runRecipeImport} className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <label className="sr-only" htmlFor="recipe-import-url">
+              Recipe URL
+            </label>
+            <input
+              id="recipe-import-url"
+              className={`${inputClass} min-w-0 sm:w-80`}
+              value={importUrl}
+              onChange={(event) => setImportUrl(event.target.value)}
+              placeholder="Import recipe URL"
+            />
+            <button type="submit" className={buttonClass} disabled={isSaving}>
+              {isSaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
+              Import
+            </button>
+          </form>
+        </div>
+
+        <nav className="mt-5 flex flex-wrap gap-2">
+          {[
+            ["dashboard", "Dashboard"],
+            ["recipes", "Recipes"],
+            ["plan", "Meal Plan"],
+            ["grocery", "Grocery List"],
+            ["pantry", "Pantry"],
+            ["shopping", "Shopping"],
+            ["imports", "Recipe Imports"],
+            ["prep", "Meal Prep"],
+          ].map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className={`rounded-md px-3 py-2 text-sm font-semibold transition ${
+                view === value ? "bg-cyan-800 text-white" : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
+              }`}
+              onClick={() => setView(value as MealsView)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+      </section>
+
+      {error ? <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div> : null}
+
+      {view === "dashboard" ? (
+        <section className="grid gap-6">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+            <MetricCard label="Planned today" value={String(dashboard?.todays_meals.length ?? 0)} />
+            <MetricCard label="Upcoming meals" value={String(dashboard?.upcoming_planned_meals.length ?? 0)} />
+            <MetricCard label="Grocery list" value={dashboard?.grocery_list_status ?? "none"} />
+            <MetricCard label="Low stock" value={String(dashboard?.pantry_low_stock_count ?? 0)} />
+            <MetricCard label="Shopping" value={dashboard?.shopping_trip_status ?? "none"} />
+            <MetricCard label="Meal prep" value={dashboard?.meal_prep_status ?? "none"} />
+          </div>
+
+          <ModuleInsightsPanel sourceModule="meals" title="Meal Planning Insights" />
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Panel title="Today's Meals">
+              <MealEntryList
+                entries={dashboard?.todays_meals ?? []}
+                recipeName={recipeName}
+                empty="No meals planned today."
+                onStatus={(entry, status) => patchMealEntry(entry.id, { status })}
+              />
+            </Panel>
+            <Panel title="This Week's Meal Plan">
+              <SimpleList
+                empty="No active meal plan yet."
+                rows={(dashboard?.upcoming_planned_meals ?? []).slice(0, 6).map((entry) => ({
+                  key: String(entry.id),
+                  title: `${compactDate(entry.date)} - ${entry.meal_slot.replace("_", " ")}`,
+                  meta: `${recipeName(entry.recipe_id)} - ${entry.servings_planned} serving${entry.servings_planned === 1 ? "" : "s"} - ${entry.status}`,
+                  actionLabel: "Plan",
+                  action: () => {
+                    setView("plan");
+                    if (entry.meal_plan_id) void selectPlan(entry.meal_plan_id);
+                  },
+                }))}
+              />
+            </Panel>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-3">
+            <Panel title="Favorite Recipes">
+              <SimpleList
+                empty="No favorites yet."
+                rows={(dashboard?.favorite_recipes ?? []).map((recipe) => ({
+                  key: String(recipe.id),
+                  title: recipe.title,
+                  meta: `${recipe.meal_type} - ${recipe.total_minutes ?? "?"} min - ${recipe.protein_grams ?? 0}g protein`,
+                  actionLabel: "Open",
+                  action: () => {
+                    setView("recipes");
+                    void selectRecipe(recipe.id);
+                  },
+                }))}
+              />
+            </Panel>
+            <Panel title="Recent Imports">
+              <SimpleList
+                empty="No recipe imports yet."
+                rows={(dashboard?.recent_recipe_imports ?? []).map((run) => ({
+                  key: String(run.id),
+                  title: run.extracted_title ?? run.source_url,
+                  meta: `${run.status} - ${run.detected_site_name ?? "unknown site"}`,
+                  actionLabel: "Review",
+                  action: () => {
+                    setView("imports");
+                    void inspectImport(run.id);
+                  },
+                }))}
+              />
+            </Panel>
+            <Panel title="Recipe Ideas">
+              <div className="rounded-md border border-dashed border-stone-300 bg-stone-50 p-4 text-sm text-stone-600">
+                AI recipe generation will be added later. For now, use manual recipes, favorites, tags, and URL imports.
+              </div>
+            </Panel>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Panel title="Needs Review">
+              <SimpleList
+                empty="No meal items need review."
+                rows={(dashboard?.review_items ?? []).map((item) => ({
+                  key: String(item.id),
+                  title: item.title,
+                  meta: `${item.severity} - ${item.description ?? "review item"}`,
+                }))}
+              />
+            </Panel>
+            <Panel title="Schedule Requests">
+              <SimpleList
+                empty="No meal schedule requests."
+                rows={(dashboard?.schedule_requests ?? []).map((request) => ({
+                  key: String(request.id),
+                  title: request.title,
+                  meta: `${request.status} - ${request.estimated_minutes} min - ${request.preferred_time_of_day ?? "any time"}`,
+                }))}
+              />
+            </Panel>
+          </div>
+        </section>
+      ) : null}
+
+      {view === "recipes" ? (
+        <section className="grid gap-6 xl:grid-cols-[420px_1fr]">
+          <Panel title={editingRecipeId ? "Edit Recipe" : "Manual Recipe"}>
+            <form onSubmit={saveRecipe} className="grid gap-3">
+              <input className={inputClass} placeholder="Recipe title" value={recipeForm.title} onChange={(event) => setRecipeForm({ ...recipeForm, title: event.target.value })} />
+              <textarea className={inputClass} placeholder="Description" value={recipeForm.description ?? ""} onChange={(event) => setRecipeForm({ ...recipeForm, description: event.target.value })} />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <input className={inputClass} type="number" step="0.5" value={recipeForm.servings} onChange={(event) => setRecipeForm({ ...recipeForm, servings: toNumber(event.target.value, 1) })} />
+                <Select value={recipeForm.meal_type} onChange={(value) => setRecipeForm({ ...recipeForm, meal_type: value })} options={mealTypes} />
+                <Select value={recipeForm.difficulty} onChange={(value) => setRecipeForm({ ...recipeForm, difficulty: value })} options={difficultyOptions} />
+                <input className={inputClass} placeholder="Cuisine" value={recipeForm.cuisine ?? ""} onChange={(event) => setRecipeForm({ ...recipeForm, cuisine: event.target.value })} />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <NumberInput label="Prep min" value={recipeForm.prep_minutes} onChange={(value) => setRecipeForm({ ...recipeForm, prep_minutes: value })} />
+                <NumberInput label="Cook min" value={recipeForm.cook_minutes} onChange={(value) => setRecipeForm({ ...recipeForm, cook_minutes: value })} />
+                <NumberInput label="Total min" value={recipeForm.total_minutes} onChange={(value) => setRecipeForm({ ...recipeForm, total_minutes: value })} />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <NumberInput label="Calories" value={recipeForm.calories_per_serving} onChange={(value) => setRecipeForm({ ...recipeForm, calories_per_serving: value })} />
+                <NumberInput label="Protein g" value={recipeForm.protein_grams} onChange={(value) => setRecipeForm({ ...recipeForm, protein_grams: value })} />
+                <NumberInput label="Fiber g" value={recipeForm.fiber_grams} onChange={(value) => setRecipeForm({ ...recipeForm, fiber_grams: value })} />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <NumberInput label="Carbs g" value={recipeForm.carbs_grams} onChange={(value) => setRecipeForm({ ...recipeForm, carbs_grams: value })} />
+                <NumberInput label="Fat g" value={recipeForm.fat_grams} onChange={(value) => setRecipeForm({ ...recipeForm, fat_grams: value })} />
+                <NumberInput label="Sodium mg" value={recipeForm.sodium_mg} onChange={(value) => setRecipeForm({ ...recipeForm, sodium_mg: value })} />
+              </div>
+              <input className={inputClass} placeholder="Source URL" value={recipeForm.source_url ?? ""} onChange={(event) => setRecipeForm({ ...recipeForm, source_url: event.target.value })} />
+              {!editingRecipeId ? (
+                <>
+                  <textarea className={`${inputClass} min-h-28`} placeholder="Ingredients, one per line" value={ingredientLines} onChange={(event) => setIngredientLines(event.target.value)} />
+                  <textarea className={`${inputClass} min-h-28`} placeholder="Instructions, one step per line" value={instructionLines} onChange={(event) => setInstructionLines(event.target.value)} />
+                </>
+              ) : null}
+              <Checkbox label="Favorite" checked={recipeForm.favorite} onChange={(checked) => setRecipeForm({ ...recipeForm, favorite: checked })} />
+              <div className="flex flex-wrap gap-2">
+                <SaveButton isSaving={isSaving} label={editingRecipeId ? "Save recipe" : "Create recipe"} />
+                {editingRecipeId ? (
+                  <button
+                    type="button"
+                    className={secondaryButtonClass}
+                    onClick={() => {
+                      setEditingRecipeId(null);
+                      setRecipeForm(initialRecipe);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                ) : null}
+              </div>
+            </form>
+
+            <form onSubmit={saveTag} className="mt-6 grid gap-3 border-t border-stone-200 pt-5">
+              <h4 className="font-semibold text-slate-900">Tags</h4>
+              <input className={inputClass} placeholder="Tag name" value={tagForm.name} onChange={(event) => setTagForm({ ...tagForm, name: event.target.value })} />
+              <Select value={tagForm.tag_type} onChange={(value) => setTagForm({ ...tagForm, tag_type: value })} options={["diet", "cuisine", "goal", "prep_style", "custom"]} />
+              <button type="submit" className={secondaryButtonClass} disabled={isSaving}>
+                Add tag
+              </button>
+            </form>
+          </Panel>
+
+          <section className="grid gap-6">
+            <Panel title="Recipes">
+              <div className="mb-4 grid gap-3 md:grid-cols-4">
+                <input className={inputClass} placeholder="Search recipes" value={recipeFilters.search} onChange={(event) => setRecipeFilters({ ...recipeFilters, search: event.target.value })} />
+                <select className={inputClass} value={recipeFilters.mealType} onChange={(event) => setRecipeFilters({ ...recipeFilters, mealType: event.target.value })}>
+                  <option value="">All meal types</option>
+                  {mealTypes.map((type) => (
+                    <option key={type} value={type}>
+                      {type.replace("_", " ")}
+                    </option>
+                  ))}
+                </select>
+                <select className={inputClass} value={recipeFilters.tagId} onChange={(event) => setRecipeFilters({ ...recipeFilters, tagId: event.target.value })}>
+                  <option value="">All tags</option>
+                  {tags.map((tag) => (
+                    <option key={tag.id} value={tag.id}>
+                      {tag.name}
+                    </option>
+                  ))}
+                </select>
+                <input className={inputClass} type="number" placeholder="Max minutes" value={recipeFilters.maxTime} onChange={(event) => setRecipeFilters({ ...recipeFilters, maxTime: event.target.value })} />
+              </div>
+              <div className="mb-4 flex flex-wrap gap-3">
+                <Checkbox label="High protein" checked={recipeFilters.highProtein} onChange={(checked) => setRecipeFilters({ ...recipeFilters, highProtein: checked })} />
+                <Checkbox label="High fiber" checked={recipeFilters.highFiber} onChange={(checked) => setRecipeFilters({ ...recipeFilters, highFiber: checked })} />
+                <Checkbox label="Quick meals" checked={recipeFilters.quick} onChange={(checked) => setRecipeFilters({ ...recipeFilters, quick: checked })} />
+                <Checkbox label="Favorites" checked={recipeFilters.favorites} onChange={(checked) => setRecipeFilters({ ...recipeFilters, favorites: checked })} />
+              </div>
+              {filteredRecipes.length === 0 ? (
+                <p className="text-sm text-stone-500">No recipes match these filters.</p>
+              ) : (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {filteredRecipes.map((recipe) => (
+                    <article key={recipe.id} className="rounded-lg border border-stone-200 bg-stone-50 p-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <h3 className="font-semibold text-slate-900">{recipe.title}</h3>
+                          <p className="mt-1 text-sm capitalize text-stone-500">
+                            {recipe.meal_type.replace("_", " ")} - {recipe.total_minutes ?? "?"} min - {recipe.servings} servings
+                          </p>
+                        </div>
+                        <button type="button" className={secondaryButtonClass} onClick={() => void toggleRecipeFavorite(recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, recipe.id))}>
+                          <Heart className={`h-4 w-4 ${recipe.favorite ? "fill-rose-500 text-rose-500" : ""}`} aria-hidden="true" />
+                        </button>
+                      </div>
+                      <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                        <Pill>{recipe.protein_grams ?? 0}g protein</Pill>
+                        <Pill>{recipe.fiber_grams ?? 0}g fiber</Pill>
+                        <Pill>{recipe.calories_per_serving ?? "?"} cal</Pill>
+                        {(recipeDetails[recipe.id]?.tags ?? []).slice(0, 3).map((tag) => (
+                          <Pill key={tag.id}>{tag.name}</Pill>
+                        ))}
+                      </div>
+                      <div className="mt-4 flex flex-wrap gap-2">
+                        <button type="button" className={secondaryButtonClass} onClick={() => void selectRecipe(recipe.id)}>
+                          Open
+                        </button>
+                        <button type="button" className={secondaryButtonClass} onClick={() => beginRecipeEdit(recipe)}>
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className={secondaryButtonClass}
+                          onClick={() => {
+                            setEntryForm({ ...entryForm, recipe_id: recipe.id });
+                            setView("plan");
+                          }}
+                        >
+                          Add to plan
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </Panel>
+
+            {selectedRecipe ? (
+              <RecipeDetailPanel
+                detail={selectedRecipe}
+                tags={tags}
+                tagToAdd={tagToAdd}
+                ingredientDraft={ingredientEdit[selectedRecipe.recipe.id] ?? ""}
+                instructionDraft={instructionEdit[selectedRecipe.recipe.id] ?? ""}
+                onTagChange={setTagToAdd}
+                onAddTag={() => attachTag(selectedRecipe.recipe.id)}
+                onRemoveTag={(tagId) => detachTag(selectedRecipe.recipe.id, tagId)}
+                onIngredientDraft={(value) => setIngredientEdit((current) => ({ ...current, [selectedRecipe.recipe.id]: value }))}
+                onInstructionDraft={(value) => setInstructionEdit((current) => ({ ...current, [selectedRecipe.recipe.id]: value }))}
+                onAddIngredient={() => saveIngredient(selectedRecipe.recipe.id)}
+                onDeleteIngredient={(ingredientId) => deleteRecipeIngredient(ingredientId).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
+                onUpdateIngredient={(ingredientId, ingredientName) => updateRecipeIngredient(ingredientId, { ingredient_name: ingredientName }).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
+                onAddInstruction={() => saveInstruction(selectedRecipe.recipe.id)}
+                onDeleteInstruction={(instructionId) => deleteRecipeInstruction(instructionId).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
+                onUpdateInstruction={(instructionId, instructionText) => updateRecipeInstruction(instructionId, { instruction_text: instructionText }).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipe.recipe.id))}
+                onDeleteRecipe={() => deleteRecipe(selectedRecipe.recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, null))}
+              />
+            ) : null}
+          </section>
+        </section>
+      ) : null}
+
+      {view === "plan" ? (
+        <section className="grid gap-6">
+          <div className="grid gap-6 xl:grid-cols-3">
+            <Panel title="Create Meal Plan">
+              <form onSubmit={saveMealPlan} className="grid gap-3">
+                <input className={inputClass} type="date" value={planForm.week_start_date} onChange={(event) => setPlanForm({ ...planForm, week_start_date: event.target.value })} />
+                <input className={inputClass} value={planForm.name} onChange={(event) => setPlanForm({ ...planForm, name: event.target.value })} />
+                <Select value={planForm.status} onChange={(value) => setPlanForm({ ...planForm, status: value })} options={["draft", "active", "completed", "archived"]} />
+                <textarea className={inputClass} placeholder="Notes" value={planForm.notes ?? ""} onChange={(event) => setPlanForm({ ...planForm, notes: event.target.value })} />
+                <SaveButton isSaving={isSaving} label="Create plan" />
+              </form>
+            </Panel>
+
+            <Panel title="Generate Meal Plan">
+              <div className="grid gap-3">
+                <input className={inputClass} type="date" value={generatorForm.week_start_date} onChange={(event) => setGeneratorForm({ ...generatorForm, week_start_date: event.target.value })} />
+                <div className="grid grid-cols-2 gap-3">
+                  <NumberInput label="Breakfasts" value={generatorForm.breakfasts} onChange={(value) => setGeneratorForm({ ...generatorForm, breakfasts: value ?? 0 })} />
+                  <NumberInput label="Lunches" value={generatorForm.lunches} onChange={(value) => setGeneratorForm({ ...generatorForm, lunches: value ?? 0 })} />
+                  <NumberInput label="Dinners" value={generatorForm.dinners} onChange={(value) => setGeneratorForm({ ...generatorForm, dinners: value ?? 0 })} />
+                  <NumberInput label="Snacks" value={generatorForm.snacks} onChange={(value) => setGeneratorForm({ ...generatorForm, snacks: value ?? 0 })} />
+                </div>
+                <input className={inputClass} type="number" placeholder="Max cooking minutes" value={generatorForm.max_cooking_time} onChange={(event) => setGeneratorForm({ ...generatorForm, max_cooking_time: event.target.value })} />
+                <Checkbox label="High protein" checked={generatorForm.high_protein} onChange={(checked) => setGeneratorForm({ ...generatorForm, high_protein: checked })} />
+                <Checkbox label="Quick meals" checked={generatorForm.quick_meals} onChange={(checked) => setGeneratorForm({ ...generatorForm, quick_meals: checked })} />
+                <Checkbox label="Meal prep friendly" checked={generatorForm.meal_prep_friendly} onChange={(checked) => setGeneratorForm({ ...generatorForm, meal_prep_friendly: checked })} />
+                <Checkbox label="Vegetarian" checked={generatorForm.vegetarian} onChange={(checked) => setGeneratorForm({ ...generatorForm, vegetarian: checked })} />
+                <button type="button" className={buttonClass} onClick={runMealPlanGenerator} disabled={isSaving}>
+                  Generate Meal Plan
+                </button>
+              </div>
+            </Panel>
+
+            <Panel title="Add Meal">
+              <form onSubmit={saveMealPlanEntry} className="grid gap-3">
+                <select
+                  className={inputClass}
+                  value={selectedPlanId ?? ""}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (value) {
+                      void selectPlan(Number(value));
+                    } else {
+                      setSelectedPlanId(null);
+                      setSelectedPlan(null);
+                    }
+                  }}
+                >
+                  <option value="">Choose plan</option>
+                  {mealPlans.map((plan) => (
+                    <option key={plan.id} value={plan.id}>
+                      {plan.name} - {plan.week_start_date}
+                    </option>
+                  ))}
+                </select>
+                <select className={inputClass} value={entryForm.recipe_id || ""} onChange={(event) => setEntryForm({ ...entryForm, recipe_id: Number(event.target.value) })}>
+                  <option value="">Choose recipe</option>
+                  {recipes.map((recipe) => (
+                    <option key={recipe.id} value={recipe.id}>
+                      {recipe.title}
+                    </option>
+                  ))}
+                </select>
+                <input className={inputClass} type="date" value={entryForm.date} onChange={(event) => setEntryForm({ ...entryForm, date: event.target.value })} />
+                <Select value={entryForm.meal_slot} onChange={(value) => setEntryForm({ ...entryForm, meal_slot: value })} options={mealSlots} />
+                <NumberInput label="Servings" value={entryForm.servings_planned} onChange={(value) => setEntryForm({ ...entryForm, servings_planned: value ?? 1 })} />
+                <Checkbox label="Leftovers expected" checked={entryForm.leftovers_expected} onChange={(checked) => setEntryForm({ ...entryForm, leftovers_expected: checked })} />
+                <SaveButton isSaving={isSaving} label="Add meal" />
+              </form>
+            </Panel>
+          </div>
+
+          <Panel title={selectedPlan ? selectedPlan.meal_plan.name : "Weekly Calendar"}>
+            <div className="mb-4 flex flex-wrap gap-2">
+              <button type="button" className={secondaryButtonClass} onClick={duplicateSelectedPlan} disabled={!selectedPlanId || isSaving}>
+                Duplicate Last Week
+              </button>
+              <button type="button" className={buttonClass} onClick={generateListFromPlan} disabled={!selectedPlanId || isSaving}>
+                <ShoppingBasket className="h-4 w-4" aria-hidden="true" />
+                Generate Grocery List
+              </button>
+              <Checkbox label="Remove pantry items" checked={removePantryItems} onChange={setRemovePantryItems} />
+            </div>
+            <div className="grid gap-4 xl:grid-cols-7">
+              {weekDays.map((day) => (
+                <article key={day} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                  <h3 className="mb-3 text-sm font-semibold text-slate-900">{compactDate(day)}</h3>
+                  <div className="grid gap-2">
+                    {mealSlots.map((slot) => {
+                      const slotEntries = (entriesByDate[day] ?? []).filter((entry) => entry.meal_slot === slot);
+                      return (
+                        <div key={slot} className="rounded-md border border-stone-200 bg-white p-2">
+                          <p className="mb-2 text-xs font-semibold capitalize text-stone-500">{slot.replace("_", " ")}</p>
+                          {slotEntries.length === 0 ? <p className="text-xs text-stone-400">Open</p> : null}
+                          {slotEntries.map((entry) => (
+                            <div key={entry.id} className="mb-2 rounded-md bg-stone-50 p-2 text-sm last:mb-0">
+                              <p className="font-medium text-slate-900">{recipeName(entry.recipe_id)}</p>
+                              <p className="mt-1 text-xs text-stone-500">{entry.status} - {entry.servings_planned} serving{entry.servings_planned === 1 ? "" : "s"}</p>
+                              <div className="mt-2 flex flex-wrap gap-1">
+                                {["cooked", "skipped", "moved"].map((status) => (
+                                  <button key={status} type="button" className="rounded border border-stone-300 px-2 py-1 text-xs capitalize" onClick={() => patchMealEntry(entry.id, { status })}>
+                                    {status}
+                                  </button>
+                                ))}
+                                <button type="button" className="rounded border border-stone-300 px-2 py-1 text-xs" onClick={() => removeMealEntry(entry.id)}>
+                                  Remove
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </article>
+              ))}
+            </div>
+          </Panel>
+        </section>
+      ) : null}
+
+      {view === "grocery" ? (
+        <section className="grid gap-6 lg:grid-cols-[360px_1fr]">
+          <Panel title="Grocery List Controls">
+            <div className="grid gap-3">
+              <select
+                className={inputClass}
+                value={selectedGroceryListId ?? ""}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value) {
+                    void selectGroceryList(Number(value));
+                  } else {
+                    setSelectedGroceryListId(null);
+                    setSelectedGroceryList(null);
+                  }
+                }}
+              >
+                <option value="">Choose grocery list</option>
+                {groceryLists.map((list) => (
+                  <option key={list.id} value={list.id}>
+                    {list.name} - {list.week_start_date}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className={buttonClass} onClick={generateListFromPlan} disabled={!selectedPlanId || isSaving}>
+                Generate From Meal Plan
+              </button>
+              <button type="button" className={secondaryButtonClass} onClick={addLowStockToSelectedList} disabled={!selectedGroceryListId || isSaving}>
+                Add Low-Stock Staples
+              </button>
+              <button type="button" className={secondaryButtonClass} onClick={copySelectedGroceryList} disabled={!selectedGroceryListId}>
+                <Copy className="h-4 w-4" aria-hidden="true" />
+                Copy as Text
+              </button>
+              <button type="button" className={secondaryButtonClass} onClick={completeSelectedGroceryList} disabled={!selectedGroceryListId || isSaving}>
+                Mark Shopping Complete
+              </button>
+              {copiedText ? <textarea className={`${inputClass} min-h-36`} readOnly value={copiedText} /> : null}
+            </div>
+          </Panel>
+
+          <section className="grid gap-6">
+            <Panel title={selectedGroceryList ? selectedGroceryList.grocery_list.name : "Grocery List"}>
+              <div className="sticky top-2 z-10 mb-4 rounded-lg border border-cyan-100 bg-white/95 p-3 shadow-sm backdrop-blur">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="font-semibold text-slate-950">
+                      {groceryProgress.checked}/{groceryProgress.total} checked
+                    </p>
+                    <div className="mt-2 h-2 overflow-hidden rounded-full bg-stone-100">
+                      <div
+                        className="h-full rounded-full bg-cyan-700"
+                        style={{ width: groceryProgress.total ? `${Math.round((groceryProgress.checked / groceryProgress.total) * 100)}%` : "0%" }}
+                      />
+                    </div>
+                  </div>
+                  <button type="button" className={secondaryButtonClass} onClick={() => setHideCheckedGroceryItems((current) => !current)}>
+                    {hideCheckedGroceryItems ? "Show checked" : "Hide checked"}
+                  </button>
+                </div>
+              </div>
+              <form onSubmit={saveGroceryItem} className="mb-5 grid gap-3 md:grid-cols-5">
+                <input className={`${inputClass} md:col-span-2`} placeholder="Item" value={groceryItemForm.ingredient_name} onChange={(event) => setGroceryItemForm({ ...groceryItemForm, ingredient_name: event.target.value })} />
+                <input className={inputClass} type="number" step="0.01" placeholder="Qty" value={groceryItemForm.quantity ?? ""} onChange={(event) => setGroceryItemForm({ ...groceryItemForm, quantity: asNullableNumber(event.target.value) })} />
+                <input className={inputClass} placeholder="Unit" value={groceryItemForm.unit ?? ""} onChange={(event) => setGroceryItemForm({ ...groceryItemForm, unit: event.target.value })} />
+                <button type="submit" className={buttonClass} disabled={!selectedGroceryListId || isSaving}>
+                  Add
+                </button>
+              </form>
+              {Object.keys(groceryItemsByCategory).length === 0 ? (
+                <p className="text-sm text-stone-500">No grocery items yet.</p>
+              ) : (
+                <div className="grid gap-5">
+                  {Object.entries(groceryItemsByCategory).map(([category, items]) => (
+                    <div key={category}>
+                      <h3 className="mb-2 font-semibold text-slate-900">{category}</h3>
+                      <div className="grid gap-2">
+                        {items.map((item) => (
+                          <div key={item.id} className="flex min-h-16 flex-col gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+                            <label className="flex min-w-0 items-start gap-3 text-base">
+                              <input type="checkbox" checked={item.checked} onChange={(event) => void patchGroceryItem(item.id, { checked: event.target.checked })} className="mt-0.5 h-6 w-6 rounded border-stone-300 text-cyan-800" />
+                              <span className={item.checked ? "text-stone-400 line-through" : "text-slate-900"}>
+                                <span className="font-medium">{item.ingredient_name}</span>
+                                <span className="ml-2 text-stone-500">{maybePlural(item.quantity, item.unit)}</span>
+                                {item.already_in_pantry ? <span className="ml-2 text-emerald-700">pantry</span> : null}
+                              </span>
+                            </label>
+                            <button type="button" className={secondaryButtonClass} onClick={() => removeGroceryItem(item.id)}>
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Panel>
+          </section>
+        </section>
+      ) : null}
+
+      {view === "pantry" ? (
+        <section className="grid gap-6 lg:grid-cols-[360px_1fr]">
+          <Panel title={editingPantryId ? "Edit Pantry Item" : "Add Pantry Item"}>
+            <form onSubmit={savePantry} className="grid gap-3">
+              <input className={inputClass} placeholder="Item name" value={pantryForm.name} onChange={(event) => setPantryForm({ ...pantryForm, name: event.target.value })} />
+              <div className="grid grid-cols-2 gap-3">
+                <input className={inputClass} type="number" step="0.01" placeholder="Quantity" value={pantryForm.quantity ?? ""} onChange={(event) => setPantryForm({ ...pantryForm, quantity: asNullableNumber(event.target.value) })} />
+                <input className={inputClass} placeholder="Unit" value={pantryForm.unit ?? ""} onChange={(event) => setPantryForm({ ...pantryForm, unit: event.target.value })} />
+              </div>
+              <select className={inputClass} value={pantryForm.grocery_category} onChange={(event) => setPantryForm({ ...pantryForm, grocery_category: event.target.value })}>
+                {categories.map((category) => (
+                  <option key={category} value={category}>
+                    {category}
+                  </option>
+                ))}
+              </select>
+              <input className={inputClass} type="date" value={pantryForm.expiration_date ?? ""} onChange={(event) => setPantryForm({ ...pantryForm, expiration_date: event.target.value || null })} />
+              <input className={inputClass} type="number" step="0.01" placeholder="Low-stock threshold" value={pantryForm.low_stock_threshold ?? ""} onChange={(event) => setPantryForm({ ...pantryForm, low_stock_threshold: asNullableNumber(event.target.value) })} />
+              <Checkbox label="Staple" checked={pantryForm.staple} onChange={(checked) => setPantryForm({ ...pantryForm, staple: checked })} />
+              <SaveButton isSaving={isSaving} label={editingPantryId ? "Save pantry item" : "Add pantry item"} />
+            </form>
+          </Panel>
+          <Panel title="Pantry">
+            <div className="mb-4 flex flex-wrap gap-2">
+              {["all", "staples", "low", "expiring"].map((filter) => (
+                <button key={filter} type="button" className={pantryFilter === filter ? buttonClass : secondaryButtonClass} onClick={() => setPantryFilter(filter)}>
+                  {filter === "low" ? "Low stock" : filter}
+                </button>
+              ))}
+            </div>
+            <SimpleList
+              empty="No pantry items yet."
+              rows={filteredPantry.map((item) => ({
+                key: String(item.id),
+                title: item.name,
+                meta: `${maybePlural(item.quantity, item.unit)} - ${item.grocery_category}${item.expiration_date ? ` - expires ${formatDate(item.expiration_date)}` : ""}${item.staple ? " - staple" : ""}`,
+                actionLabel: "Edit",
+                action: () => {
+                  setEditingPantryId(item.id);
+                  const { id, created_at, updated_at, ...editable } = item;
+                  void id;
+                  void created_at;
+                  void updated_at;
+                  setPantryForm(editable);
+                },
+                secondaryActionLabel: "Remove",
+                secondaryAction: () => removePantry(item.id),
+              }))}
+            />
+          </Panel>
+        </section>
+      ) : null}
+
+      {view === "shopping" ? (
+        <section className="grid gap-6 lg:grid-cols-[380px_1fr]">
+          <div className="grid gap-6">
+            <Panel title="Create Shopping Trip">
+              <form onSubmit={saveShopping} className="grid gap-3">
+                <select className={inputClass} value={shoppingForm.grocery_list_id ?? ""} onChange={(event) => setShoppingForm({ ...shoppingForm, grocery_list_id: asNullableNumber(event.target.value) })}>
+                  <option value="">No grocery list</option>
+                  {groceryLists.map((list) => (
+                    <option key={list.id} value={list.id}>
+                      {list.name}
+                    </option>
+                  ))}
+                </select>
+                <select className={inputClass} value={shoppingForm.store_id ?? ""} onChange={(event) => setShoppingForm({ ...shoppingForm, store_id: asNullableNumber(event.target.value) })}>
+                  <option value="">No store</option>
+                  {stores.map((store) => (
+                    <option key={store.id} value={store.id}>
+                      {store.name}
+                    </option>
+                  ))}
+                </select>
+                <input className={inputClass} type="date" value={shoppingForm.planned_date} onChange={(event) => setShoppingForm({ ...shoppingForm, planned_date: event.target.value })} />
+                <div className="grid grid-cols-2 gap-3">
+                  <input className={inputClass} type="time" value={shoppingForm.planned_start_time ?? ""} onChange={(event) => setShoppingForm({ ...shoppingForm, planned_start_time: event.target.value || null })} />
+                  <input className={inputClass} type="time" value={shoppingForm.planned_end_time ?? ""} onChange={(event) => setShoppingForm({ ...shoppingForm, planned_end_time: event.target.value || null })} />
+                </div>
+                <textarea className={inputClass} placeholder="Notes" value={shoppingForm.notes ?? ""} onChange={(event) => setShoppingForm({ ...shoppingForm, notes: event.target.value })} />
+                <SaveButton isSaving={isSaving} label="Schedule shopping" />
+              </form>
+            </Panel>
+
+            <Panel title="Grocery Store">
+              <form onSubmit={saveStore} className="grid gap-3">
+                <input className={inputClass} placeholder="Store name" value={storeForm.name} onChange={(event) => setStoreForm({ ...storeForm, name: event.target.value })} />
+                <input className={inputClass} placeholder="Address" value={storeForm.address ?? ""} onChange={(event) => setStoreForm({ ...storeForm, address: event.target.value })} />
+                <Checkbox label="Preferred store" checked={storeForm.preferred} onChange={(checked) => setStoreForm({ ...storeForm, preferred: checked })} />
+                <button type="submit" className={secondaryButtonClass} disabled={isSaving}>
+                  Add store
+                </button>
+              </form>
+            </Panel>
+          </div>
+
+          <Panel title="Upcoming Shopping Trips">
+            <SimpleList
+              empty="No shopping trips scheduled."
+              rows={shoppingTrips.map((trip) => ({
+                key: String(trip.id),
+                title: `${compactDate(trip.planned_date)} - ${trip.planned_start_time ?? ""}`,
+                meta: `${groceryListName(trip.grocery_list_id)} - ${storeName(trip.store_id)} - ${trip.status}${trip.planner_time_block_id ? " - scheduled" : trip.schedule_request_id ? " - schedule requested" : ""}`,
+                actionLabel: trip.status === "completed" ? "Completed" : "Complete",
+                action: () => (trip.status === "completed" ? undefined : completeShoppingTrip(trip.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId))),
+                secondaryActionLabel: trip.planner_time_block_id ? "Scheduled" : trip.schedule_request_id ? "Requested" : "Request schedule",
+                secondaryAction: () => requestShoppingSchedule(trip.id),
+              }))}
+            />
+          </Panel>
+        </section>
+      ) : null}
+
+      {view === "imports" ? (
+        <section className="grid gap-6 lg:grid-cols-[420px_1fr]">
+          <Panel title="Import Recipe URL">
+            <form onSubmit={runRecipeImport} className="grid gap-3">
+              <input className={inputClass} placeholder="https://example.com/recipe" value={importUrl} onChange={(event) => setImportUrl(event.target.value)} />
+              <button type="submit" className={buttonClass} disabled={isSaving}>
+                Import URL
+              </button>
+            </form>
+            <div className="mt-5 rounded-md border border-stone-200 bg-stone-50 p-4 text-sm text-stone-600">
+              The importer fetches one URL, looks for schema.org Recipe JSON-LD, stores the source URL, and sends low-confidence parses to review. It does not crawl, bypass login, bypass paywalls, or use AI.
+            </div>
+          </Panel>
+
+          <Panel title="Recipe Imports">
+            <SimpleList
+              empty="No recipe imports yet."
+              rows={imports.map((run) => ({
+                key: String(run.id),
+                title: run.extracted_title ?? run.source_url,
+                meta: `${run.status} - ${run.detected_site_name ?? "unknown"}${run.error_message ? ` - ${run.error_message}` : ""}`,
+                actionLabel: "Open",
+                action: () => inspectImport(run.id),
+              }))}
+            />
+          </Panel>
+
+          {selectedImport ? (
+            <Panel title="Import Review">
+              <div className="grid gap-3 text-sm">
+                <StatusLine label="URL" value={selectedImport.run.source_url} />
+                <StatusLine label="Status" value={selectedImport.run.status} />
+                <StatusLine label="Site" value={selectedImport.run.detected_site_name ?? "unknown"} />
+                <StatusLine label="Title" value={selectedImport.run.extracted_title ?? selectedImport.raw?.parsed_title ?? "unknown"} />
+                {selectedImport.run.error_message ? <StatusLine label="Error" value={selectedImport.run.error_message} /> : null}
+                {selectedImport.raw?.parsed_ingredients_json ? <JsonPreview title="Parsed ingredients" value={selectedImport.raw.parsed_ingredients_json} /> : null}
+                {selectedImport.raw?.parsed_instructions_json ? <JsonPreview title="Parsed instructions" value={selectedImport.raw.parsed_instructions_json} /> : null}
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className={buttonClass} onClick={() => approveImport(selectedImport.run.id)} disabled={isSaving || selectedImport.run.status === "imported"}>
+                    Approve
+                  </button>
+                  <button type="button" className={secondaryButtonClass} onClick={() => rejectImport(selectedImport.run.id)} disabled={isSaving}>
+                    Reject
+                  </button>
+                </div>
+              </div>
+            </Panel>
+          ) : null}
+        </section>
+      ) : null}
+
+      {view === "prep" ? (
+        <section className="grid gap-6 lg:grid-cols-[380px_1fr]">
+          <Panel title="Schedule Meal Prep">
+            <form onSubmit={saveMealPrep} className="grid gap-3">
+              <select className={inputClass} value={mealPrepForm.meal_plan_id ?? ""} onChange={(event) => setMealPrepForm({ ...mealPrepForm, meal_plan_id: asNullableNumber(event.target.value) })}>
+                <option value="">No meal plan</option>
+                {mealPlans.map((plan) => (
+                  <option key={plan.id} value={plan.id}>
+                    {plan.name}
+                  </option>
+                ))}
+              </select>
+              <input className={inputClass} type="date" value={mealPrepForm.planned_date} onChange={(event) => setMealPrepForm({ ...mealPrepForm, planned_date: event.target.value })} />
+              <div className="grid grid-cols-2 gap-3">
+                <input className={inputClass} type="time" value={mealPrepForm.planned_start_time ?? ""} onChange={(event) => setMealPrepForm({ ...mealPrepForm, planned_start_time: event.target.value || null })} />
+                <input className={inputClass} type="time" value={mealPrepForm.planned_end_time ?? ""} onChange={(event) => setMealPrepForm({ ...mealPrepForm, planned_end_time: event.target.value || null })} />
+              </div>
+              <textarea className={inputClass} placeholder="Recipe ids or prep notes" value={mealPrepForm.recipes_to_prep} onChange={(event) => setMealPrepForm({ ...mealPrepForm, recipes_to_prep: event.target.value })} />
+              <textarea className={inputClass} placeholder="Notes" value={mealPrepForm.notes ?? ""} onChange={(event) => setMealPrepForm({ ...mealPrepForm, notes: event.target.value })} />
+              <SaveButton isSaving={isSaving} label="Schedule meal prep" />
+            </form>
+          </Panel>
+
+          <Panel title="Meal Prep Sessions">
+            <SimpleList
+              empty="No meal prep sessions scheduled."
+              rows={mealPrepSessions.map((session) => ({
+                key: String(session.id),
+                title: `${compactDate(session.planned_date)} - ${session.planned_start_time ?? ""}`,
+                meta: `${mealPlans.find((plan) => plan.id === session.meal_plan_id)?.name ?? "No meal plan"} - ${session.status}${session.planner_time_block_id ? " - scheduled" : session.schedule_request_id ? " - schedule requested" : ""}`,
+                actionLabel: session.status === "completed" ? "Completed" : "Complete",
+                action: () => (session.status === "completed" ? undefined : completeMealPrepSession(session.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId))),
+                secondaryActionLabel: session.planner_time_block_id ? "Scheduled" : session.schedule_request_id ? "Requested" : "Request schedule",
+                secondaryAction: () => requestPrepSchedule(session.id),
+              }))}
+            />
+          </Panel>
+        </section>
+      ) : null}
+
+      {isLoading ? (
+        <div className="inline-flex items-center gap-2 text-sm text-stone-500">
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          Loading meals data
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function RecipeDetailPanel({
+  detail,
+  tags,
+  tagToAdd,
+  ingredientDraft,
+  instructionDraft,
+  onTagChange,
+  onAddTag,
+  onRemoveTag,
+  onIngredientDraft,
+  onInstructionDraft,
+  onAddIngredient,
+  onDeleteIngredient,
+  onUpdateIngredient,
+  onAddInstruction,
+  onDeleteInstruction,
+  onUpdateInstruction,
+  onDeleteRecipe,
+}: {
+  detail: RecipeDetail;
+  tags: RecipeTag[];
+  tagToAdd: string;
+  ingredientDraft: string;
+  instructionDraft: string;
+  onTagChange: (value: string) => void;
+  onAddTag: () => void;
+  onRemoveTag: (tagId: number) => void;
+  onIngredientDraft: (value: string) => void;
+  onInstructionDraft: (value: string) => void;
+  onAddIngredient: () => void;
+  onDeleteIngredient: (ingredientId: number) => void;
+  onUpdateIngredient: (ingredientId: number, ingredientName: string) => void;
+  onAddInstruction: () => void;
+  onDeleteInstruction: (instructionId: number) => void;
+  onUpdateInstruction: (instructionId: number, instructionText: string) => void;
+  onDeleteRecipe: () => void;
+}) {
+  const recipe = detail.recipe;
+  return (
+    <Panel title="Recipe Detail">
+      <div className="grid gap-5">
+        <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+          <div>
+            <h3 className="text-xl font-semibold text-slate-900">{recipe.title}</h3>
+            <p className="mt-1 text-sm capitalize text-stone-500">
+              {recipe.meal_type.replace("_", " ")} - {recipe.servings} servings - {recipe.total_minutes ?? "?"} min
+            </p>
+            {recipe.source_url ? (
+              <a className="mt-2 inline-block text-sm font-semibold text-cyan-800 hover:text-cyan-900" href={recipe.source_url} target="_blank" rel="noreferrer">
+                Original recipe
+              </a>
+            ) : null}
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-sm">
+            <MetricCard label="Calories" value={String(recipe.calories_per_serving ?? "?")} />
+            <MetricCard label="Protein" value={`${recipe.protein_grams ?? 0}g`} />
+            <MetricCard label="Fiber" value={`${recipe.fiber_grams ?? 0}g`} />
+          </div>
+        </div>
+
+        {recipe.image_url ? <img src={recipe.image_url} alt="" className="max-h-80 w-full rounded-lg object-cover" /> : null}
+
+        <div className="flex flex-wrap gap-2">
+          {detail.tags.map((tag) => (
+            <button key={tag.id} type="button" className="rounded-full bg-stone-100 px-3 py-1 text-sm font-medium text-slate-700 ring-1 ring-stone-200" onClick={() => onRemoveTag(tag.id)}>
+              {tag.name}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <select className={inputClass} value={tagToAdd} onChange={(event) => onTagChange(event.target.value)}>
+            <option value="">Add tag</option>
+            {tags.map((tag) => (
+              <option key={tag.id} value={tag.id}>
+                {tag.name}
+              </option>
+            ))}
+          </select>
+          <button type="button" className={secondaryButtonClass} onClick={onAddTag}>
+            Add tag
+          </button>
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div>
+            <h4 className="mb-3 font-semibold text-slate-900">Ingredients</h4>
+            <div className="grid gap-2">
+              {detail.ingredients.map((ingredient) => (
+                <EditableRow
+                  key={ingredient.id}
+                  value={ingredient.ingredient_name}
+                  meta={`${maybePlural(ingredient.quantity, ingredient.unit)} - ${ingredient.grocery_category}`}
+                  onSave={(value) => onUpdateIngredient(ingredient.id, value)}
+                  onDelete={() => onDeleteIngredient(ingredient.id)}
+                />
+              ))}
+            </div>
+            <div className="mt-3 flex gap-2">
+              <input className={inputClass} value={ingredientDraft} onChange={(event) => onIngredientDraft(event.target.value)} placeholder="Add ingredient" />
+              <button type="button" className={secondaryButtonClass} onClick={onAddIngredient}>
+                Add
+              </button>
+            </div>
+          </div>
+          <div>
+            <h4 className="mb-3 font-semibold text-slate-900">Instructions</h4>
+            <div className="grid gap-2">
+              {detail.instructions.map((instruction) => (
+                <EditableRow
+                  key={instruction.id}
+                  value={instruction.instruction_text}
+                  meta={`Step ${instruction.step_number}`}
+                  onSave={(value) => onUpdateInstruction(instruction.id, value)}
+                  onDelete={() => onDeleteInstruction(instruction.id)}
+                />
+              ))}
+            </div>
+            <div className="mt-3 flex gap-2">
+              <input className={inputClass} value={instructionDraft} onChange={(event) => onInstructionDraft(event.target.value)} placeholder="Add instruction" />
+              <button type="button" className={secondaryButtonClass} onClick={onAddInstruction}>
+                Add
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <button type="button" className="inline-flex min-h-10 w-fit items-center gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800 transition hover:bg-rose-100" onClick={onDeleteRecipe}>
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
+          Archive recipe
+        </button>
+      </div>
+    </Panel>
+  );
+}
+
+function MealEntryList({
+  entries,
+  recipeName,
+  empty,
+  onStatus,
+}: {
+  entries: MealPlanEntry[];
+  recipeName: (recipeId: number) => string;
+  empty: string;
+  onStatus: (entry: MealPlanEntry, status: string) => void;
+}) {
+  if (entries.length === 0) return <p className="text-sm text-stone-500">{empty}</p>;
+  return (
+    <div className="grid gap-3">
+      {entries.map((entry) => (
+        <div key={entry.id} className="rounded-md border border-stone-200 bg-stone-50 px-3 py-2">
+          <p className="font-medium text-slate-900">{recipeName(entry.recipe_id)}</p>
+          <p className="mt-1 text-sm capitalize text-stone-500">
+            {entry.meal_slot.replace("_", " ")} - {entry.status}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-1">
+            {["cooked", "skipped", "moved"].map((status) => (
+              <button key={status} type="button" className="rounded border border-stone-300 bg-white px-2 py-1 text-xs capitalize" onClick={() => onStatus(entry, status)}>
+                {status}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function EditableRow({ value, meta, onSave, onDelete }: { value: string; meta: string; onSave: (value: string) => void; onDelete: () => void }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  return (
+    <div className="rounded-md border border-stone-200 bg-stone-50 p-3">
+      <input className={`${inputClass} w-full bg-white`} value={draft} onChange={(event) => setDraft(event.target.value)} />
+      <p className="mt-1 text-xs text-stone-500">{meta}</p>
+      <div className="mt-2 flex gap-2">
+        <button type="button" className={secondaryButtonClass} onClick={() => onSave(draft)}>
+          Save
+        </button>
+        <button type="button" className={secondaryButtonClass} onClick={onDelete}>
+          Remove
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Panel({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+      <h3 className="mb-4 text-lg font-semibold text-slate-900">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function MetricCard({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg border border-stone-200 bg-white px-4 py-3 shadow-sm">
+      <p className="text-sm text-stone-500">{label}</p>
+      <p className="mt-1 text-xl font-semibold text-slate-900">{value}</p>
+    </div>
+  );
+}
+
+function SimpleList({
+  empty,
+  rows,
+}: {
+  empty: string;
+  rows: Array<{
+    key: string;
+    title: string;
+    meta: string;
+    actionLabel?: string;
+    action?: () => void;
+    secondaryActionLabel?: string;
+    secondaryAction?: () => void;
+  }>;
+}) {
+  if (rows.length === 0) return <p className="text-sm text-stone-500">{empty}</p>;
+  return (
+    <div className="grid gap-3">
+      {rows.map((row) => (
+        <div key={row.key} className="flex flex-col gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
+            <p className="font-medium text-slate-900">{row.title}</p>
+            <p className="mt-1 text-sm text-stone-500">{row.meta}</p>
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            {row.action ? (
+              <button type="button" className={secondaryButtonClass} onClick={row.action}>
+                {row.actionLabel ?? "Open"}
+              </button>
+            ) : null}
+            {row.secondaryAction ? (
+              <button type="button" className={secondaryButtonClass} onClick={row.secondaryAction}>
+                {row.secondaryActionLabel ?? "More"}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Select({ value, options, onChange }: { value: string; options: string[]; onChange: (value: string) => void }) {
+  return (
+    <select className={inputClass} value={value} onChange={(event) => onChange(event.target.value)}>
+      {options.map((option) => (
+        <option key={option} value={option}>
+          {option.replace("_", " ")}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function Checkbox({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="h-4 w-4 rounded border-stone-300 text-cyan-800 focus:ring-cyan-700" />
+      {label}
+    </label>
+  );
+}
+
+function NumberInput({ label, value, onChange }: { label: string; value: number | null; onChange: (value: number | null) => void }) {
+  return (
+    <label className="grid gap-1 text-sm font-medium text-slate-700">
+      {label}
+      <input className={inputClass} type="number" step="0.01" value={value ?? ""} onChange={(event) => onChange(asNullableNumber(event.target.value))} />
+    </label>
+  );
+}
+
+function SaveButton({ isSaving, label }: { isSaving: boolean; label: string }) {
+  return (
+    <button type="submit" className={buttonClass} disabled={isSaving}>
+      {isSaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
+      {label}
+    </button>
+  );
+}
+
+function Pill({ children }: { children: ReactNode }) {
+  return <span className="rounded-full bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-stone-200">{children}</span>;
+}
+
+function StatusLine({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-md border border-stone-200 bg-stone-50 px-3 py-2">
+      <p className="text-xs font-semibold text-stone-500">{label}</p>
+      <p className="mt-1 break-words text-slate-900">{value}</p>
+    </div>
+  );
+}
+
+function JsonPreview({ title, value }: { title: string; value: string }) {
+  let preview = value;
+  try {
+    preview = JSON.stringify(JSON.parse(value), null, 2);
+  } catch {
+    preview = value;
+  }
+  return (
+    <div>
+      <h4 className="mb-2 font-semibold text-slate-900">{title}</h4>
+      <pre className="max-h-64 overflow-auto rounded-md border border-stone-200 bg-stone-50 p-3 text-xs text-slate-700">{preview}</pre>
+    </div>
+  );
+}

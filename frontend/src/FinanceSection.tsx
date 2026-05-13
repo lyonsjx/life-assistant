@@ -1,0 +1,1688 @@
+import { useEffect, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+import { Loader2, Plus } from "lucide-react";
+
+import {
+  approveFinancialStatement,
+  approveImportedTransactionRaw,
+  approveStatementTransactionRaw,
+  applyTransactionImportRule,
+  bulkApproveImportedTransactionRows,
+  bulkExcludeImportedTransactionRows,
+  cleanupFinanceImports,
+  createAccountImportAlias,
+  createBill,
+  createBudget,
+  createDebt,
+  createFinanceTransaction,
+  createFinancialAccount,
+  createSavingsGoal,
+  createTransactionImportRule,
+  createTransactionCategory,
+  excludeImportedTransactionRaw,
+  excludeStatementTransactionRaw,
+  getBills,
+  getBudgets,
+  getAccountImportAliases,
+  getDebts,
+  getFinanceImportReviewRows,
+  getFinanceImportRunRows,
+  getFinanceImportRuns,
+  getFinanceImportSettings,
+  getFinanceImportStatus,
+  getFinanceDashboard,
+  getFinanceTransactions,
+  getFinancialAccounts,
+  getFinancialStatements,
+  getSavingsGoals,
+  getStatementTransactions,
+  getTransactionImportRules,
+  getTransactionCategories,
+  mapFinanceImportRunAccount,
+  openFinanceInbox,
+  rejectFinancialStatement,
+  scanFinanceImports,
+  updateImportedTransactionRaw,
+  updateStatementTransactionRaw,
+  updateAccountImportAlias,
+  updateBill,
+  updateBudget,
+  updateDebt,
+  updateFinanceTransaction,
+  updateFinancialAccount,
+  updateFinanceImportSettings,
+  updateSavingsGoal,
+  updateTransactionImportRule,
+  updateTransactionCategory,
+  uploadFinanceImportFile,
+} from "./api";
+import ModuleInsightsPanel from "./ModuleInsightsPanel";
+import type {
+  AccountImportAlias,
+  Bill,
+  Budget,
+  Debt,
+  FinanceImportReviewRows,
+  FinanceImportRun,
+  FinanceImportRunRows,
+  FinanceImportSettings,
+  FinanceImportStatus,
+  FinanceDashboardSummary,
+  FinanceTransaction,
+  FinancialAccount,
+  FinancialStatement,
+  ImportedTransactionRaw,
+  NewBill,
+  NewBudget,
+  NewDebt,
+  NewFinanceTransaction,
+  NewFinancialAccount,
+  NewAccountImportAlias,
+  NewSavingsGoal,
+  NewTransactionImportRule,
+  NewTransactionCategory,
+  SavingsGoal,
+  StatementTransactionRaw,
+  TransactionImportRule,
+  TransactionCategory,
+} from "./types";
+
+type FinanceView = "overview" | "accounts" | "transactions" | "budget" | "bills" | "debts" | "goals" | "imports";
+
+const inputClass =
+  "rounded-md border border-stone-300 px-3 py-2 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100";
+const buttonClass =
+  "inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:cursor-not-allowed disabled:bg-stone-400";
+const secondaryButtonClass =
+  "rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800";
+
+const currentMonth = new Date(new Date().getTime() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 7);
+const today = new Date(new Date().getTime() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+
+const initialAccount: NewFinancialAccount = {
+  name: "",
+  account_type: "checking",
+  institution: "",
+  balance: 0,
+  currency: "USD",
+  include_in_net_worth: true,
+  active: true,
+  source: "manual",
+};
+
+const initialCategory: NewTransactionCategory = {
+  name: "",
+  parent_category: "",
+  category_type: "expense",
+  monthly_budget_default: 0,
+  active: true,
+};
+
+const initialTransaction: NewFinanceTransaction = {
+  account_id: null,
+  date: today,
+  posted_date: null,
+  description: "",
+  merchant: "",
+  amount: 0,
+  transaction_type: "expense",
+  category_id: null,
+  currency: "USD",
+  source: "manual",
+  pending: false,
+  reviewed: true,
+  is_recurring: false,
+  notes: "",
+};
+
+const initialBudget: NewBudget = {
+  month: Number(currentMonth.slice(5, 7)),
+  year: Number(currentMonth.slice(0, 4)),
+  category_id: null,
+  budgeted_amount: 0,
+  actual_amount: 0,
+  notes: "",
+};
+
+const initialBill: NewBill = {
+  name: "",
+  amount: 0,
+  due_day: 1,
+  due_date: null,
+  frequency: "monthly",
+  account_id: null,
+  category_id: null,
+  autopay: false,
+  reminder_days_before: 3,
+  active: true,
+};
+
+const initialDebt: NewDebt = {
+  name: "",
+  debt_type: "loan",
+  original_balance: 0,
+  current_balance: 0,
+  interest_rate: 0,
+  minimum_payment: 0,
+  due_day: null,
+  priority: "medium",
+  active: true,
+};
+
+const initialGoal: NewSavingsGoal = {
+  name: "",
+  target_amount: 0,
+  current_amount: 0,
+  target_date: null,
+  monthly_contribution: 0,
+  priority: "medium",
+  active: true,
+};
+
+const initialAlias: NewAccountImportAlias = {
+  account_id: 0,
+  institution: "",
+  alias_type: "filename_contains",
+  alias_value: "",
+  priority: 100,
+  active: true,
+};
+
+const initialRule: NewTransactionImportRule = {
+  name: "",
+  merchant_contains: "",
+  description_contains: "",
+  amount_min: null,
+  amount_max: null,
+  account_id: null,
+  category_id: null,
+  transaction_type: "expense",
+  notes: "",
+  active: true,
+};
+
+function money(value: number, currency = "USD") {
+  return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(value);
+}
+
+function asNullableNumber(value: string) {
+  return value ? Number(value) : null;
+}
+
+export default function FinanceSection() {
+  const [view, setView] = useState<FinanceView>("overview");
+  const [month, setMonth] = useState(currentMonth);
+  const [dashboard, setDashboard] = useState<FinanceDashboardSummary | null>(null);
+  const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
+  const [categories, setCategories] = useState<TransactionCategory[]>([]);
+  const [transactions, setTransactions] = useState<FinanceTransaction[]>([]);
+  const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [bills, setBills] = useState<Bill[]>([]);
+  const [debts, setDebts] = useState<Debt[]>([]);
+  const [goals, setGoals] = useState<SavingsGoal[]>([]);
+  const [importStatus, setImportStatus] = useState<FinanceImportStatus | null>(null);
+  const [importSettings, setImportSettings] = useState<FinanceImportSettings | null>(null);
+  const [importRuns, setImportRuns] = useState<FinanceImportRun[]>([]);
+  const [reviewRows, setReviewRows] = useState<FinanceImportReviewRows>({ raw_transactions: [], statement_transactions: [] });
+  const [statements, setStatements] = useState<FinancialStatement[]>([]);
+  const [importRules, setImportRules] = useState<TransactionImportRule[]>([]);
+  const [aliases, setAliases] = useState<AccountImportAlias[]>([]);
+  const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
+  const [selectedRunRows, setSelectedRunRows] = useState<FinanceImportRunRows | null>(null);
+  const [selectedStatementId, setSelectedStatementId] = useState<number | null>(null);
+  const [selectedStatementRows, setSelectedStatementRows] = useState<StatementTransactionRaw[]>([]);
+  const [selectedRawIds, setSelectedRawIds] = useState<number[]>([]);
+  const [mappingAccountByRun, setMappingAccountByRun] = useState<Record<number, string>>({});
+  const [reviewAccountFilter, setReviewAccountFilter] = useState("");
+  const [reviewTypeFilter, setReviewTypeFilter] = useState("");
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [accountForm, setAccountForm] = useState<NewFinancialAccount>(initialAccount);
+  const [categoryForm, setCategoryForm] = useState<NewTransactionCategory>(initialCategory);
+  const [transactionForm, setTransactionForm] = useState<NewFinanceTransaction>(initialTransaction);
+  const [budgetForm, setBudgetForm] = useState<NewBudget>(initialBudget);
+  const [billForm, setBillForm] = useState<NewBill>(initialBill);
+  const [debtForm, setDebtForm] = useState<NewDebt>(initialDebt);
+  const [goalForm, setGoalForm] = useState<NewSavingsGoal>(initialGoal);
+  const [aliasForm, setAliasForm] = useState<NewAccountImportAlias>(initialAlias);
+  const [ruleForm, setRuleForm] = useState<NewTransactionImportRule>(initialRule);
+
+  const [editingAccountId, setEditingAccountId] = useState<number | null>(null);
+  const [editingCategoryId, setEditingCategoryId] = useState<number | null>(null);
+  const [editingTransactionId, setEditingTransactionId] = useState<number | null>(null);
+  const [editingBudgetId, setEditingBudgetId] = useState<number | null>(null);
+  const [editingBillId, setEditingBillId] = useState<number | null>(null);
+  const [editingDebtId, setEditingDebtId] = useState<number | null>(null);
+  const [editingGoalId, setEditingGoalId] = useState<number | null>(null);
+  const [editingAliasId, setEditingAliasId] = useState<number | null>(null);
+  const [editingRuleId, setEditingRuleId] = useState<number | null>(null);
+
+  async function loadFinance() {
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      const [
+        summary,
+        accountList,
+        categoryList,
+        transactionList,
+        budgetList,
+        billList,
+        debtList,
+        goalList,
+        statusSummary,
+        settingsSummary,
+        runList,
+        reviewList,
+        statementList,
+        ruleList,
+        aliasList,
+      ] = await Promise.all([
+        getFinanceDashboard(month),
+        getFinancialAccounts(),
+        getTransactionCategories(),
+        getFinanceTransactions(),
+        getBudgets(),
+        getBills(),
+        getDebts(),
+        getSavingsGoals(),
+        getFinanceImportStatus(),
+        getFinanceImportSettings(),
+        getFinanceImportRuns(),
+        getFinanceImportReviewRows(),
+        getFinancialStatements(),
+        getTransactionImportRules(),
+        getAccountImportAliases(),
+      ]);
+      setDashboard(summary);
+      setAccounts(accountList);
+      setCategories(categoryList);
+      setTransactions(transactionList);
+      setBudgets(budgetList);
+      setBills(billList);
+      setDebts(debtList);
+      setGoals(goalList);
+      setImportStatus(statusSummary);
+      setImportSettings(settingsSummary);
+      setImportRuns(runList);
+      setReviewRows(reviewList);
+      setStatements(statementList);
+      setImportRules(ruleList);
+      setAliases(aliasList);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to load finance data");
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadFinance();
+  }, [month]);
+
+  function categoryName(categoryId: number | null) {
+    return categories.find((category) => category.id === categoryId)?.name ?? "Uncategorized";
+  }
+
+  function accountName(accountId: number | null) {
+    return accounts.find((account) => account.id === accountId)?.name ?? "No account";
+  }
+
+  async function saveAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSaving(true);
+    try {
+      editingAccountId ? await updateFinancialAccount(editingAccountId, accountForm) : await createFinancialAccount(accountForm);
+      setAccountForm(initialAccount);
+      setEditingAccountId(null);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save account");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveCategory(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSaving(true);
+    try {
+      editingCategoryId ? await updateTransactionCategory(editingCategoryId, categoryForm) : await createTransactionCategory(categoryForm);
+      setCategoryForm(initialCategory);
+      setEditingCategoryId(null);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save category");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveTransaction(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSaving(true);
+    try {
+      editingTransactionId ? await updateFinanceTransaction(editingTransactionId, transactionForm) : await createFinanceTransaction(transactionForm);
+      setTransactionForm(initialTransaction);
+      setEditingTransactionId(null);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save transaction");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveBudget(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSaving(true);
+    try {
+      editingBudgetId ? await updateBudget(editingBudgetId, budgetForm) : await createBudget(budgetForm);
+      setBudgetForm(initialBudget);
+      setEditingBudgetId(null);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save budget");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveBill(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSaving(true);
+    try {
+      editingBillId ? await updateBill(editingBillId, billForm) : await createBill(billForm);
+      setBillForm(initialBill);
+      setEditingBillId(null);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save bill");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveDebt(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSaving(true);
+    try {
+      editingDebtId ? await updateDebt(editingDebtId, debtForm) : await createDebt(debtForm);
+      setDebtForm(initialDebt);
+      setEditingDebtId(null);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save debt");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveGoal(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSaving(true);
+    try {
+      editingGoalId ? await updateSavingsGoal(editingGoalId, goalForm) : await createSavingsGoal(goalForm);
+      setGoalForm(initialGoal);
+      setEditingGoalId(null);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save savings goal");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function runScanNow() {
+    setIsSaving(true);
+    try {
+      await scanFinanceImports();
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to scan finance inbox");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function openInbox() {
+    try {
+      const result = await openFinanceInbox();
+      if (!result.opened) {
+        setError(result.error ? `${result.error} (${result.path})` : `Inbox folder: ${result.path}`);
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to open finance inbox");
+    }
+  }
+
+  async function uploadImportFile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!uploadFile) return;
+    setIsSaving(true);
+    try {
+      const run = await uploadFinanceImportFile(uploadFile);
+      setUploadFile(null);
+      setImportRuns((runs) => [run, ...runs]);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to upload finance file");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function cleanupImports() {
+    setIsSaving(true);
+    try {
+      await cleanupFinanceImports();
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to clean up archive");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveImportSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!importSettings) return;
+    setIsSaving(true);
+    try {
+      const updated = await updateFinanceImportSettings({
+        default_watch_folder: importSettings.default_watch_folder,
+        watcher_enabled: importSettings.watcher_enabled,
+        auto_import_csv: importSettings.auto_import_csv,
+        auto_import_ofx_qfx: importSettings.auto_import_ofx_qfx,
+        auto_import_pdf: importSettings.auto_import_pdf,
+        require_review_for_pdf: importSettings.require_review_for_pdf,
+        archive_retention_days: importSettings.archive_retention_days,
+        pdf_retention_days: importSettings.pdf_retention_days,
+        failed_file_retention_days: importSettings.failed_file_retention_days,
+        duplicate_file_retention_days: importSettings.duplicate_file_retention_days,
+      });
+      setImportSettings(updated);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save import settings");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveAlias(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!aliasForm.account_id) {
+      setError("Choose an account for the alias.");
+      return;
+    }
+    setIsSaving(true);
+    try {
+      editingAliasId ? await updateAccountImportAlias(editingAliasId, aliasForm) : await createAccountImportAlias(aliasForm);
+      setAliasForm(initialAlias);
+      setEditingAliasId(null);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save account alias");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function mapRunToAccount(runId: number) {
+    const accountId = Number(mappingAccountByRun[runId]);
+    if (!accountId) {
+      setError("Choose an account to map this import.");
+      return;
+    }
+    setIsSaving(true);
+    setError(null);
+    try {
+      await mapFinanceImportRunAccount(runId, accountId);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to map import run");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveImportRule(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSaving(true);
+    try {
+      editingRuleId ? await updateTransactionImportRule(editingRuleId, ruleForm) : await createTransactionImportRule(ruleForm);
+      setRuleForm(initialRule);
+      setEditingRuleId(null);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save import rule");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function applyRule(ruleId: number) {
+    setIsSaving(true);
+    try {
+      await applyTransactionImportRule(ruleId);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to apply import rule");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function approveRawRow(rawId: number) {
+    try {
+      await approveImportedTransactionRaw(rawId);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to approve row");
+    }
+  }
+
+  async function patchRawRow(rawId: number, update: Partial<ImportedTransactionRaw>) {
+    try {
+      await updateImportedTransactionRaw(rawId, update);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to update row");
+    }
+  }
+
+  async function excludeRawRow(rawId: number) {
+    try {
+      await excludeImportedTransactionRaw(rawId);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to exclude row");
+    }
+  }
+
+  async function patchStatementRow(rawId: number, update: Partial<StatementTransactionRaw>) {
+    try {
+      await updateStatementTransactionRaw(rawId, update);
+      await loadFinance();
+      if (selectedStatementId) {
+        setSelectedStatementRows(await getStatementTransactions(selectedStatementId));
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to update statement row");
+    }
+  }
+
+  async function approveStatementRow(rawId: number) {
+    try {
+      await approveStatementTransactionRaw(rawId);
+      await loadFinance();
+      if (selectedStatementId) {
+        setSelectedStatementRows(await getStatementTransactions(selectedStatementId));
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to approve statement row");
+    }
+  }
+
+  async function excludeStatementRow(rawId: number) {
+    try {
+      await excludeStatementTransactionRaw(rawId);
+      await loadFinance();
+      if (selectedStatementId) {
+        setSelectedStatementRows(await getStatementTransactions(selectedStatementId));
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to exclude statement row");
+    }
+  }
+
+  async function bulkApproveRows() {
+    if (selectedRawIds.length === 0) return;
+    setIsSaving(true);
+    try {
+      await bulkApproveImportedTransactionRows(selectedRawIds);
+      setSelectedRawIds([]);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to approve selected rows");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function bulkExcludeRows() {
+    if (selectedRawIds.length === 0) return;
+    setIsSaving(true);
+    try {
+      await bulkExcludeImportedTransactionRows(selectedRawIds);
+      setSelectedRawIds([]);
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to exclude selected rows");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function selectImportRun(runId: number) {
+    setSelectedRunId(runId);
+    setSelectedRunRows(await getFinanceImportRunRows(runId));
+  }
+
+  async function selectStatement(statementId: number) {
+    setSelectedStatementId(statementId);
+    setSelectedStatementRows(await getStatementTransactions(statementId));
+  }
+
+  async function approveStatementImport(statementId: number) {
+    setIsSaving(true);
+    try {
+      await approveFinancialStatement(statementId);
+      await loadFinance();
+      await selectStatement(statementId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to approve statement");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function rejectStatementImport(statementId: number) {
+    setIsSaving(true);
+    try {
+      await rejectFinancialStatement(statementId);
+      await loadFinance();
+      await selectStatement(statementId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to reject statement");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  function toggleRawSelection(rawId: number) {
+    setSelectedRawIds((current) => (current.includes(rawId) ? current.filter((id) => id !== rawId) : [...current, rawId]));
+  }
+
+  const filteredRawRows = reviewRows.raw_transactions.filter((row) => {
+    const accountMatches = reviewAccountFilter ? String(row.account_id ?? "") === reviewAccountFilter : true;
+    const typeMatches = reviewTypeFilter ? row.parsed_transaction_type === reviewTypeFilter : true;
+    return accountMatches && typeMatches;
+  });
+  const filteredStatementRows = reviewRows.statement_transactions.filter((row) => {
+    const typeMatches = reviewTypeFilter ? row.parsed_type === reviewTypeFilter : true;
+    return typeMatches;
+  });
+  const failedRuns = importRuns.filter((run) => run.status === "failed");
+  const unmappedRuns = importRuns.filter((run) => run.status === "needs_mapping");
+
+  return (
+    <section className="grid gap-6">
+      <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h2 className="text-xl font-semibold">Finance Overview</h2>
+            <p className="mt-1 text-sm text-stone-500">Manual local tracking. No syncing or external APIs.</p>
+          </div>
+          <label className="grid gap-2 text-sm font-medium text-slate-700">
+            Month
+            <input type="month" className={inputClass} value={month} onChange={(event) => setMonth(event.target.value)} />
+          </label>
+        </div>
+
+        <nav className="mt-5 flex flex-wrap gap-2">
+          {[
+            ["overview", "Overview"],
+            ["accounts", "Accounts"],
+            ["transactions", "Transactions"],
+            ["budget", "Budget"],
+            ["bills", "Bills"],
+            ["debts", "Debts"],
+            ["goals", "Goals"],
+            ["imports", "Imports"],
+          ].map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className={`rounded-md px-3 py-2 text-sm font-semibold transition ${
+                view === value ? "bg-cyan-800 text-white" : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
+              }`}
+              onClick={() => setView(value as FinanceView)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+      </section>
+
+      {error ? <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div> : null}
+
+      {view === "overview" ? (
+        <section className="grid gap-6">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+            {[
+              ["Cash", dashboard?.total_cash_balance ?? 0],
+              ["Debt", dashboard?.total_debt_balance ?? 0],
+              ["Net worth", dashboard?.net_worth ?? 0],
+              ["Income", dashboard?.monthly_income ?? 0],
+              ["Expenses", dashboard?.monthly_expenses ?? 0],
+              ["Surplus", dashboard?.monthly_surplus ?? 0],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-lg border border-stone-200 bg-white px-4 py-3 shadow-sm">
+                <p className="text-sm text-stone-500">{label}</p>
+                <p className="mt-1 text-xl font-semibold">{money(Number(value))}</p>
+              </div>
+            ))}
+          </div>
+
+          <ModuleInsightsPanel sourceModule="finance" title="Finance Insights" />
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Panel title="Upcoming Bills">
+              <SimpleList
+                empty="No upcoming bills for this month."
+                rows={(dashboard?.upcoming_bills ?? []).map((bill) => ({
+                  key: String(bill.id),
+                  title: bill.name,
+                  meta: `${bill.due_date} · ${money(bill.amount)}${bill.autopay ? " · autopay" : ""}`,
+                }))}
+              />
+            </Panel>
+
+            <Panel title="Import Health">
+              <SimpleList
+                empty="No import activity yet."
+                rows={[
+                  { key: "latest", title: "Latest successful import", meta: dashboard?.latest_successful_import_date ?? "Never" },
+                  { key: "review", title: "Rows needing review", meta: String(dashboard?.raw_rows_needing_review ?? 0) },
+                  { key: "failed", title: "Failed imports", meta: String(dashboard?.failed_imports ?? 0) },
+                  { key: "uncategorized", title: "Uncategorized imported transactions", meta: String(dashboard?.uncategorized_imported_transactions ?? 0) },
+                ]}
+              />
+            </Panel>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Panel title="Account Import Recency">
+              <SimpleList
+                empty="No account imports yet."
+                rows={[
+                  { key: "td-chequing", title: "TD Chequing", meta: dashboard?.latest_td_chequing_import_date ?? "Not imported in this app yet" },
+                  { key: "td-infinite", title: "TD Infinite Visa", meta: dashboard?.latest_td_infinite_import_date ?? "Not imported in this app yet" },
+                  { key: "td-usd", title: "TD USD Visa", meta: dashboard?.latest_td_usd_visa_import_date ?? "Not imported in this app yet" },
+                  {
+                    key: "amex",
+                    title: "American Express",
+                    meta: `${dashboard?.latest_amex_import_date ?? "Not imported in this app yet"}${
+                      dashboard?.last_amex_payment_due_date ? ` · due ${dashboard.last_amex_payment_due_date}` : ""
+                    }${dashboard?.last_amex_statement_balance ? ` · ${money(dashboard.last_amex_statement_balance, "CAD")}` : ""}`,
+                  },
+                ]}
+              />
+            </Panel>
+
+            <Panel title="Savings Goals">
+              <SimpleList
+                empty="No savings goals yet."
+                rows={(dashboard?.savings_goal_progress ?? []).map((goal) => ({
+                  key: String(goal.id),
+                  title: goal.name,
+                  meta: `${money(goal.current_amount)} of ${money(goal.target_amount)} · ${goal.progress_percent}%`,
+                }))}
+              />
+            </Panel>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Panel title="Budget vs Actual">
+              <DataRows
+                empty="No budget data yet."
+                rows={(dashboard?.budget_vs_actual ?? []).map((row) => ({
+                  key: `${row.category_id ?? "none"}`,
+                  cells: [row.category_name, money(row.budgeted_amount), money(row.actual_amount), money(row.remaining_amount)],
+                }))}
+              />
+            </Panel>
+
+            <Panel title="Debt Summary">
+              <SimpleList
+                empty="No debts tracked."
+                rows={debts.map((debt) => ({
+                  key: String(debt.id),
+                  title: debt.name,
+                  meta: `${money(debt.current_balance)} · min ${money(debt.minimum_payment)} · ${debt.interest_rate}%`,
+                }))}
+              />
+            </Panel>
+          </div>
+        </section>
+      ) : null}
+
+      {view === "accounts" ? (
+        <section className="grid gap-6 lg:grid-cols-[360px_1fr]">
+          <Panel title={editingAccountId ? "Edit Account" : "Create Account"}>
+            <form onSubmit={saveAccount} className="grid gap-3">
+              <input className={inputClass} placeholder="Name" value={accountForm.name} onChange={(event) => setAccountForm({ ...accountForm, name: event.target.value })} />
+              <input className={inputClass} placeholder="Type" value={accountForm.account_type} onChange={(event) => setAccountForm({ ...accountForm, account_type: event.target.value })} />
+              <input className={inputClass} placeholder="Institution" value={accountForm.institution ?? ""} onChange={(event) => setAccountForm({ ...accountForm, institution: event.target.value })} />
+              <input className={inputClass} type="number" step="0.01" value={accountForm.balance} onChange={(event) => setAccountForm({ ...accountForm, balance: Number(event.target.value) })} />
+              <input className={inputClass} placeholder="Currency" value={accountForm.currency} onChange={(event) => setAccountForm({ ...accountForm, currency: event.target.value })} />
+              <input className={inputClass} placeholder="Source" value={accountForm.source} onChange={(event) => setAccountForm({ ...accountForm, source: event.target.value })} />
+              <Checkbox label="Include in net worth" checked={accountForm.include_in_net_worth} onChange={(checked) => setAccountForm({ ...accountForm, include_in_net_worth: checked })} />
+              <Checkbox label="Active" checked={accountForm.active} onChange={(checked) => setAccountForm({ ...accountForm, active: checked })} />
+              <SaveButton isSaving={isSaving} label={editingAccountId ? "Save account" : "Create account"} />
+            </form>
+          </Panel>
+          <Panel title="Accounts">
+            <SimpleList
+              empty="No accounts yet."
+              rows={accounts.map((account) => ({
+                key: String(account.id),
+                title: account.name,
+                meta: `${account.account_type} · ${money(account.balance, account.currency)} · ${account.source} · ${account.active ? "active" : "inactive"}`,
+                action: () => {
+                  setEditingAccountId(account.id);
+                  setAccountForm({ ...account });
+                },
+              }))}
+            />
+          </Panel>
+        </section>
+      ) : null}
+
+      {view === "transactions" ? (
+        <section className="grid gap-6 lg:grid-cols-[420px_1fr]">
+          <Panel title={editingTransactionId ? "Edit Transaction" : "Create Transaction"}>
+            <form onSubmit={saveTransaction} className="grid gap-3">
+              <input className={inputClass} type="date" value={transactionForm.date} onChange={(event) => setTransactionForm({ ...transactionForm, date: event.target.value })} />
+              <input className={inputClass} type="date" value={transactionForm.posted_date ?? ""} onChange={(event) => setTransactionForm({ ...transactionForm, posted_date: event.target.value || null })} />
+              <input className={inputClass} placeholder="Description" value={transactionForm.description} onChange={(event) => setTransactionForm({ ...transactionForm, description: event.target.value })} />
+              <input className={inputClass} placeholder="Merchant" value={transactionForm.merchant ?? ""} onChange={(event) => setTransactionForm({ ...transactionForm, merchant: event.target.value })} />
+              <input className={inputClass} type="number" step="0.01" value={transactionForm.amount} onChange={(event) => setTransactionForm({ ...transactionForm, amount: Number(event.target.value) })} />
+              <input className={inputClass} placeholder="Currency" value={transactionForm.currency} onChange={(event) => setTransactionForm({ ...transactionForm, currency: event.target.value })} />
+              <Select value={transactionForm.transaction_type} onChange={(value) => setTransactionForm({ ...transactionForm, transaction_type: value })} options={["expense", "income", "transfer", "payment", "refund", "fee", "interest", "unknown"]} />
+              <select className={inputClass} value={transactionForm.account_id ?? ""} onChange={(event) => setTransactionForm({ ...transactionForm, account_id: asNullableNumber(event.target.value) })}>
+                <option value="">No account</option>
+                {accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+              </select>
+              <select className={inputClass} value={transactionForm.category_id ?? ""} onChange={(event) => setTransactionForm({ ...transactionForm, category_id: asNullableNumber(event.target.value) })}>
+                <option value="">Uncategorized</option>
+                {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+              </select>
+              <Checkbox label="Recurring" checked={transactionForm.is_recurring} onChange={(checked) => setTransactionForm({ ...transactionForm, is_recurring: checked })} />
+              <Checkbox label="Pending" checked={transactionForm.pending} onChange={(checked) => setTransactionForm({ ...transactionForm, pending: checked })} />
+              <Checkbox label="Reviewed" checked={transactionForm.reviewed} onChange={(checked) => setTransactionForm({ ...transactionForm, reviewed: checked })} />
+              <textarea className={inputClass} placeholder="Notes" value={transactionForm.notes ?? ""} onChange={(event) => setTransactionForm({ ...transactionForm, notes: event.target.value })} />
+              <SaveButton isSaving={isSaving} label={editingTransactionId ? "Save transaction" : "Create transaction"} />
+            </form>
+          </Panel>
+          <Panel title="Transactions">
+            <SimpleList
+              empty="No transactions yet."
+              rows={transactions.map((transaction) => ({
+                key: String(transaction.id),
+                title: transaction.description,
+                meta: `${transaction.date} · ${accountName(transaction.account_id)} · ${categoryName(transaction.category_id)} · ${money(transaction.amount, transaction.currency)} · ${transaction.source}`,
+                action: () => {
+                  setEditingTransactionId(transaction.id);
+                  setTransactionForm({ ...transaction });
+                },
+              }))}
+            />
+          </Panel>
+        </section>
+      ) : null}
+
+      {view === "budget" ? (
+        <section className="grid gap-6 lg:grid-cols-2">
+          <Panel title={editingCategoryId ? "Edit Category" : "Budget Categories"}>
+            <form onSubmit={saveCategory} className="grid gap-3">
+              <input className={inputClass} placeholder="Category name" value={categoryForm.name} onChange={(event) => setCategoryForm({ ...categoryForm, name: event.target.value })} />
+              <input className={inputClass} placeholder="Parent category" value={categoryForm.parent_category ?? ""} onChange={(event) => setCategoryForm({ ...categoryForm, parent_category: event.target.value })} />
+              <Select value={categoryForm.category_type} onChange={(value) => setCategoryForm({ ...categoryForm, category_type: value })} options={["expense", "income", "transfer"]} />
+              <input className={inputClass} type="number" step="0.01" value={categoryForm.monthly_budget_default} onChange={(event) => setCategoryForm({ ...categoryForm, monthly_budget_default: Number(event.target.value) })} />
+              <Checkbox label="Active" checked={categoryForm.active} onChange={(checked) => setCategoryForm({ ...categoryForm, active: checked })} />
+              <SaveButton isSaving={isSaving} label={editingCategoryId ? "Save category" : "Create category"} />
+            </form>
+            <SimpleList
+              empty="No categories yet."
+              rows={categories.map((category) => ({
+                key: String(category.id),
+                title: category.name,
+                meta: `${category.category_type} · default ${money(category.monthly_budget_default)}`,
+                action: () => {
+                  setEditingCategoryId(category.id);
+                  setCategoryForm({ ...category });
+                },
+              }))}
+            />
+          </Panel>
+
+          <Panel title={editingBudgetId ? "Edit Monthly Budget" : "Monthly Budgets"}>
+            <form onSubmit={saveBudget} className="mb-5 grid gap-3">
+              <div className="grid grid-cols-2 gap-3">
+                <input className={inputClass} type="number" value={budgetForm.month} onChange={(event) => setBudgetForm({ ...budgetForm, month: Number(event.target.value) })} />
+                <input className={inputClass} type="number" value={budgetForm.year} onChange={(event) => setBudgetForm({ ...budgetForm, year: Number(event.target.value) })} />
+              </div>
+              <select className={inputClass} value={budgetForm.category_id ?? ""} onChange={(event) => setBudgetForm({ ...budgetForm, category_id: asNullableNumber(event.target.value) })}>
+                <option value="">Uncategorized</option>
+                {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+              </select>
+              <input className={inputClass} type="number" step="0.01" value={budgetForm.budgeted_amount} onChange={(event) => setBudgetForm({ ...budgetForm, budgeted_amount: Number(event.target.value) })} />
+              <textarea className={inputClass} placeholder="Notes" value={budgetForm.notes ?? ""} onChange={(event) => setBudgetForm({ ...budgetForm, notes: event.target.value })} />
+              <SaveButton isSaving={isSaving} label={editingBudgetId ? "Save budget" : "Create budget"} />
+            </form>
+            <SimpleList
+              empty="No budgets yet."
+              rows={budgets.map((budget) => ({
+                key: String(budget.id),
+                title: categoryName(budget.category_id),
+                meta: `${budget.month}/${budget.year} · ${money(budget.budgeted_amount)}`,
+                action: () => {
+                  setEditingBudgetId(budget.id);
+                  setBudgetForm({ ...budget });
+                },
+              }))}
+            />
+          </Panel>
+        </section>
+      ) : null}
+
+      {view === "bills" ? (
+        <CrudPanel
+          title={editingBillId ? "Edit Bill" : "Create Bill"}
+          form={
+            <form onSubmit={saveBill} className="grid gap-3">
+              <input className={inputClass} placeholder="Name" value={billForm.name} onChange={(event) => setBillForm({ ...billForm, name: event.target.value })} />
+              <input className={inputClass} type="number" step="0.01" value={billForm.amount} onChange={(event) => setBillForm({ ...billForm, amount: Number(event.target.value) })} />
+              <input className={inputClass} type="number" value={billForm.due_day} onChange={(event) => setBillForm({ ...billForm, due_day: Number(event.target.value) })} />
+              <input className={inputClass} placeholder="Frequency" value={billForm.frequency} onChange={(event) => setBillForm({ ...billForm, frequency: event.target.value })} />
+              <input className={inputClass} type="number" value={billForm.reminder_days_before} onChange={(event) => setBillForm({ ...billForm, reminder_days_before: Number(event.target.value) })} />
+              <Checkbox label="Autopay" checked={billForm.autopay} onChange={(checked) => setBillForm({ ...billForm, autopay: checked })} />
+              <Checkbox label="Active" checked={billForm.active} onChange={(checked) => setBillForm({ ...billForm, active: checked })} />
+              <SaveButton isSaving={isSaving} label={editingBillId ? "Save bill" : "Create bill"} />
+            </form>
+          }
+          listTitle="Bills"
+          rows={bills.map((bill) => ({
+            key: String(bill.id),
+            title: bill.name,
+            meta: `Due day ${bill.due_day} · ${money(bill.amount)} · reminder ${bill.reminder_days_before}d`,
+            action: () => {
+              setEditingBillId(bill.id);
+              setBillForm({ ...bill });
+            },
+          }))}
+        />
+      ) : null}
+
+      {view === "debts" ? (
+        <CrudPanel
+          title={editingDebtId ? "Edit Debt" : "Create Debt"}
+          form={
+            <form onSubmit={saveDebt} className="grid gap-3">
+              <input className={inputClass} placeholder="Name" value={debtForm.name} onChange={(event) => setDebtForm({ ...debtForm, name: event.target.value })} />
+              <input className={inputClass} placeholder="Type" value={debtForm.debt_type} onChange={(event) => setDebtForm({ ...debtForm, debt_type: event.target.value })} />
+              <input className={inputClass} type="number" step="0.01" value={debtForm.original_balance} onChange={(event) => setDebtForm({ ...debtForm, original_balance: Number(event.target.value) })} />
+              <input className={inputClass} type="number" step="0.01" value={debtForm.current_balance} onChange={(event) => setDebtForm({ ...debtForm, current_balance: Number(event.target.value) })} />
+              <input className={inputClass} type="number" step="0.01" value={debtForm.interest_rate} onChange={(event) => setDebtForm({ ...debtForm, interest_rate: Number(event.target.value) })} />
+              <input className={inputClass} type="number" step="0.01" value={debtForm.minimum_payment} onChange={(event) => setDebtForm({ ...debtForm, minimum_payment: Number(event.target.value) })} />
+              <Select value={debtForm.priority} onChange={(value) => setDebtForm({ ...debtForm, priority: value })} options={["high", "medium", "low"]} />
+              <Checkbox label="Active" checked={debtForm.active} onChange={(checked) => setDebtForm({ ...debtForm, active: checked })} />
+              <SaveButton isSaving={isSaving} label={editingDebtId ? "Save debt" : "Create debt"} />
+            </form>
+          }
+          listTitle="Debts"
+          rows={debts.map((debt) => ({
+            key: String(debt.id),
+            title: debt.name,
+            meta: `${money(debt.current_balance)} · min ${money(debt.minimum_payment)} · ${debt.interest_rate}%`,
+            action: () => {
+              setEditingDebtId(debt.id);
+              setDebtForm({ ...debt });
+            },
+          }))}
+        />
+      ) : null}
+
+      {view === "goals" ? (
+        <CrudPanel
+          title={editingGoalId ? "Edit Savings Goal" : "Create Savings Goal"}
+          form={
+            <form onSubmit={saveGoal} className="grid gap-3">
+              <input className={inputClass} placeholder="Name" value={goalForm.name} onChange={(event) => setGoalForm({ ...goalForm, name: event.target.value })} />
+              <input className={inputClass} type="number" step="0.01" value={goalForm.target_amount} onChange={(event) => setGoalForm({ ...goalForm, target_amount: Number(event.target.value) })} />
+              <input className={inputClass} type="number" step="0.01" value={goalForm.current_amount} onChange={(event) => setGoalForm({ ...goalForm, current_amount: Number(event.target.value) })} />
+              <input className={inputClass} type="date" value={goalForm.target_date ?? ""} onChange={(event) => setGoalForm({ ...goalForm, target_date: event.target.value || null })} />
+              <input className={inputClass} type="number" step="0.01" value={goalForm.monthly_contribution} onChange={(event) => setGoalForm({ ...goalForm, monthly_contribution: Number(event.target.value) })} />
+              <Select value={goalForm.priority} onChange={(value) => setGoalForm({ ...goalForm, priority: value })} options={["high", "medium", "low"]} />
+              <Checkbox label="Active" checked={goalForm.active} onChange={(checked) => setGoalForm({ ...goalForm, active: checked })} />
+              <SaveButton isSaving={isSaving} label={editingGoalId ? "Save goal" : "Create goal"} />
+            </form>
+          }
+          listTitle="Savings Goals"
+          rows={goals.map((goal) => ({
+            key: String(goal.id),
+            title: goal.name,
+            meta: `${money(goal.current_amount)} of ${money(goal.target_amount)} · ${money(goal.monthly_contribution)}/mo`,
+            action: () => {
+              setEditingGoalId(goal.id);
+              setGoalForm({ ...goal });
+            },
+          }))}
+        />
+      ) : null}
+
+      {view === "imports" ? (
+        <section className="grid gap-6">
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Panel title="Import Status">
+              <div className="grid gap-3 text-sm">
+                <div className="grid gap-2 rounded-md border border-stone-200 bg-stone-50 p-3">
+                  <span className="font-medium text-slate-900">Watched Folder</span>
+                  <span className="break-all text-stone-600">{importStatus?.inbox_folder ?? "Loading"}</span>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <StatusPill label="Watcher" value={importStatus?.watcher_running ? "running" : "not running"} />
+                  <StatusPill label="Inbox files" value={String(importStatus?.pending_inbox_files ?? 0)} />
+                  <StatusPill label="Processing" value={String(importStatus?.processing_count ?? 0)} />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className={buttonClass} onClick={openInbox} disabled={!importStatus?.watcher_enabled}>
+                    Open Finance Inbox
+                  </button>
+                  <button type="button" className={secondaryButtonClass} onClick={runScanNow} disabled={isSaving}>
+                    Scan Now
+                  </button>
+                  <button type="button" className={secondaryButtonClass} onClick={cleanupImports} disabled={isSaving}>
+                    Cleanup Archive
+                  </button>
+                </div>
+              </div>
+            </Panel>
+
+            <Panel title="Upload Finance File">
+              <form onSubmit={uploadImportFile} className="grid gap-3">
+                <p className="text-sm text-stone-600">
+                  Upload TD or Amex exports here when the app is deployed. Supported files: CSV, OFX, QFX, and PDF.
+                </p>
+                <input
+                  className={inputClass}
+                  type="file"
+                  accept=".csv,.ofx,.qfx,.pdf"
+                  onChange={(event) => setUploadFile(event.target.files?.[0] ?? null)}
+                />
+                <button type="submit" className={buttonClass} disabled={!uploadFile || isSaving}>
+                  {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                  Upload and import
+                </button>
+              </form>
+            </Panel>
+
+            <Panel title="Archive/Cleanup Settings">
+              {importSettings ? (
+                <form onSubmit={saveImportSettings} className="grid gap-3">
+                  <input className={inputClass} value={importSettings.default_watch_folder} onChange={(event) => setImportSettings({ ...importSettings, default_watch_folder: event.target.value })} />
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <input className={inputClass} type="number" value={importSettings.archive_retention_days} onChange={(event) => setImportSettings({ ...importSettings, archive_retention_days: Number(event.target.value) })} />
+                    <input className={inputClass} type="number" value={importSettings.pdf_retention_days} onChange={(event) => setImportSettings({ ...importSettings, pdf_retention_days: Number(event.target.value) })} />
+                    <input className={inputClass} type="number" value={importSettings.duplicate_file_retention_days} onChange={(event) => setImportSettings({ ...importSettings, duplicate_file_retention_days: Number(event.target.value) })} />
+                    <input className={inputClass} type="number" value={importSettings.failed_file_retention_days} onChange={(event) => setImportSettings({ ...importSettings, failed_file_retention_days: Number(event.target.value) })} />
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <Checkbox label="Watcher enabled" checked={importSettings.watcher_enabled} onChange={(checked) => setImportSettings({ ...importSettings, watcher_enabled: checked })} />
+                    <Checkbox label="Auto-import CSV" checked={importSettings.auto_import_csv} onChange={(checked) => setImportSettings({ ...importSettings, auto_import_csv: checked })} />
+                    <Checkbox label="Auto-import OFX/QFX" checked={importSettings.auto_import_ofx_qfx} onChange={(checked) => setImportSettings({ ...importSettings, auto_import_ofx_qfx: checked })} />
+                    <Checkbox label="Require PDF review" checked={importSettings.require_review_for_pdf} onChange={(checked) => setImportSettings({ ...importSettings, require_review_for_pdf: checked })} />
+                  </div>
+                  <SaveButton isSaving={isSaving} label="Save settings" />
+                </form>
+              ) : null}
+            </Panel>
+          </div>
+
+          <Panel title="Recent Import Runs">
+            <ImportRunTable runs={importRuns.slice(0, 10)} onSelect={selectImportRun} />
+          </Panel>
+
+          {selectedRunId && selectedRunRows ? (
+            <Panel title="Import Run Detail">
+              <SimpleList
+                empty="No rows for this run."
+                rows={[
+                  ...selectedRunRows.raw_transactions.map((row) => ({
+                    key: `raw-${row.id}`,
+                    title: row.parsed_description ?? "Unmapped row",
+                    meta: `${row.status} · ${row.parsed_date ?? "no date"} · ${row.parsed_amount ?? ""} ${row.parsed_currency ?? ""}`,
+                  })),
+                  ...selectedRunRows.statement_transactions.map((row) => ({
+                    key: `statement-${row.id}`,
+                    title: row.parsed_description ?? "Statement row",
+                    meta: `${row.status} · ${row.parsed_date ?? "no date"} · ${row.parsed_amount ?? ""} ${row.parsed_currency ?? ""}`,
+                  })),
+                ]}
+              />
+            </Panel>
+          ) : null}
+
+          <div className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
+            <Panel title="Files Needing Review">
+              <div className="mb-4 grid gap-3 sm:grid-cols-3">
+                <select className={inputClass} value={reviewAccountFilter} onChange={(event) => setReviewAccountFilter(event.target.value)}>
+                  <option value="">All accounts</option>
+                  {accounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}
+                    </option>
+                  ))}
+                </select>
+                <select className={inputClass} value={reviewTypeFilter} onChange={(event) => setReviewTypeFilter(event.target.value)}>
+                  <option value="">All types</option>
+                  {["expense", "income", "transfer", "payment", "refund", "fee", "interest", "purchase", "unknown"].map((type) => (
+                    <option key={type} value={type}>
+                      {type}
+                    </option>
+                  ))}
+                </select>
+                <div className="flex gap-2">
+                  <button type="button" className={secondaryButtonClass} onClick={bulkApproveRows} disabled={selectedRawIds.length === 0 || isSaving}>
+                    Approve selected
+                  </button>
+                  <button type="button" className={secondaryButtonClass} onClick={bulkExcludeRows} disabled={selectedRawIds.length === 0 || isSaving}>
+                    Exclude selected
+                  </button>
+                </div>
+              </div>
+              <div className="grid gap-3">
+                {filteredRawRows.map((row) => (
+                  <ReviewRowCard
+                    key={row.id}
+                    row={row}
+                    accountName={accountName(row.account_id)}
+                    categoryName={categoryName(row.suggested_category_id)}
+                    selected={selectedRawIds.includes(row.id)}
+                    accounts={accounts}
+                    categories={categories}
+                    onToggle={() => toggleRawSelection(row.id)}
+                    onPatch={(update) => patchRawRow(row.id, update)}
+                    onApprove={() => approveRawRow(row.id)}
+                    onExclude={() => excludeRawRow(row.id)}
+                    onCreateRule={() =>
+                      setRuleForm({
+                        ...initialRule,
+                        name: row.parsed_merchant || row.parsed_description || "Imported merchant",
+                        merchant_contains: row.parsed_merchant || row.parsed_description || "",
+                        account_id: row.account_id,
+                        transaction_type: row.parsed_transaction_type || "expense",
+                      })
+                    }
+                  />
+                ))}
+                {filteredStatementRows.map((row) => (
+                  <StatementReviewRowCard
+                    key={row.id}
+                    row={row}
+                    onPatch={(update) => patchStatementRow(row.id, update)}
+                    onApprove={() => approveStatementRow(row.id)}
+                    onExclude={() => excludeStatementRow(row.id)}
+                  />
+                ))}
+                {filteredRawRows.length === 0 && filteredStatementRows.length === 0 ? <p className="text-sm text-stone-500">No rows need review.</p> : null}
+              </div>
+            </Panel>
+
+            <Panel title="Failed Imports">
+              <SimpleList
+                empty="No failed imports."
+                rows={failedRuns.map((run) => ({
+                  key: String(run.id),
+                  title: run.original_filename,
+                  meta: `${run.error_message ?? "Failed"} · ${run.started_at}`,
+                  action: () => selectImportRun(run.id),
+                }))}
+              />
+            </Panel>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Panel title="Statement Imports">
+              <SimpleList
+                empty="No statements imported."
+                rows={statements.map((statement) => ({
+                  key: String(statement.id),
+                  title: `${statement.institution ?? "Statement"} ${statement.statement_period_start ?? ""} ${statement.statement_period_end ? `to ${statement.statement_period_end}` : ""}`,
+                  meta: `${statement.payment_due_date ?? "no due date"} · ${statement.new_balance ?? 0} ${statement.currency ?? ""}`,
+                  action: () => selectStatement(statement.id),
+                }))}
+              />
+              {selectedStatementId ? (
+                <div className="mt-4 grid gap-3">
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className={secondaryButtonClass} onClick={() => approveStatementImport(selectedStatementId)} disabled={isSaving}>
+                      Approve statement
+                    </button>
+                    <button type="button" className={secondaryButtonClass} onClick={() => rejectStatementImport(selectedStatementId)} disabled={isSaving}>
+                      Reject statement
+                    </button>
+                  </div>
+                  <SimpleList
+                    empty="No parsed statement rows."
+                    rows={selectedStatementRows.map((row) => ({
+                      key: String(row.id),
+                      title: row.parsed_description ?? "Statement row",
+                      meta: `${row.status} · ${row.parsed_date ?? ""} · ${row.parsed_amount ?? ""} ${row.parsed_currency ?? ""}`,
+                    }))}
+                  />
+                </div>
+              ) : null}
+            </Panel>
+
+            <Panel title="Account Mapping">
+              <form onSubmit={saveAlias} className="mb-5 grid gap-3">
+                <select className={inputClass} value={aliasForm.account_id || ""} onChange={(event) => setAliasForm({ ...aliasForm, account_id: Number(event.target.value) })}>
+                  <option value="">Account</option>
+                  {accounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}
+                    </option>
+                  ))}
+                </select>
+                <Select value={aliasForm.alias_type} onChange={(value) => setAliasForm({ ...aliasForm, alias_type: value })} options={["filename_contains", "pdf_text_contains", "account_last4", "manual"]} />
+                <input className={inputClass} placeholder="Alias value" value={aliasForm.alias_value} onChange={(event) => setAliasForm({ ...aliasForm, alias_value: event.target.value })} />
+                <input className={inputClass} placeholder="Institution" value={aliasForm.institution ?? ""} onChange={(event) => setAliasForm({ ...aliasForm, institution: event.target.value })} />
+                <input className={inputClass} type="number" value={aliasForm.priority} onChange={(event) => setAliasForm({ ...aliasForm, priority: Number(event.target.value) })} />
+                <Checkbox label="Active" checked={aliasForm.active} onChange={(checked) => setAliasForm({ ...aliasForm, active: checked })} />
+                <SaveButton isSaving={isSaving} label={editingAliasId ? "Save alias" : "Add alias"} />
+              </form>
+              <SimpleList
+                empty="No aliases yet."
+                rows={aliases.map((alias) => ({
+                  key: String(alias.id),
+                  title: `${accountName(alias.account_id)} · ${alias.alias_type}`,
+                  meta: `${alias.alias_value} · priority ${alias.priority}`,
+                  action: () => {
+                    setEditingAliasId(alias.id);
+                    setAliasForm({ ...alias });
+                  },
+                }))}
+              />
+              <div className="mt-5">
+                {unmappedRuns.length === 0 ? <p className="text-sm text-stone-500">No unmapped imports.</p> : null}
+                <div className="grid gap-3">
+                  {unmappedRuns.map((run) => (
+                    <div key={run.id} className="grid gap-2 rounded-md border border-stone-200 bg-stone-50 px-3 py-2">
+                      <button type="button" className="text-left" onClick={() => selectImportRun(run.id)}>
+                        <span className="block font-medium text-slate-900">{run.original_filename}</span>
+                        <span className="text-sm text-stone-500">{run.detected_institution ?? "unknown"} · {run.started_at}</span>
+                      </button>
+                      <div className="flex flex-wrap gap-2">
+                        <select className={inputClass} value={mappingAccountByRun[run.id] ?? ""} onChange={(event) => setMappingAccountByRun({ ...mappingAccountByRun, [run.id]: event.target.value })}>
+                          <option value="">Map to account</option>
+                          {accounts.map((account) => (
+                            <option key={account.id} value={account.id}>{account.name}</option>
+                          ))}
+                        </select>
+                        <button type="button" className={secondaryButtonClass} onClick={() => mapRunToAccount(run.id)} disabled={isSaving}>
+                          Map import
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </Panel>
+          </div>
+
+          <Panel title="Import Rules">
+            <div className="grid gap-6 lg:grid-cols-[360px_1fr]">
+              <form onSubmit={saveImportRule} className="grid gap-3">
+                <input className={inputClass} placeholder="Rule name" value={ruleForm.name} onChange={(event) => setRuleForm({ ...ruleForm, name: event.target.value })} />
+                <input className={inputClass} placeholder="Merchant contains" value={ruleForm.merchant_contains ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, merchant_contains: event.target.value })} />
+                <input className={inputClass} placeholder="Description contains" value={ruleForm.description_contains ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, description_contains: event.target.value })} />
+                <div className="grid grid-cols-2 gap-3">
+                  <input className={inputClass} type="number" step="0.01" placeholder="Min" value={ruleForm.amount_min ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, amount_min: asNullableNumber(event.target.value) })} />
+                  <input className={inputClass} type="number" step="0.01" placeholder="Max" value={ruleForm.amount_max ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, amount_max: asNullableNumber(event.target.value) })} />
+                </div>
+                <select className={inputClass} value={ruleForm.account_id ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, account_id: asNullableNumber(event.target.value) })}>
+                  <option value="">Any account</option>
+                  {accounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}
+                    </option>
+                  ))}
+                </select>
+                <select className={inputClass} value={ruleForm.category_id ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, category_id: asNullableNumber(event.target.value) })}>
+                  <option value="">No category</option>
+                  {categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+                <Select value={ruleForm.transaction_type ?? "expense"} onChange={(value) => setRuleForm({ ...ruleForm, transaction_type: value })} options={["expense", "income", "transfer", "payment", "refund", "fee", "interest", "unknown"]} />
+                <Checkbox label="Active" checked={ruleForm.active} onChange={(checked) => setRuleForm({ ...ruleForm, active: checked })} />
+                <SaveButton isSaving={isSaving} label={editingRuleId ? "Save rule" : "Create rule"} />
+              </form>
+              <div className="grid gap-3">
+                {importRules.length === 0 ? <p className="text-sm text-stone-500">No import rules yet.</p> : null}
+                {importRules.map((rule) => (
+                  <div key={rule.id} className="flex flex-col gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 sm:flex-row sm:items-start sm:justify-between">
+                    <div>
+                      <p className="font-medium text-slate-900">{rule.name}</p>
+                      <p className="mt-1 text-sm text-stone-500">
+                        {rule.merchant_contains || rule.description_contains || "match"} · {categoryName(rule.category_id)} · {rule.transaction_type ?? "no type"}
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className={secondaryButtonClass}
+                        onClick={() => {
+                          setEditingRuleId(rule.id);
+                          setRuleForm({ ...rule });
+                        }}
+                      >
+                        Edit
+                      </button>
+                      <button type="button" className={secondaryButtonClass} onClick={() => applyRule(rule.id)} disabled={isSaving}>
+                        Apply
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </Panel>
+        </section>
+      ) : null}
+
+      {isLoading ? (
+        <div className="inline-flex items-center gap-2 text-sm text-stone-500">
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          Loading finance data
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function Panel({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+      <h3 className="mb-4 text-lg font-semibold">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function SimpleList({
+  empty,
+  rows,
+}: {
+  empty: string;
+  rows: Array<{ key: string; title: string; meta: string; action?: () => void }>;
+}) {
+  if (rows.length === 0) {
+    return <p className="text-sm text-stone-500">{empty}</p>;
+  }
+
+  return (
+    <div className="grid gap-3">
+      {rows.map((row) => (
+        <div key={row.key} className="flex items-start justify-between gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-2">
+          <div>
+            <p className="font-medium text-slate-900">{row.title}</p>
+            <p className="mt-1 text-sm text-stone-500">{row.meta}</p>
+          </div>
+          {row.action ? (
+            <button type="button" className={secondaryButtonClass} onClick={row.action}>
+              Edit
+            </button>
+          ) : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function DataRows({ empty, rows }: { empty: string; rows: Array<{ key: string; cells: string[] }> }) {
+  if (rows.length === 0) {
+    return <p className="text-sm text-stone-500">{empty}</p>;
+  }
+
+  return (
+    <div className="grid gap-2">
+      {rows.map((row) => (
+        <div key={row.key} className="grid gap-2 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm md:grid-cols-4">
+          {row.cells.map((cell) => (
+            <span key={cell}>{cell}</span>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function StatusPill({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-md border border-stone-200 bg-stone-50 px-3 py-2">
+      <p className="text-xs text-stone-500">{label}</p>
+      <p className="mt-1 font-semibold text-slate-900">{value}</p>
+    </div>
+  );
+}
+
+function ImportRunTable({ runs, onSelect }: { runs: FinanceImportRun[]; onSelect: (runId: number) => void }) {
+  if (runs.length === 0) {
+    return <p className="text-sm text-stone-500">No import runs yet.</p>;
+  }
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="min-w-full border-separate border-spacing-y-2 text-left text-sm">
+        <thead className="text-xs uppercase text-stone-500">
+          <tr>
+            {["File", "Account", "Status", "Rows", "Imported", "Duplicates", "Review", "Errors", "Started", "Finished"].map((header) => (
+              <th key={header} className="px-3 py-1 font-semibold">
+                {header}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {runs.map((run) => (
+            <tr key={run.id} className="bg-stone-50 align-top">
+              <td className="rounded-l-md border-y border-l border-stone-200 px-3 py-2">
+                <button type="button" className="font-semibold text-cyan-800 hover:text-cyan-900" onClick={() => onSelect(run.id)}>
+                  {run.original_filename}
+                </button>
+              </td>
+              <td className="border-y border-stone-200 px-3 py-2">{run.detected_account_name ?? "Unmapped"}</td>
+              <td className="border-y border-stone-200 px-3 py-2">{run.status}</td>
+              <td className="border-y border-stone-200 px-3 py-2">{run.rows_found}</td>
+              <td className="border-y border-stone-200 px-3 py-2">{run.rows_imported}</td>
+              <td className="border-y border-stone-200 px-3 py-2">{run.rows_skipped_duplicate}</td>
+              <td className="border-y border-stone-200 px-3 py-2">{run.rows_needing_review}</td>
+              <td className="border-y border-stone-200 px-3 py-2">{run.error_message ?? ""}</td>
+              <td className="border-y border-stone-200 px-3 py-2">{run.started_at}</td>
+              <td className="rounded-r-md border-y border-r border-stone-200 px-3 py-2">{run.finished_at ?? ""}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function ReviewRowCard({
+  row,
+  accountName,
+  categoryName,
+  selected,
+  accounts,
+  categories,
+  onToggle,
+  onPatch,
+  onApprove,
+  onExclude,
+  onCreateRule,
+}: {
+  row: ImportedTransactionRaw;
+  accountName: string;
+  categoryName: string;
+  selected: boolean;
+  accounts: FinancialAccount[];
+  categories: TransactionCategory[];
+  onToggle: () => void;
+  onPatch: (update: Partial<ImportedTransactionRaw>) => void;
+  onApprove: () => void;
+  onExclude: () => void;
+  onCreateRule: () => void;
+}) {
+  return (
+    <div className="grid gap-3 rounded-md border border-stone-200 bg-stone-50 p-3 text-sm">
+      <div className="grid gap-3 md:grid-cols-[auto_1fr_auto] md:items-center">
+      <input type="checkbox" className="h-4 w-4 accent-cyan-800" checked={selected} onChange={onToggle} />
+      <div className="min-w-0">
+        <p className="truncate font-semibold text-slate-900">{row.parsed_description ?? row.raw_text ?? "Review row"}</p>
+        <p className="mt-1 text-stone-500">
+          {row.parsed_date ?? "no date"} · {row.parsed_amount ?? ""} {row.parsed_currency ?? ""} · {accountName} · {categoryName} · {row.parsed_transaction_type ?? "unknown"}
+        </p>
+      </div>
+      <div className="flex gap-2">
+        <button type="button" className={secondaryButtonClass} onClick={onApprove}>
+          Approve
+        </button>
+        <button type="button" className={secondaryButtonClass} onClick={onExclude}>
+          Exclude
+        </button>
+        <button type="button" className={secondaryButtonClass} onClick={onCreateRule}>
+          Rule
+        </button>
+      </div>
+      </div>
+      <div className="grid gap-2 md:grid-cols-6">
+        <input className={inputClass} type="date" defaultValue={row.parsed_date ?? ""} onBlur={(event) => onPatch({ parsed_date: event.target.value || null })} />
+        <input className={inputClass} defaultValue={row.parsed_description ?? ""} onBlur={(event) => onPatch({ parsed_description: event.target.value })} />
+        <input className={inputClass} defaultValue={row.parsed_merchant ?? ""} onBlur={(event) => onPatch({ parsed_merchant: event.target.value })} />
+        <input className={inputClass} type="number" step="0.01" defaultValue={row.parsed_amount ?? ""} onBlur={(event) => onPatch({ parsed_amount: asNullableNumber(event.target.value) })} />
+        <input className={inputClass} defaultValue={row.parsed_currency ?? ""} onBlur={(event) => onPatch({ parsed_currency: event.target.value })} />
+        <Select value={row.parsed_transaction_type ?? "unknown"} onChange={(value) => onPatch({ parsed_transaction_type: value })} options={["expense", "income", "transfer", "payment", "refund", "fee", "interest", "unknown"]} />
+      </div>
+      <div className="grid gap-2 md:grid-cols-2">
+        <select className={inputClass} defaultValue={row.account_id ?? ""} onChange={(event) => onPatch({ account_id: asNullableNumber(event.target.value) })}>
+          <option value="">No account</option>
+          {accounts.map((account) => (
+            <option key={account.id} value={account.id}>
+              {account.name}
+            </option>
+          ))}
+        </select>
+        <select className={inputClass} defaultValue={row.suggested_category_id ?? ""} onChange={(event) => onPatch({ suggested_category_id: asNullableNumber(event.target.value) })}>
+          <option value="">Uncategorized</option>
+          {categories.map((category) => (
+            <option key={category.id} value={category.id}>
+              {category.name}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+}
+
+function StatementReviewRowCard({
+  row,
+  onPatch,
+  onApprove,
+  onExclude,
+}: {
+  row: StatementTransactionRaw;
+  onPatch: (update: Partial<StatementTransactionRaw>) => void;
+  onApprove: () => void;
+  onExclude: () => void;
+}) {
+  return (
+    <div className="grid gap-3 rounded-md border border-stone-200 bg-stone-50 p-3 text-sm">
+      <div className="grid gap-3 md:grid-cols-[1fr_auto] md:items-center">
+      <div className="min-w-0">
+        <p className="truncate font-semibold text-slate-900">{row.parsed_description ?? row.raw_text}</p>
+        <p className="mt-1 text-stone-500">
+          {row.parsed_date ?? "no date"} · {row.parsed_amount ?? ""} {row.parsed_currency ?? ""} · {row.parsed_type ?? "unknown"}
+        </p>
+      </div>
+      <div className="flex gap-2">
+        <button type="button" className={secondaryButtonClass} onClick={onApprove}>
+          Approve
+        </button>
+        <button type="button" className={secondaryButtonClass} onClick={onExclude}>
+          Exclude
+        </button>
+      </div>
+      </div>
+      <div className="grid gap-2 md:grid-cols-5">
+        <input className={inputClass} type="date" defaultValue={row.parsed_date ?? ""} onBlur={(event) => onPatch({ parsed_date: event.target.value || null })} />
+        <input className={inputClass} defaultValue={row.parsed_description ?? ""} onBlur={(event) => onPatch({ parsed_description: event.target.value })} />
+        <input className={inputClass} type="number" step="0.01" defaultValue={row.parsed_amount ?? ""} onBlur={(event) => onPatch({ parsed_amount: asNullableNumber(event.target.value) })} />
+        <input className={inputClass} defaultValue={row.parsed_currency ?? ""} onBlur={(event) => onPatch({ parsed_currency: event.target.value })} />
+        <Select value={row.parsed_type ?? "unknown"} onChange={(value) => onPatch({ parsed_type: value })} options={["purchase", "payment", "credit", "refund", "fee", "interest", "unknown"]} />
+      </div>
+    </div>
+  );
+}
+
+function CrudPanel({
+  title,
+  form,
+  listTitle,
+  rows,
+}: {
+  title: string;
+  form: ReactNode;
+  listTitle: string;
+  rows: Array<{ key: string; title: string; meta: string; action?: () => void }>;
+}) {
+  return (
+    <section className="grid gap-6 lg:grid-cols-[360px_1fr]">
+      <Panel title={title}>{form}</Panel>
+      <Panel title={listTitle}>
+        <SimpleList empty={`No ${listTitle.toLowerCase()} yet.`} rows={rows} />
+      </Panel>
+    </section>
+  );
+}
+
+function Checkbox({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+      <input type="checkbox" className="h-4 w-4 accent-cyan-800" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      {label}
+    </label>
+  );
+}
+
+function Select({ value, onChange, options }: { value: string; onChange: (value: string) => void; options: string[] }) {
+  return (
+    <select className={inputClass} value={value} onChange={(event) => onChange(event.target.value)}>
+      {options.map((option) => (
+        <option key={option} value={option}>
+          {option}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function SaveButton({ isSaving, label }: { isSaving: boolean; label: string }) {
+  return (
+    <button type="submit" className={buttonClass} disabled={isSaving}>
+      {isSaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
+      {isSaving ? "Saving" : label}
+    </button>
+  );
+}

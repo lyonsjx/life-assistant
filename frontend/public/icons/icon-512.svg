@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Life Assistant">
+  <rect width="512" height="512" rx="112" fill="#155e75"/>
+  <path d="M126 154c0-22.091 17.909-40 40-40h180c22.091 0 40 17.909 40 40v204c0 22.091-17.909 40-40 40H166c-22.091 0-40-17.909-40-40V154Z" fill="#fff"/>
+  <path d="M184 194h144M184 256h144M184 318h84" stroke="#155e75" stroke-width="28" stroke-linecap="round"/>
+  <circle cx="352" cy="320" r="28" fill="#22d3ee"/>
+</svg>

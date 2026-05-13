@@ -1,0 +1,268 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+from datetime import date, datetime, time, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, SQLModel, create_engine
+
+from app.database import get_session
+from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
+from app.reminders.rules import seed_default_reminder_rules
+from app.reminders.service import get_reminder_settings
+from app.scheduling.seed import seed_default_scheduling_data
+
+
+@pytest.fixture
+def client() -> Generator[TestClient, None, None]:
+    test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        seed_default_schedule_data(session)
+        seed_default_scheduling_data(session)
+        seed_default_finance_import_data(session)
+        get_reminder_settings(session)
+        seed_default_reminder_rules(session)
+
+    def get_test_session() -> Generator[Session, None, None]:
+        with Session(test_engine) as session:
+            yield session
+
+    app.dependency_overrides[get_session] = get_test_session
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def future_time(minutes: int = 60) -> str:
+    return (datetime.now(timezone.utc) + timedelta(minutes=minutes)).isoformat()
+
+
+def past_time(minutes: int = 60) -> str:
+    return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+
+
+def test_creating_reminder(client: TestClient) -> None:
+    response = client.post(
+        "/reminders",
+        json={
+            "title": "Manual reminder",
+            "source_module": "core",
+            "source_object_type": "manual",
+            "source_object_id": 1,
+            "reminder_type": "time_based",
+            "trigger_at": future_time(),
+            "priority": "medium",
+            "status": "pending",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["title"] == "Manual reminder"
+
+
+def test_triggering_due_reminder_and_no_duplicate_events(client: TestClient) -> None:
+    reminder = client.post(
+        "/reminders",
+        json={
+            "title": "Due reminder",
+            "source_module": "core",
+            "source_object_type": "manual",
+            "source_object_id": 2,
+            "reminder_type": "time_based",
+            "trigger_at": past_time(),
+            "priority": "high",
+            "status": "pending",
+        },
+    ).json()
+
+    first = client.post("/reminders/trigger-due")
+    second = client.post("/reminders/trigger-due")
+    events = client.get("/reminders/events").json()
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert any(item["id"] == reminder["id"] and item["status"] == "triggered" for item in first.json())
+    assert len([event for event in events if event["reminder_id"] == reminder["id"] and event["event_type"] == "triggered"]) == 1
+
+
+def test_snoozing_dismissing_and_completing_reminder(client: TestClient) -> None:
+    reminder = client.post(
+        "/reminders",
+        json={
+            "title": "Action reminder",
+            "source_module": "core",
+            "source_object_type": "manual",
+            "source_object_id": 3,
+            "reminder_type": "time_based",
+            "trigger_at": future_time(),
+            "priority": "medium",
+            "status": "pending",
+        },
+    ).json()
+    completed_reminder = client.post(
+        "/reminders",
+        json={
+            "title": "Complete me",
+            "source_module": "core",
+            "source_object_type": "manual",
+            "source_object_id": 4,
+            "reminder_type": "time_based",
+            "trigger_at": future_time(),
+            "priority": "medium",
+            "status": "pending",
+        },
+    ).json()
+
+    snoozed = client.post(f"/reminders/{reminder['id']}/snooze", json={"minutes": 45})
+    dismissed = client.post(f"/reminders/{reminder['id']}/dismiss")
+    completed = client.post(f"/reminders/{completed_reminder['id']}/complete")
+
+    assert snoozed.json()["status"] == "snoozed"
+    assert dismissed.json()["status"] == "dismissed"
+    assert completed.json()["status"] == "completed"
+
+
+def test_overdue_reminder_detection(client: TestClient) -> None:
+    client.post(
+        "/reminders",
+        json={
+            "title": "Overdue reminder",
+            "source_module": "core",
+            "source_object_type": "manual",
+            "source_object_id": 5,
+            "reminder_type": "due_date",
+            "trigger_at": past_time(120),
+            "due_at": past_time(60),
+            "priority": "high",
+            "status": "pending",
+        },
+    )
+
+    overdue = client.get("/reminders/overdue")
+
+    assert overdue.status_code == 200
+    assert any(item["title"] == "Overdue reminder" for item in overdue.json())
+
+
+def test_time_block_creates_and_completes_reminder(client: TestClient) -> None:
+    request = client.post(
+        "/scheduling/requests",
+        json={
+            "title": "Reminder block",
+            "source_module": "test",
+            "source_object_type": "manual",
+            "source_object_id": 10,
+            "requested_category": "admin",
+            "estimated_minutes": 30,
+            "priority": "medium",
+            "rigidity": "anchored",
+            "earliest_date": date.today().isoformat(),
+            "latest_date": date.today().isoformat(),
+        },
+    ).json()
+    client.post(f"/scheduling/requests/{request['id']}/schedule")
+    block = client.get(f"/schedule/day?date={date.today().isoformat()}").json()["time_blocks"][0]
+    reminders = client.get("/reminders").json()
+
+    assert any(item["source_object_type"] == "TimeBlock" and item["source_object_id"] == block["id"] for item in reminders)
+
+    client.patch(f"/time-blocks/{block['id']}", json={"status": "completed"})
+    updated = client.get("/reminders").json()
+    assert any(item["source_object_type"] == "TimeBlock" and item["source_object_id"] == block["id"] and item["status"] == "completed" for item in updated)
+
+
+def test_bill_creates_due_reminders(client: TestClient) -> None:
+    response = client.post(
+        "/finance/bills",
+        json={
+            "name": "Pay Amex",
+            "amount": 100,
+            "due_day": 20,
+            "due_date": (date.today() + timedelta(days=10)).isoformat(),
+            "frequency": "monthly",
+            "autopay": False,
+            "reminder_days_before": 3,
+            "active": True,
+        },
+    )
+    reminders = client.get("/reminders").json()
+
+    assert response.status_code == 201
+    assert len([item for item in reminders if item["source_object_type"] == "Bill" and item["source_object_id"] == response.json()["id"]]) >= 2
+
+
+def test_review_item_creates_reminder(client: TestClient) -> None:
+    review = client.post(
+        "/core/review",
+        json={"source_module": "finance", "source_object_type": "import", "source_object_id": 1, "title": "Import failed", "severity": "important", "status": "open"},
+    )
+    reminders = client.get("/reminders").json()
+
+    assert review.status_code == 201
+    assert any(item["source_object_type"] == "ReviewItem" and item["source_object_id"] == review.json()["id"] for item in reminders)
+
+
+def test_reminder_rules_apply_category_offsets(client: TestClient) -> None:
+    rule = client.post(
+        "/reminders/rules",
+        json={
+            "name": "Admin 30 before",
+            "source_module": "planner",
+            "source_object_type": "TimeBlock",
+            "category": "admin",
+            "offset_minutes": 30,
+            "offset_direction": "before",
+            "default_priority": "high",
+            "enabled": True,
+        },
+    )
+    request = client.post(
+        "/scheduling/requests",
+        json={
+            "title": "Admin rule block",
+            "source_module": "planner",
+            "source_object_type": "manual",
+            "source_object_id": 11,
+            "requested_category": "admin",
+            "estimated_minutes": 30,
+            "priority": "medium",
+            "rigidity": "anchored",
+            "earliest_date": date.today().isoformat(),
+            "latest_date": date.today().isoformat(),
+        },
+    ).json()
+    client.post(f"/scheduling/requests/{request['id']}/schedule")
+    reminders = client.get("/reminders").json()
+
+    assert rule.status_code == 201
+    assert any("30 min before" in item["title"] and item["priority"] == "high" for item in reminders)
+
+
+def test_daily_digest_includes_due_reminders(client: TestClient) -> None:
+    client.post(
+        "/reminders",
+        json={
+            "title": "Digest reminder",
+            "source_module": "core",
+            "source_object_type": "manual",
+            "source_object_id": 12,
+            "reminder_type": "time_based",
+            "trigger_at": datetime.combine(date.today(), time(9, 0), tzinfo=timezone.utc).isoformat(),
+            "priority": "medium",
+            "status": "pending",
+        },
+    )
+    digest = client.get(f"/reminders/daily-digest?date={date.today().isoformat()}")
+
+    assert digest.status_code == 200
+    assert any(item["title"] == "Digest reminder" for item in digest.json()["top_reminders"])
+
+
+def test_trigger_check_records_system_log(client: TestClient) -> None:
+    client.post("/reminders/trigger-due")
+    logs = client.get("/core/system-log?module=reminders").json()
+
+    assert any("Reminder trigger check completed" in log["message"] for log in logs)

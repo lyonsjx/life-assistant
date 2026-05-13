@@ -1,0 +1,343 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+from datetime import date, datetime, time, timedelta, timezone
+
+import pytest
+from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, SQLModel, create_engine, select
+
+from app.calendar_integrations.event_mapping import time_block_to_google_event
+from app.calendar_integrations.google_busy_import import import_google_busy_events
+from app.calendar_integrations.google_oauth import decrypt_token, encrypt_token
+from app.calendar_integrations.google_sync import delete_google_event_for_time_block, sync_selected_time_blocks, sync_time_block_to_google
+from app.models import CalendarIntegration, CalendarSyncMapping, GoogleBusyEvent, ReviewItem, ScheduleConflict, SystemLog, TimeBlock
+from app.scheduling.conflict_detection import detect_schedule_conflicts
+
+
+class FakeGoogleCalendarClient:
+    def __init__(
+        self,
+        fail: bool = False,
+        missing_update: bool = False,
+        missing_delete: bool = False,
+        events_payload: dict | None = None,
+        sync_token_error_once: bool = False,
+    ) -> None:
+        self.fail = fail
+        self.missing_update = missing_update
+        self.missing_delete = missing_delete
+        self.events_payload = events_payload or {"items": [], "nextSyncToken": "sync-next"}
+        self.sync_token_error_once = sync_token_error_once
+        self.created: list[dict] = []
+        self.updated: list[tuple[str, str, dict]] = []
+        self.deleted: list[tuple[str, str]] = []
+        self.refreshed = False
+
+    def create_event(self, calendar_id: str, event: dict) -> dict:
+        if self.fail:
+            raise RuntimeError("google unavailable")
+        self.created.append(event)
+        return {"id": f"event-{len(self.created)}", **event}
+
+    def update_event(self, calendar_id: str, event_id: str, event: dict) -> dict:
+        if self.fail:
+            raise RuntimeError("google unavailable")
+        if self.missing_update:
+            self.missing_update = False
+            raise RuntimeError("404 not found")
+        self.updated.append((calendar_id, event_id, event))
+        return {"id": event_id, **event}
+
+    def delete_event(self, calendar_id: str, event_id: str) -> None:
+        if self.fail:
+            raise RuntimeError("google unavailable")
+        if self.missing_delete:
+            raise RuntimeError("404 not found")
+        self.deleted.append((calendar_id, event_id))
+
+    def refresh_access_token(self, refresh_token: str) -> dict:
+        self.refreshed = True
+        return {"access_token": "refreshed-access", "expires_in": 3600}
+
+    def list_calendars(self) -> list[dict]:
+        return [
+            {"id": "primary", "summary": "Personal"},
+            {"id": "life-calendar", "summary": "Life Assistant"},
+        ]
+
+    def list_events(
+        self,
+        calendar_id: str,
+        *,
+        time_min: datetime | None = None,
+        time_max: datetime | None = None,
+        sync_token: str | None = None,
+    ) -> dict:
+        if sync_token and self.sync_token_error_once:
+            self.sync_token_error_once = False
+            raise RuntimeError("410 Gone")
+        return self.events_payload
+
+
+@pytest.fixture
+def session(monkeypatch: pytest.MonkeyPatch) -> Generator[Session, None, None]:
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "client-id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "client-secret")
+    monkeypatch.setenv("GOOGLE_REDIRECT_URI", "http://localhost:8000/calendar/google/callback")
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as db_session:
+        db_session.add(
+            CalendarIntegration(
+                provider="google",
+                status="connected",
+                google_account_email="person@example.com",
+                access_token_encrypted=encrypt_token("access-token"),
+                refresh_token_encrypted=encrypt_token("refresh-token"),
+                life_assistant_calendar_id="life-calendar",
+            )
+        )
+        db_session.commit()
+        yield db_session
+
+
+def add_time_block(session: Session, *, title: str = "Lower A") -> TimeBlock:
+    block = TimeBlock(
+        title=title,
+        category="training",
+        date=date(2026, 5, 11),
+        start_time=time(18, 0),
+        end_time=time(19, 0),
+        estimated_minutes=60,
+        priority="high",
+        rigidity="anchored",
+        recurrence="none",
+        status="scheduled",
+        sync_to_google_calendar=True,
+    )
+    session.add(block)
+    session.commit()
+    session.refresh(block)
+    return block
+
+
+def test_mapping_time_block_to_google_event_payload(session: Session) -> None:
+    block = add_time_block(session, title="Quality run")
+    payload = time_block_to_google_event(block, timezone_name="America/Toronto")
+
+    assert payload["summary"] == "Quality run"
+    assert payload["start"]["dateTime"].startswith("2026-05-11T18:00:00")
+    assert payload["end"]["dateTime"].startswith("2026-05-11T19:00:00")
+    assert payload["extendedProperties"]["private"]["life_assistant_object_type"] == "time_block"
+    assert payload["extendedProperties"]["private"]["life_assistant_object_id"] == str(block.id)
+    assert payload["extendedProperties"]["private"]["life_assistant_source_module"] == "training"
+    assert "Generated by Life Assistant" in payload["description"]
+    assert payload["transparency"] == "opaque"
+
+
+def test_sync_avoids_duplicate_events(session: Session) -> None:
+    block = add_time_block(session)
+    fake_client = FakeGoogleCalendarClient()
+
+    first = sync_time_block_to_google(session, block, client=fake_client)
+    second = sync_time_block_to_google(session, block, client=fake_client)
+
+    assert first.google_event_id == second.google_event_id
+    assert len(fake_client.created) == 1
+    assert len(fake_client.updated) == 0
+    mappings = session.exec(select(CalendarSyncMapping)).all()
+    assert len(mappings) == 1
+
+
+def test_sync_updates_existing_mapped_event(session: Session) -> None:
+    block = add_time_block(session)
+    fake_client = FakeGoogleCalendarClient()
+
+    sync_time_block_to_google(session, block, client=fake_client)
+    block.title = "Lower A updated"
+    session.add(block)
+    session.commit()
+    sync_time_block_to_google(session, block, client=fake_client)
+
+    assert len(fake_client.created) == 1
+    assert len(fake_client.updated) == 1
+    assert fake_client.updated[0][2]["summary"] == "Lower A updated"
+
+
+def test_sync_recreates_missing_mapped_google_event(session: Session) -> None:
+    block = add_time_block(session)
+    fake_client = FakeGoogleCalendarClient()
+    sync_time_block_to_google(session, block, client=fake_client)
+    block.title = "Lower A recreated"
+    session.add(block)
+    session.commit()
+    fake_client.missing_update = True
+
+    sync_time_block_to_google(session, block, client=fake_client)
+
+    mapping = session.exec(select(CalendarSyncMapping).where(CalendarSyncMapping.local_object_id == block.id)).first()
+    assert mapping is not None
+    assert mapping.google_event_id == "event-2"
+    assert len(fake_client.created) == 2
+
+
+def test_sync_error_marks_local_status(session: Session) -> None:
+    block = add_time_block(session)
+    fake_client = FakeGoogleCalendarClient(fail=True)
+
+    with pytest.raises(RuntimeError):
+        sync_time_block_to_google(session, block, client=fake_client)
+
+    session.refresh(block)
+    integration = session.exec(select(CalendarIntegration).where(CalendarIntegration.provider == "google")).first()
+    assert block.google_sync_status == "error"
+    assert integration is not None
+    assert integration.last_sync_status == "error"
+    assert "google unavailable" in (integration.last_error or "")
+    log = session.exec(select(SystemLog).where(SystemLog.module == "calendar", SystemLog.level == "error")).first()
+    assert log is not None
+
+
+def test_repeated_sync_failure_creates_review_item(session: Session) -> None:
+    block = add_time_block(session)
+    fake_client = FakeGoogleCalendarClient(fail=True)
+
+    for _ in range(2):
+        with pytest.raises(RuntimeError):
+            sync_time_block_to_google(session, block, client=fake_client)
+
+    review = session.exec(select(ReviewItem).where(ReviewItem.source_module == "calendar", ReviewItem.status == "open")).first()
+    assert review is not None
+    assert review.source_object_id == block.id
+
+
+def test_token_refresh_path_is_used(session: Session) -> None:
+    integration = session.exec(select(CalendarIntegration).where(CalendarIntegration.provider == "google")).one()
+    integration.token_expiry = datetime.now(timezone.utc) - timedelta(minutes=1)
+    session.add(integration)
+    session.commit()
+    block = add_time_block(session)
+    fake_client = FakeGoogleCalendarClient()
+
+    sync_time_block_to_google(session, block, client=fake_client)
+
+    session.refresh(integration)
+    assert fake_client.refreshed is True
+    assert decrypt_token(integration.access_token_encrypted) == "refreshed-access"
+
+
+def test_delete_mapped_event(session: Session) -> None:
+    block = add_time_block(session)
+    fake_client = FakeGoogleCalendarClient()
+    sync_time_block_to_google(session, block, client=fake_client)
+
+    deleted = delete_google_event_for_time_block(session, block, client=fake_client)
+
+    mapping = session.exec(select(CalendarSyncMapping).where(CalendarSyncMapping.local_object_id == block.id)).first()
+    session.refresh(block)
+    assert deleted is True
+    assert fake_client.deleted == [("life-calendar", "event-1")]
+    assert mapping is not None
+    assert mapping.status == "deleted"
+    assert block.google_calendar_event_id is None
+    assert block.google_sync_status == "not_synced"
+
+
+def test_delete_missing_mapped_event_marks_mapping_deleted(session: Session) -> None:
+    block = add_time_block(session)
+    fake_client = FakeGoogleCalendarClient()
+    sync_time_block_to_google(session, block, client=fake_client)
+    fake_client.missing_delete = True
+
+    deleted = delete_google_event_for_time_block(session, block, client=fake_client)
+
+    mapping = session.exec(select(CalendarSyncMapping).where(CalendarSyncMapping.local_object_id == block.id)).first()
+    assert deleted is True
+    assert mapping is not None
+    assert mapping.status == "deleted"
+
+
+def test_google_sync_preserves_local_source_of_truth(session: Session) -> None:
+    block = add_time_block(session, title="Study block")
+    fake_client = FakeGoogleCalendarClient()
+    sync_time_block_to_google(session, block, client=fake_client)
+    fake_client.updated.clear()
+
+    block.title = "Study block from Life Assistant"
+    session.add(block)
+    session.commit()
+    result = sync_selected_time_blocks(session, client=fake_client)
+
+    session.refresh(block)
+    assert result.synced == 1
+    assert block.title == "Study block from Life Assistant"
+    assert fake_client.updated[0][2]["summary"] == "Study block from Life Assistant"
+
+
+def google_event_payload(*, transparency: str = "opaque", event_id: str = "busy-1") -> dict:
+    return {
+        "items": [
+            {
+                "id": event_id,
+                "summary": "External appointment",
+                "status": "confirmed",
+                "transparency": transparency,
+                "start": {"dateTime": "2026-05-11T18:30:00-04:00"},
+                "end": {"dateTime": "2026-05-11T19:30:00-04:00"},
+            }
+        ],
+        "nextSyncToken": "sync-next",
+    }
+
+
+def test_busy_event_import_stores_google_busy_event(session: Session) -> None:
+    fake_client = FakeGoogleCalendarClient(events_payload=google_event_payload())
+
+    result = import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+
+    saved = session.exec(select(GoogleBusyEvent).where(GoogleBusyEvent.google_event_id == "busy-1")).first()
+    assert result.imported == 1
+    assert saved is not None
+    assert saved.summary == "External appointment"
+
+
+def test_busy_event_overlap_creates_schedule_conflict(session: Session) -> None:
+    add_time_block(session, title="Workout overlap")
+    fake_client = FakeGoogleCalendarClient(events_payload=google_event_payload())
+    import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+
+    conflicts = detect_schedule_conflicts(session, start_date=date(2026, 5, 11), end_date=date(2026, 5, 11))
+
+    conflict = next(conflict for conflict in conflicts if conflict.source_module == "calendar" and conflict.conflict_type == "overlap")
+    assert conflict.severity == "critical"
+    assert session.exec(select(ScheduleConflict).where(ScheduleConflict.id == conflict.id)).first() is not None
+
+
+def test_busy_import_410_sync_token_runs_full_sync(session: Session) -> None:
+    integration = session.exec(select(CalendarIntegration).where(CalendarIntegration.provider == "google")).one()
+    integration.busy_sync_token = "old-token"
+    session.add(integration)
+    session.commit()
+    fake_client = FakeGoogleCalendarClient(events_payload=google_event_payload(event_id="busy-410"), sync_token_error_once=True)
+
+    result = import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+
+    assert result.full_sync is True
+    assert result.imported == 1
+    session.refresh(integration)
+    assert integration.busy_sync_token == "sync-next"
+
+
+def test_transparent_google_events_do_not_create_busy_conflicts(session: Session) -> None:
+    add_time_block(session, title="Workout no conflict")
+    fake_client = FakeGoogleCalendarClient(events_payload=google_event_payload(transparency="transparent"))
+    import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+
+    conflicts = detect_schedule_conflicts(session, start_date=date(2026, 5, 11), end_date=date(2026, 5, 11))
+
+    assert not [conflict for conflict in conflicts if conflict.source_module == "calendar" and conflict.conflict_type == "overlap"]

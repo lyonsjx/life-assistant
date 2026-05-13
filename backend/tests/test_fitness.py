@@ -1,0 +1,267 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+from datetime import date, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, SQLModel, create_engine, select
+
+from app.database import get_session
+from app.fitness.metrics import recalculate_weekly_metrics
+from app.fitness.seed import seed_default_fitness_data
+from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
+from app.meals.seed import seed_default_meals_data
+from app.housework.seed import seed_default_housework_data
+from app.models import LiftingWorkout, RunningWorkout, ScheduleConflict, TimeBlock
+from app.scheduling.conflict_detection import detect_schedule_conflicts
+from app.scheduling.seed import seed_default_scheduling_data
+
+
+@pytest.fixture
+def client() -> Generator[TestClient, None, None]:
+    test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        seed_default_schedule_data(session)
+        seed_default_scheduling_data(session)
+        seed_default_finance_import_data(session)
+        seed_default_meals_data(session)
+        seed_default_housework_data(session)
+        seed_default_fitness_data(session)
+
+    def get_test_session() -> Generator[Session, None, None]:
+        with Session(test_engine) as session:
+            yield session
+
+    app.dependency_overrides[get_session] = get_test_session
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def create_plan(client: TestClient) -> dict:
+    response = client.post(
+        "/fitness/plans",
+        json={
+            "name": "Test Hybrid",
+            "plan_type": "hybrid",
+            "start_date": date.today().isoformat(),
+            "status": "active",
+            "weekly_mileage_target": 20,
+            "lifting_days_per_week": 4,
+            "running_days_per_week": 4,
+        },
+    )
+    assert response.status_code == 201
+    return response.json()
+
+
+def test_creating_fitness_plan(client: TestClient) -> None:
+    plan = create_plan(client)
+
+    assert plan["name"] == "Test Hybrid"
+    assert plan["weekly_mileage_target"] == 20
+
+
+def test_generating_default_hybrid_plan(client: TestClient) -> None:
+    response = client.post("/fitness/plans/generate-default-hybrid", json={"week_start_date": date.today().isoformat()})
+
+    assert response.status_code == 201
+    plan = response.json()
+    runs = client.get("/fitness/running/workouts").json()
+    lifts = client.get("/fitness/lifting/workouts").json()
+    assert plan["status"] == "active"
+    assert len([run for run in runs if run["fitness_plan_id"] == plan["id"]]) == 4
+    assert len([lift for lift in lifts if lift["fitness_plan_id"] == plan["id"]]) == 4
+
+
+def test_creating_running_workout(client: TestClient) -> None:
+    response = client.post(
+        "/fitness/running/workouts",
+        json={
+            "fitness_plan_id": None,
+            "title": "Easy Run",
+            "workout_type": "easy",
+            "planned_date": date.today().isoformat(),
+            "planned_distance": 4,
+            "planned_distance_unit": "mi",
+            "planned_duration_minutes": 40,
+            "planned_intensity": "easy",
+            "status": "planned",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["title"] == "Easy Run"
+
+
+def test_creating_lifting_workout_from_template(client: TestClient) -> None:
+    template = client.get("/fitness/lifting/templates").json()[0]
+    response = client.post(
+        "/fitness/lifting/workouts",
+        json={
+            "fitness_plan_id": None,
+            "workout_template_id": template["id"],
+            "title": template["name"],
+            "planned_date": date.today().isoformat(),
+            "planned_duration_minutes": 60,
+            "focus": template["focus"],
+            "status": "planned",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["workout_template_id"] == template["id"]
+
+
+def test_scheduling_run_creates_schedule_request(client: TestClient) -> None:
+    run = client.post(
+        "/fitness/running/workouts",
+        json={
+            "title": "Quality Run",
+            "workout_type": "tempo",
+            "planned_date": date.today().isoformat(),
+            "planned_distance": 5,
+            "planned_distance_unit": "mi",
+            "planned_duration_minutes": 50,
+            "planned_intensity": "hard",
+            "status": "planned",
+        },
+    ).json()
+
+    request = client.post(f"/fitness/running/workouts/{run['id']}/request-schedule")
+
+    assert request.status_code == 200
+    payload = request.json()
+    assert payload["source_module"] == "fitness"
+    assert payload["source_object_type"] == "RunningWorkout"
+    assert payload["requested_category"] == "fitness"
+
+
+def test_scheduling_lift_creates_schedule_request(client: TestClient) -> None:
+    lift = client.post(
+        "/fitness/lifting/workouts",
+        json={"title": "Lower A - Squat", "planned_date": date.today().isoformat(), "planned_duration_minutes": 60, "focus": "lower", "status": "planned"},
+    ).json()
+
+    request = client.post(f"/fitness/lifting/workouts/{lift['id']}/request-schedule")
+
+    assert request.status_code == 200
+    assert request.json()["source_object_type"] == "LiftingWorkout"
+
+
+def test_logging_run_completes_linked_workout(client: TestClient) -> None:
+    run = client.post(
+        "/fitness/running/workouts",
+        json={"title": "Manual Easy Run", "workout_type": "easy", "planned_date": date.today().isoformat(), "planned_distance": 3, "planned_distance_unit": "mi", "planned_duration_minutes": 30, "planned_intensity": "easy", "status": "planned"},
+    ).json()
+    log = client.post(
+        "/fitness/running/logs",
+        json={"running_workout_id": run["id"], "date": date.today().isoformat(), "distance": 3, "distance_unit": "mi", "duration_minutes": 30, "source": "manual"},
+    )
+
+    assert log.status_code == 201
+    updated = client.get(f"/fitness/running/workouts/{run['id']}").json()
+    assert updated["status"] == "completed"
+
+
+def test_logging_lift_sets_and_completing_workout(client: TestClient) -> None:
+    lift = client.post(
+        "/fitness/lifting/workouts",
+        json={"title": "Upper A", "planned_date": date.today().isoformat(), "planned_duration_minutes": 60, "focus": "upper", "status": "planned"},
+    ).json()
+    log = client.post(
+        "/fitness/lifting/logs",
+        json={"lifting_workout_id": lift["id"], "exercise_name": "Bench Press", "set_number": 1, "reps": 5, "weight": 135, "weight_unit": "lb", "completed": True},
+    )
+    completed = client.post(f"/fitness/lifting/workouts/{lift['id']}/complete")
+
+    assert log.status_code == 201
+    assert completed.status_code == 200
+    assert completed.json()["status"] == "completed"
+
+
+def test_calculating_weekly_mileage(client: TestClient) -> None:
+    client.post("/fitness/running/logs", json={"date": date.today().isoformat(), "distance": 5, "distance_unit": "mi", "duration_minutes": 45, "source": "manual"})
+    client.post("/fitness/running/logs", json={"date": date.today().isoformat(), "distance": 5, "distance_unit": "km", "duration_minutes": 30, "source": "manual"})
+
+    metrics = client.get(f"/fitness/metrics/week?week_start={date.today().isoformat()}").json()
+
+    assert metrics["total_running_distance"] == pytest.approx(8.11, abs=0.01)
+
+
+def test_calculating_lifting_volume_where_possible(client: TestClient) -> None:
+    lift = client.post(
+        "/fitness/lifting/workouts",
+        json={"title": "Volume Lift", "planned_date": date.today().isoformat(), "planned_duration_minutes": 60, "focus": "upper", "status": "completed"},
+    ).json()
+    client.post("/fitness/lifting/logs", json={"lifting_workout_id": lift["id"], "exercise_name": "Row", "set_number": 1, "reps": 10, "weight": 100, "weight_unit": "lb", "completed": True})
+    client.post("/fitness/lifting/logs", json={"lifting_workout_id": lift["id"], "exercise_name": "Carry", "set_number": 1, "duration_seconds": 45, "completed": True})
+
+    metrics = client.post(f"/fitness/metrics/recalculate?week_start={date.today().isoformat()}").json()
+
+    assert metrics["total_lifting_volume"] == 1000
+
+
+def test_detecting_hard_workout_conflicts(client: TestClient) -> None:
+    start = date.today() - timedelta(days=date.today().weekday())
+    client.patch("/fitness/settings", json={"max_hard_workouts_per_week": 1})
+    client.post("/fitness/running/workouts", json={"title": "Tempo", "workout_type": "tempo", "planned_date": start.isoformat(), "planned_distance": 5, "planned_distance_unit": "mi", "planned_duration_minutes": 50, "planned_intensity": "hard", "status": "planned"})
+    client.post("/fitness/lifting/workouts", json={"title": "Lower A", "planned_date": start.isoformat(), "planned_duration_minutes": 60, "focus": "lower", "status": "planned"})
+
+    conflicts = client.post(
+        "/scheduling/conflicts/detect",
+        params={"start_date": start.isoformat(), "end_date": (start + timedelta(days=6)).isoformat()},
+    ).json()
+
+    assert any("hard workout load" in conflict["title"].lower() for conflict in conflicts)
+    assert any("hard run and lower-body lift" in conflict["title"].lower() for conflict in conflicts)
+
+
+def test_detecting_long_run_near_lower_body_lift(client: TestClient) -> None:
+    start = date.today() - timedelta(days=date.today().weekday())
+    client.post("/fitness/running/workouts", json={"title": "Long Run", "workout_type": "long_run", "planned_date": (start + timedelta(days=5)).isoformat(), "planned_distance": 8, "planned_distance_unit": "mi", "planned_duration_minutes": 80, "planned_intensity": "moderate", "status": "planned"})
+    client.post("/fitness/lifting/workouts", json={"title": "Lower B", "planned_date": (start + timedelta(days=4)).isoformat(), "planned_duration_minutes": 60, "focus": "lower", "status": "planned"})
+
+    conflicts = client.post(
+        "/scheduling/conflicts/detect",
+        params={"start_date": start.isoformat(), "end_date": (start + timedelta(days=6)).isoformat()},
+    ).json()
+
+    assert any("long run is close" in conflict["title"].lower() for conflict in conflicts)
+
+
+def test_weekly_review_includes_fitness_metrics(client: TestClient) -> None:
+    start = date.today() - timedelta(days=date.today().weekday())
+    client.post("/fitness/running/logs", json={"date": start.isoformat(), "distance": 4, "distance_unit": "mi", "duration_minutes": 40, "source": "manual"})
+
+    response = client.get(f"/dashboard/weekly-review?week_start={start.isoformat()}")
+
+    assert response.status_code == 200
+    summary = response.json()["fitness_summary"]
+    assert summary["total_mileage"] == 4
+
+
+def test_today_dashboard_includes_today_fitness_items(client: TestClient) -> None:
+    client.post("/fitness/running/workouts", json={"title": "Today Run", "workout_type": "easy", "planned_date": date.today().isoformat(), "planned_distance": 3, "planned_distance_unit": "mi", "planned_duration_minutes": 30, "planned_intensity": "easy", "status": "planned"})
+
+    response = client.get(f"/dashboard/today?date={date.today().isoformat()}")
+
+    assert response.status_code == 200
+    assert any(item["title"] == "Today Run" for item in response.json()["fitness_today"])
+
+
+def test_google_calendar_sync_eligibility_for_fitness_time_blocks(client: TestClient) -> None:
+    run = client.post(
+        "/fitness/running/workouts",
+        json={"title": "Calendar Run", "workout_type": "easy", "planned_date": date.today().isoformat(), "planned_distance": 4, "planned_distance_unit": "mi", "planned_duration_minutes": 40, "planned_intensity": "easy", "status": "planned"},
+    ).json()
+    client.post(f"/fitness/running/workouts/{run['id']}/request-schedule")
+    client.post("/scheduling/requests/process-pending")
+    week = client.get(f"/schedule/week?week_start={date.today().isoformat()}").json()
+    blocks = [block for day in week["days"] for block in day["time_blocks"] if block["category"] == "fitness"]
+
+    assert blocks
+    assert blocks[0]["sync_to_google_calendar"] is True

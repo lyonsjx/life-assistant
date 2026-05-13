@@ -1,0 +1,260 @@
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { Bot, CheckCircle2, Loader2, MessageSquarePlus, ShieldCheck, Trash2, XCircle } from "lucide-react";
+
+import {
+  approveAssistantProposal,
+  createAssistantConversation,
+  deleteAssistantConversation,
+  getAssistantConversation,
+  getAssistantConversations,
+  rejectAssistantProposal,
+  sendAssistantMessage,
+} from "./api";
+import type { AssistantConversation, AssistantConversationDetail, AssistantProposal } from "./types";
+
+const suggestedPrompts = [
+  "What do I need to deal with today?",
+  "What needs review?",
+  "Why is my schedule overloaded?",
+  "Summarize my Garmin data this week.",
+  "Do I have a meal plan and grocery list for next week?",
+  "What housework is piling up?",
+  "What finance items need attention?",
+];
+
+function parseActions(proposal: AssistantProposal): unknown[] {
+  try {
+    const parsed = JSON.parse(proposal.proposed_actions_json || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export default function AssistantSection() {
+  const [conversations, setConversations] = useState<AssistantConversation[]>([]);
+  const [detail, setDetail] = useState<AssistantConversationDetail | null>(null);
+  const [input, setInput] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function loadConversations(selectId?: number) {
+    const rows = await getAssistantConversations();
+    setConversations(rows);
+    const selectedId = selectId ?? detail?.id ?? rows[0]?.id;
+    if (selectedId) {
+      setDetail(await getAssistantConversation(selectedId));
+    } else {
+      setDetail(null);
+    }
+  }
+
+  useEffect(() => {
+    loadConversations().catch((caught) => setError(caught instanceof Error ? caught.message : "Unable to load assistant"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const activeProposals = useMemo(() => detail?.proposals.filter((proposal) => ["proposed", "failed"].includes(proposal.status)) ?? [], [detail]);
+
+  async function ensureConversation(): Promise<AssistantConversationDetail> {
+    if (detail) return detail;
+    const conversation = await createAssistantConversation();
+    const nextDetail = await getAssistantConversation(conversation.id);
+    setConversations((current) => [conversation, ...current]);
+    setDetail(nextDetail);
+    return nextDetail;
+  }
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!input.trim()) return;
+    setIsLoading(true);
+    setError(null);
+    try {
+      const conversation = await ensureConversation();
+      const response = await sendAssistantMessage(conversation.id, input.trim());
+      setInput("");
+      setDetail(await getAssistantConversation(response.conversation.id));
+      await loadConversations(response.conversation.id);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Assistant message failed");
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  async function handlePrompt(prompt: string) {
+    setInput(prompt);
+    const conversation = await ensureConversation();
+    setIsLoading(true);
+    setError(null);
+    try {
+      const response = await sendAssistantMessage(conversation.id, prompt);
+      setDetail(await getAssistantConversation(response.conversation.id));
+      await loadConversations(response.conversation.id);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Assistant message failed");
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  async function handleNewConversation() {
+    setError(null);
+    const conversation = await createAssistantConversation();
+    await loadConversations(conversation.id);
+  }
+
+  async function handleDeleteConversation(conversation: AssistantConversation) {
+    setError(null);
+    await deleteAssistantConversation(conversation.id);
+    setDetail(null);
+    await loadConversations();
+  }
+
+  async function handleProposal(proposal: AssistantProposal, action: "approve" | "reject") {
+    setIsLoading(true);
+    setError(null);
+    try {
+      if (action === "approve") {
+        await approveAssistantProposal(proposal.id);
+      } else {
+        await rejectAssistantProposal(proposal.id);
+      }
+      if (detail) setDetail(await getAssistantConversation(detail.id));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Proposal update failed");
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  return (
+    <section className="grid gap-6 lg:grid-cols-[280px_1fr]">
+      <aside className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-lg font-semibold">Conversations</h2>
+          <button type="button" onClick={() => void handleNewConversation()} className="rounded-md border border-stone-300 p-2 text-stone-700 hover:border-cyan-700 hover:text-cyan-800" aria-label="New conversation">
+            <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="grid gap-2">
+          {conversations.map((conversation) => (
+            <button
+              key={conversation.id}
+              type="button"
+              className={`rounded-md border px-3 py-2 text-left text-sm ${detail?.id === conversation.id ? "border-cyan-700 bg-cyan-50 text-cyan-950" : "border-stone-200 bg-white text-slate-700 hover:border-cyan-700"}`}
+              onClick={() => loadConversations(conversation.id)}
+            >
+              <span className="block font-semibold">{conversation.title}</span>
+              <span className="text-xs text-stone-500">{conversation.status}</span>
+            </button>
+          ))}
+          {!conversations.length ? <p className="text-sm text-stone-500">Start a conversation to ask about local app data.</p> : null}
+        </div>
+      </aside>
+
+      <div className="flex min-h-[640px] flex-col rounded-lg border border-stone-200 bg-white shadow-sm">
+        <div className="border-b border-stone-200 px-5 py-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="flex items-center gap-2 text-xl font-semibold">
+                <Bot className="h-5 w-5 text-cyan-800" aria-hidden="true" />
+                Assistant Console
+              </h2>
+              <p className="mt-1 text-sm text-stone-500">Read-only by default. Write proposals require approval and use existing app services.</p>
+            </div>
+            {detail ? (
+              <button type="button" className="inline-flex items-center gap-2 rounded-md border border-stone-300 px-3 py-2 text-sm font-semibold text-stone-700 hover:border-rose-400 hover:text-rose-700" onClick={() => void handleDeleteConversation(detail)}>
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                Delete
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {error ? <div className="border-b border-rose-100 bg-rose-50 px-5 py-3 text-sm text-rose-800">{error}</div> : null}
+
+        <div className="flex-1 overflow-y-auto px-5 py-4">
+          {!detail ? (
+            <div className="rounded-lg border border-dashed border-stone-300 p-6 text-center">
+              <Bot className="mx-auto h-8 w-8 text-cyan-800" aria-hidden="true" />
+              <p className="mt-3 font-semibold">Ask from one place</p>
+              <p className="mt-1 text-sm text-stone-500">The local deterministic assistant can summarize Today, Review, Garmin, Meals, Housework, Finance, and System status.</p>
+            </div>
+          ) : (
+            <div className="grid gap-3">
+              {detail.messages.map((message) => (
+                <article key={message.id} className={`max-w-[90%] rounded-lg px-4 py-3 ${message.role === "user" ? "ml-auto bg-cyan-800 text-white" : "bg-stone-100 text-slate-800"}`}>
+                  <p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p>
+                </article>
+              ))}
+            </div>
+          )}
+
+          {activeProposals.length ? (
+            <div className="mt-5 grid gap-3">
+              <h3 className="text-sm font-semibold uppercase text-stone-500">Proposal Review</h3>
+              {activeProposals.map((proposal) => (
+                <article key={proposal.id} className="rounded-lg border border-amber-200 bg-amber-50 p-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div>
+                      <div className="mb-2 flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold uppercase text-amber-800 ring-1 ring-amber-200">{proposal.risk_level}</span>
+                        <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold uppercase text-stone-600 ring-1 ring-stone-200">{proposal.status}</span>
+                      </div>
+                      <h4 className="font-semibold text-slate-950">{proposal.title}</h4>
+                      {proposal.description ? <p className="mt-1 text-sm leading-6 text-stone-700">{proposal.description}</p> : null}
+                      <details className="mt-3 md:hidden">
+                        <summary className="cursor-pointer text-sm font-semibold text-cyan-800">Show proposed actions</summary>
+                        <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-white p-3 text-xs text-stone-700">{JSON.stringify(parseActions(proposal), null, 2)}</pre>
+                      </details>
+                      <pre className="mt-3 hidden max-h-40 overflow-auto rounded-md bg-white p-3 text-xs text-stone-700 md:block">{JSON.stringify(parseActions(proposal), null, 2)}</pre>
+                      {proposal.validation_errors_json ? <p className="mt-2 text-sm text-rose-700">{proposal.validation_errors_json}</p> : null}
+                    </div>
+                    <div className="flex shrink-0 gap-2">
+                      <button type="button" disabled={isLoading || proposal.status !== "proposed"} onClick={() => void handleProposal(proposal, "approve")} className="inline-flex items-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white disabled:bg-stone-400">
+                        <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                        Approve
+                      </button>
+                      <button type="button" disabled={isLoading || proposal.status !== "proposed"} onClick={() => void handleProposal(proposal, "reject")} className="inline-flex items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-700 disabled:text-stone-400">
+                        <XCircle className="h-4 w-4" aria-hidden="true" />
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="border-t border-stone-200 p-4">
+          <div className="mb-3 flex flex-wrap gap-2">
+            {suggestedPrompts.slice(0, 4).map((prompt) => (
+              <button key={prompt} type="button" className="rounded-full border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:border-cyan-700 hover:text-cyan-800" onClick={() => void handlePrompt(prompt)}>
+                {prompt}
+              </button>
+            ))}
+          </div>
+          <form onSubmit={handleSubmit} className="flex gap-3">
+            <label className="sr-only" htmlFor="assistant-message">
+              Ask assistant
+            </label>
+            <input
+              id="assistant-message"
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              placeholder="Ask about today, review items, Garmin, schedule, meals, finance, or housework"
+              className="min-h-11 flex-1 rounded-md border border-stone-300 px-3 py-2 text-base outline-none focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+            />
+            <button type="submit" disabled={isLoading || !input.trim()} className="inline-flex min-h-11 items-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white disabled:bg-stone-400">
+              {isLoading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ShieldCheck className="h-4 w-4" aria-hidden="true" />}
+              Ask
+            </button>
+          </form>
+        </div>
+      </div>
+    </section>
+  );
+}

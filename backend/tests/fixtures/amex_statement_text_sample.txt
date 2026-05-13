@@ -1,0 +1,9 @@
+American Express
+Statement
+Account Ending 1001
+Statement Period April 10, 2026 - May 9, 2026
+Payment Due Date June 1, 2026
+New Balance $432.10
+Minimum Payment Due $10.00
+May 01 Coffee Shop $7.25
+May 02 Payment Received $100.00

@@ -1,0 +1,856 @@
+from __future__ import annotations
+
+from datetime import date, time, timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlmodel import Session, select
+
+from ..core.audit_log import record_audit_log
+from ..database import get_session
+from ..models import (
+    CopyTextResult,
+    GroceryList,
+    GroceryListCreate,
+    GroceryListDetail,
+    GroceryListGenerateRequest,
+    GroceryListItem,
+    GroceryListItemCreate,
+    GroceryListItemRead,
+    GroceryListItemUpdate,
+    GroceryListRead,
+    GroceryListUpdate,
+    GroceryStore,
+    GroceryStoreCreate,
+    GroceryStoreRead,
+    MealPlan,
+    MealPlanCreate,
+    MealPlanDetail,
+    MealPlanEntry,
+    MealPlanEntryCreate,
+    MealPlanEntryRead,
+    MealPlanEntryUpdate,
+    MealPlanGenerateRequest,
+    MealPlanRead,
+    MealPlanUpdate,
+    MealPrepSession,
+    MealPrepSessionCreate,
+    MealPrepSessionRead,
+    MealPrepSessionUpdate,
+    MealsDashboardSummary,
+    PantryItem,
+    PantryItemCreate,
+    PantryItemRead,
+    PantryItemUpdate,
+    PantryStaplesToGroceryListRequest,
+    Recipe,
+    RecipeCreate,
+    RecipeDetail,
+    RecipeImportRaw,
+    RecipeImportRun,
+    RecipeImportRunRead,
+    RecipeImportUrlRequest,
+    RecipeIngredient,
+    RecipeIngredientCreate,
+    RecipeIngredientRead,
+    RecipeIngredientUpdate,
+    RecipeInstruction,
+    RecipeInstructionCreate,
+    RecipeInstructionRead,
+    RecipeInstructionUpdate,
+    RecipeRead,
+    RecipeTag,
+    RecipeTagCreate,
+    RecipeTagRead,
+    RecipeTagLink,
+    RecipeUpdate,
+    ReviewItem,
+    ScheduleRequest,
+    ScheduleRequestRead,
+    ShoppingTrip,
+    ShoppingTripCreate,
+    ShoppingTripRead,
+    ShoppingTripUpdate,
+    utc_now,
+)
+from .grocery import add_low_stock_staples_to_grocery_list, generate_grocery_list_from_meal_plan, grocery_list_as_text
+from .importer import approve_recipe_import, import_recipe_url, reject_recipe_import
+from .meal_planning import duplicate_meal_plan, generate_simple_meal_plan
+from .normalization import GROCERY_CATEGORIES, normalize_ingredient_name, parse_ingredient_line
+from .scheduling_hooks import create_grocery_shopping_request, create_meal_prep_request
+
+
+router = APIRouter(prefix="/meals", tags=["meals"])
+
+
+def week_start_for(value: date) -> date:
+    return value - timedelta(days=value.weekday())
+
+
+def get_recipe_or_404(session: Session, recipe_id: int) -> Recipe:
+    recipe = session.get(Recipe, recipe_id)
+    if recipe is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe not found")
+    return recipe
+
+
+def build_recipe_detail(session: Session, recipe: Recipe) -> RecipeDetail:
+    ingredients = list(session.exec(select(RecipeIngredient).where(RecipeIngredient.recipe_id == recipe.id).order_by(RecipeIngredient.id)).all())
+    instructions = list(session.exec(select(RecipeInstruction).where(RecipeInstruction.recipe_id == recipe.id).order_by(RecipeInstruction.step_number)).all())
+    links = list(session.exec(select(RecipeTagLink).where(RecipeTagLink.recipe_id == recipe.id)).all())
+    tag_ids = [link.tag_id for link in links]
+    tags = list(session.exec(select(RecipeTag).where(RecipeTag.id.in_(tag_ids))).all()) if tag_ids else []
+    return RecipeDetail(recipe=recipe, ingredients=ingredients, instructions=instructions, tags=tags)
+
+
+def build_meal_plan_detail(session: Session, meal_plan: MealPlan) -> MealPlanDetail:
+    entries = list(
+        session.exec(
+            select(MealPlanEntry)
+            .where(MealPlanEntry.meal_plan_id == meal_plan.id)
+            .order_by(MealPlanEntry.date, MealPlanEntry.meal_slot, MealPlanEntry.created_at)
+        ).all()
+    )
+    return MealPlanDetail(meal_plan=meal_plan, entries=entries)
+
+
+def build_grocery_list_detail(session: Session, grocery_list: GroceryList) -> GroceryListDetail:
+    items = list(
+        session.exec(
+            select(GroceryListItem)
+            .where(GroceryListItem.grocery_list_id == grocery_list.id)
+            .order_by(GroceryListItem.grocery_category, GroceryListItem.ingredient_name)
+        ).all()
+    )
+    return GroceryListDetail(grocery_list=grocery_list, items=items)
+
+
+@router.get("/dashboard", response_model=MealsDashboardSummary)
+def get_meals_dashboard(week_start: date | None = None, session: Session = Depends(get_session)) -> MealsDashboardSummary:
+    start = week_start_for(week_start or date.today())
+    end = start + timedelta(days=6)
+    today = date.today()
+    active_plan = session.exec(
+        select(MealPlan).where(MealPlan.week_start_date == start, MealPlan.status.in_(["active", "draft"])).order_by(MealPlan.created_at.desc())
+    ).first()
+    if active_plan is None and week_start is not None:
+        active_plan = session.exec(
+            select(MealPlan).where(MealPlan.week_start_date == week_start, MealPlan.status.in_(["active", "draft"])).order_by(MealPlan.created_at.desc())
+        ).first()
+        if active_plan is not None:
+            start = active_plan.week_start_date
+            end = start + timedelta(days=6)
+    upcoming_meals = []
+    todays_meals = []
+    grocery_list = None
+    shopping_trip = None
+    meal_prep = None
+    if active_plan and active_plan.id:
+        upcoming_meals = list(
+            session.exec(
+                select(MealPlanEntry)
+                .where(MealPlanEntry.meal_plan_id == active_plan.id, MealPlanEntry.date >= today)
+                .order_by(MealPlanEntry.date, MealPlanEntry.meal_slot)
+            ).all()
+        )
+        todays_meals = [entry for entry in upcoming_meals if entry.date == today]
+        grocery_list = session.exec(select(GroceryList).where(GroceryList.meal_plan_id == active_plan.id).order_by(GroceryList.created_at.desc())).first()
+        if grocery_list:
+            shopping_trip = session.exec(select(ShoppingTrip).where(ShoppingTrip.grocery_list_id == grocery_list.id).order_by(ShoppingTrip.planned_date)).first()
+        meal_prep = session.exec(select(MealPrepSession).where(MealPrepSession.meal_plan_id == active_plan.id).order_by(MealPrepSession.planned_date)).first()
+    low_stock_count = len(list_low_stock_items(session))
+    favorites = list(session.exec(select(Recipe).where(Recipe.active == True, Recipe.favorite == True).order_by(Recipe.title).limit(6)).all())  # noqa: E712
+    imports = list(session.exec(select(RecipeImportRun).order_by(RecipeImportRun.created_at.desc()).limit(6)).all())
+    needing_review = list(session.exec(select(RecipeImportRun).where(RecipeImportRun.status == "needs_review").order_by(RecipeImportRun.created_at.desc())).all())
+    review_items = list(
+        session.exec(
+            select(ReviewItem)
+            .where(ReviewItem.source_module == "meals", ReviewItem.status == "open")
+            .order_by(ReviewItem.created_at.desc())
+            .limit(8)
+        ).all()
+    )
+    schedule_requests = list(
+        session.exec(
+            select(ScheduleRequest)
+            .where(ScheduleRequest.source_module == "meals", ScheduleRequest.status.in_(["pending", "scheduled"]))
+            .order_by(ScheduleRequest.created_at.desc())
+            .limit(8)
+        ).all()
+    )
+    shopping_trip_today = session.exec(
+        select(ShoppingTrip).where(ShoppingTrip.planned_date == today).order_by(ShoppingTrip.planned_start_time, ShoppingTrip.created_at.desc())
+    ).first()
+    meal_prep_today = session.exec(
+        select(MealPrepSession).where(MealPrepSession.planned_date == today).order_by(MealPrepSession.planned_start_time, MealPrepSession.created_at.desc())
+    ).first()
+    return MealsDashboardSummary(
+        week_start=start,
+        active_meal_plan=active_plan,
+        upcoming_planned_meals=upcoming_meals[:10],
+        todays_meals=todays_meals,
+        grocery_list_status=grocery_list.status if grocery_list else None,
+        grocery_list_id=grocery_list.id if grocery_list else None,
+        pantry_low_stock_count=low_stock_count,
+        shopping_trip_status=shopping_trip.status if shopping_trip else None,
+        meal_prep_status=meal_prep.status if meal_prep else None,
+        favorite_recipes=favorites,
+        recent_recipe_imports=imports,
+        recipes_needing_review=needing_review,
+        review_items=review_items,
+        schedule_requests=schedule_requests,
+        shopping_trip_today=shopping_trip_today,
+        meal_prep_today=meal_prep_today,
+    )
+
+
+@router.get("/grocery-categories", response_model=list[str])
+def get_grocery_categories() -> list[str]:
+    return GROCERY_CATEGORIES
+
+
+@router.get("/tags", response_model=list[RecipeTagRead])
+def list_recipe_tags(session: Session = Depends(get_session)) -> list[RecipeTag]:
+    return list(session.exec(select(RecipeTag).order_by(RecipeTag.tag_type, RecipeTag.name)).all())
+
+
+@router.post("/tags", response_model=RecipeTagRead, status_code=status.HTTP_201_CREATED)
+def create_recipe_tag(tag: RecipeTagCreate, session: Session = Depends(get_session)) -> RecipeTag:
+    existing = session.exec(select(RecipeTag).where(RecipeTag.name == tag.name, RecipeTag.tag_type == tag.tag_type)).first()
+    if existing:
+        return existing
+    db_tag = RecipeTag.model_validate(tag)
+    session.add(db_tag)
+    session.commit()
+    session.refresh(db_tag)
+    return db_tag
+
+
+@router.get("/recipes", response_model=list[RecipeRead])
+def list_recipes(
+    search: str | None = None,
+    meal_type: str | None = None,
+    favorite: bool | None = None,
+    high_protein: bool = False,
+    high_fiber: bool = False,
+    quick: bool = False,
+    max_time: int | None = None,
+    session: Session = Depends(get_session),
+) -> list[Recipe]:
+    recipes = list(session.exec(select(Recipe).where(Recipe.active == True).order_by(Recipe.title)).all())  # noqa: E712
+    if search:
+        recipes = [recipe for recipe in recipes if search.lower() in recipe.title.lower()]
+    if meal_type:
+        recipes = [recipe for recipe in recipes if recipe.meal_type == meal_type]
+    if favorite is not None:
+        recipes = [recipe for recipe in recipes if recipe.favorite == favorite]
+    if high_protein:
+        recipes = [recipe for recipe in recipes if (recipe.protein_grams or 0) >= 25]
+    if high_fiber:
+        recipes = [recipe for recipe in recipes if (recipe.fiber_grams or 0) >= 8]
+    if quick:
+        recipes = [recipe for recipe in recipes if (recipe.total_minutes or 999) <= 30]
+    if max_time is not None:
+        recipes = [recipe for recipe in recipes if (recipe.total_minutes or 999) <= max_time]
+    return recipes
+
+
+@router.post("/recipes", response_model=RecipeRead, status_code=status.HTTP_201_CREATED)
+def create_recipe(recipe: RecipeCreate, session: Session = Depends(get_session)) -> Recipe:
+    db_recipe = Recipe.model_validate(recipe)
+    session.add(db_recipe)
+    session.commit()
+    session.refresh(db_recipe)
+    record_audit_log(session, actor="user", module="meals", action="create_recipe", object_type="recipe", object_id=db_recipe.id, after=db_recipe.model_dump())
+    return db_recipe
+
+
+@router.get("/recipes/{recipe_id}", response_model=RecipeDetail)
+def get_recipe(recipe_id: int, session: Session = Depends(get_session)) -> RecipeDetail:
+    return build_recipe_detail(session, get_recipe_or_404(session, recipe_id))
+
+
+@router.patch("/recipes/{recipe_id}", response_model=RecipeRead)
+def update_recipe(recipe_id: int, recipe_update: RecipeUpdate, session: Session = Depends(get_session)) -> Recipe:
+    recipe = get_recipe_or_404(session, recipe_id)
+    before = recipe.model_dump()
+    for field, value in recipe_update.model_dump(exclude_unset=True).items():
+        setattr(recipe, field, value)
+    recipe.updated_at = utc_now()
+    session.add(recipe)
+    session.commit()
+    session.refresh(recipe)
+    record_audit_log(session, actor="user", module="meals", action="update_recipe", object_type="recipe", object_id=recipe.id, before=before, after=recipe.model_dump())
+    return recipe
+
+
+@router.delete("/recipes/{recipe_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_recipe(recipe_id: int, session: Session = Depends(get_session)) -> Response:
+    recipe = get_recipe_or_404(session, recipe_id)
+    recipe.active = False
+    recipe.updated_at = utc_now()
+    session.add(recipe)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/recipes/{recipe_id}/ingredients", response_model=list[RecipeIngredientRead])
+def list_recipe_ingredients(recipe_id: int, session: Session = Depends(get_session)) -> list[RecipeIngredient]:
+    get_recipe_or_404(session, recipe_id)
+    return list(session.exec(select(RecipeIngredient).where(RecipeIngredient.recipe_id == recipe_id).order_by(RecipeIngredient.id)).all())
+
+
+@router.post("/recipes/{recipe_id}/ingredients", response_model=RecipeIngredientRead, status_code=status.HTTP_201_CREATED)
+def create_recipe_ingredient(recipe_id: int, ingredient: RecipeIngredientCreate, session: Session = Depends(get_session)) -> RecipeIngredient:
+    get_recipe_or_404(session, recipe_id)
+    db_ingredient = RecipeIngredient.model_validate(ingredient)
+    db_ingredient.recipe_id = recipe_id
+    if not db_ingredient.normalized_ingredient_name:
+        parsed = parse_ingredient_line(db_ingredient.ingredient_name)
+        db_ingredient.normalized_ingredient_name = parsed.normalized_name
+    session.add(db_ingredient)
+    session.commit()
+    session.refresh(db_ingredient)
+    return db_ingredient
+
+
+@router.patch("/recipes/ingredients/{ingredient_id}", response_model=RecipeIngredientRead)
+def update_recipe_ingredient(ingredient_id: int, ingredient_update: RecipeIngredientUpdate, session: Session = Depends(get_session)) -> RecipeIngredient:
+    ingredient = session.get(RecipeIngredient, ingredient_id)
+    if ingredient is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe ingredient not found")
+    update_data = ingredient_update.model_dump(exclude_unset=True)
+    for field, value in update_data.items():
+        setattr(ingredient, field, value)
+    if "ingredient_name" in update_data and "normalized_ingredient_name" not in update_data:
+        ingredient.normalized_ingredient_name = parse_ingredient_line(ingredient.ingredient_name).normalized_name
+    ingredient.updated_at = utc_now()
+    session.add(ingredient)
+    session.commit()
+    session.refresh(ingredient)
+    return ingredient
+
+
+@router.delete("/recipes/ingredients/{ingredient_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_recipe_ingredient(ingredient_id: int, session: Session = Depends(get_session)) -> Response:
+    ingredient = session.get(RecipeIngredient, ingredient_id)
+    if ingredient is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe ingredient not found")
+    session.delete(ingredient)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/recipes/{recipe_id}/instructions", response_model=RecipeInstructionRead, status_code=status.HTTP_201_CREATED)
+def create_recipe_instruction(recipe_id: int, instruction: RecipeInstructionCreate, session: Session = Depends(get_session)) -> RecipeInstruction:
+    get_recipe_or_404(session, recipe_id)
+    db_instruction = RecipeInstruction.model_validate(instruction)
+    db_instruction.recipe_id = recipe_id
+    session.add(db_instruction)
+    session.commit()
+    session.refresh(db_instruction)
+    return db_instruction
+
+
+@router.patch("/recipes/instructions/{instruction_id}", response_model=RecipeInstructionRead)
+def update_recipe_instruction(instruction_id: int, instruction_update: RecipeInstructionUpdate, session: Session = Depends(get_session)) -> RecipeInstruction:
+    instruction = session.get(RecipeInstruction, instruction_id)
+    if instruction is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe instruction not found")
+    for field, value in instruction_update.model_dump(exclude_unset=True).items():
+        setattr(instruction, field, value)
+    instruction.updated_at = utc_now()
+    session.add(instruction)
+    session.commit()
+    session.refresh(instruction)
+    return instruction
+
+
+@router.delete("/recipes/instructions/{instruction_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_recipe_instruction(instruction_id: int, session: Session = Depends(get_session)) -> Response:
+    instruction = session.get(RecipeInstruction, instruction_id)
+    if instruction is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe instruction not found")
+    session.delete(instruction)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/recipes/{recipe_id}/favorite", response_model=RecipeRead)
+def toggle_recipe_favorite(recipe_id: int, session: Session = Depends(get_session)) -> Recipe:
+    recipe = get_recipe_or_404(session, recipe_id)
+    before = recipe.model_dump()
+    recipe.favorite = not recipe.favorite
+    recipe.updated_at = utc_now()
+    session.add(recipe)
+    session.commit()
+    session.refresh(recipe)
+    record_audit_log(session, actor="user", module="meals", action="toggle_recipe_favorite", object_type="recipe", object_id=recipe.id, before=before, after=recipe.model_dump())
+    return recipe
+
+
+@router.post("/recipes/{recipe_id}/tags/{tag_id}", response_model=RecipeDetail)
+def add_recipe_tag(recipe_id: int, tag_id: int, session: Session = Depends(get_session)) -> RecipeDetail:
+    recipe = get_recipe_or_404(session, recipe_id)
+    if session.get(RecipeTag, tag_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe tag not found")
+    existing = session.exec(select(RecipeTagLink).where(RecipeTagLink.recipe_id == recipe_id, RecipeTagLink.tag_id == tag_id)).first()
+    if existing is None:
+        session.add(RecipeTagLink(recipe_id=recipe_id, tag_id=tag_id))
+        session.commit()
+    return build_recipe_detail(session, recipe)
+
+
+@router.delete("/recipes/{recipe_id}/tags/{tag_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_recipe_tag(recipe_id: int, tag_id: int, session: Session = Depends(get_session)) -> Response:
+    get_recipe_or_404(session, recipe_id)
+    link = session.exec(select(RecipeTagLink).where(RecipeTagLink.recipe_id == recipe_id, RecipeTagLink.tag_id == tag_id)).first()
+    if link is not None:
+        session.delete(link)
+        session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/imports/url", response_model=RecipeImportRunRead, status_code=status.HTTP_201_CREATED)
+def import_recipe_from_url(request: RecipeImportUrlRequest, session: Session = Depends(get_session)) -> RecipeImportRun:
+    return import_recipe_url(session, request.source_url)
+
+
+@router.get("/imports", response_model=list[RecipeImportRunRead])
+def list_recipe_imports(session: Session = Depends(get_session)) -> list[RecipeImportRun]:
+    return list(session.exec(select(RecipeImportRun).order_by(RecipeImportRun.created_at.desc())).all())
+
+
+@router.get("/imports/{import_run_id}")
+def get_recipe_import(import_run_id: int, session: Session = Depends(get_session)) -> dict:
+    run = session.get(RecipeImportRun, import_run_id)
+    if run is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe import not found")
+    raw = session.exec(select(RecipeImportRaw).where(RecipeImportRaw.import_run_id == import_run_id)).first()
+    return {"run": run, "raw": raw}
+
+
+@router.post("/imports/{import_run_id}/approve", response_model=RecipeRead)
+def approve_import(import_run_id: int, session: Session = Depends(get_session)) -> Recipe:
+    try:
+        return approve_recipe_import(session, import_run_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/imports/{import_run_id}/reject", response_model=RecipeImportRunRead)
+def reject_import(import_run_id: int, session: Session = Depends(get_session)) -> RecipeImportRun:
+    try:
+        return reject_recipe_import(session, import_run_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/plans", response_model=list[MealPlanRead])
+def list_meal_plans(session: Session = Depends(get_session)) -> list[MealPlan]:
+    return list(session.exec(select(MealPlan).order_by(MealPlan.week_start_date.desc(), MealPlan.created_at.desc())).all())
+
+
+@router.post("/plans", response_model=MealPlanRead, status_code=status.HTTP_201_CREATED)
+def create_meal_plan(meal_plan: MealPlanCreate, session: Session = Depends(get_session)) -> MealPlan:
+    db_plan = MealPlan.model_validate(meal_plan)
+    session.add(db_plan)
+    session.commit()
+    session.refresh(db_plan)
+    return db_plan
+
+
+@router.get("/plans/{meal_plan_id}", response_model=MealPlanDetail)
+def get_meal_plan(meal_plan_id: int, session: Session = Depends(get_session)) -> MealPlanDetail:
+    meal_plan = session.get(MealPlan, meal_plan_id)
+    if meal_plan is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meal plan not found")
+    return build_meal_plan_detail(session, meal_plan)
+
+
+@router.patch("/plans/{meal_plan_id}", response_model=MealPlanRead)
+def update_meal_plan(meal_plan_id: int, meal_plan_update: MealPlanUpdate, session: Session = Depends(get_session)) -> MealPlan:
+    meal_plan = session.get(MealPlan, meal_plan_id)
+    if meal_plan is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meal plan not found")
+    for field, value in meal_plan_update.model_dump(exclude_unset=True).items():
+        setattr(meal_plan, field, value)
+    meal_plan.updated_at = utc_now()
+    session.add(meal_plan)
+    session.commit()
+    session.refresh(meal_plan)
+    return meal_plan
+
+
+@router.delete("/plans/{meal_plan_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_meal_plan(meal_plan_id: int, session: Session = Depends(get_session)) -> Response:
+    meal_plan = session.get(MealPlan, meal_plan_id)
+    if meal_plan is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meal plan not found")
+    meal_plan.status = "archived"
+    meal_plan.updated_at = utc_now()
+    session.add(meal_plan)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/plans/{meal_plan_id}/entries", response_model=MealPlanEntryRead, status_code=status.HTTP_201_CREATED)
+def create_meal_plan_entry(meal_plan_id: int, entry: MealPlanEntryCreate, session: Session = Depends(get_session)) -> MealPlanEntry:
+    if session.get(MealPlan, meal_plan_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meal plan not found")
+    db_entry = MealPlanEntry.model_validate(entry)
+    db_entry.meal_plan_id = meal_plan_id
+    session.add(db_entry)
+    session.commit()
+    session.refresh(db_entry)
+    return db_entry
+
+
+@router.patch("/plans/entries/{entry_id}", response_model=MealPlanEntryRead)
+def update_meal_plan_entry(entry_id: int, entry_update: MealPlanEntryUpdate, session: Session = Depends(get_session)) -> MealPlanEntry:
+    entry = session.get(MealPlanEntry, entry_id)
+    if entry is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meal plan entry not found")
+    for field, value in entry_update.model_dump(exclude_unset=True).items():
+        setattr(entry, field, value)
+    entry.updated_at = utc_now()
+    session.add(entry)
+    session.commit()
+    session.refresh(entry)
+    return entry
+
+
+@router.delete("/plans/entries/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_meal_plan_entry(entry_id: int, session: Session = Depends(get_session)) -> Response:
+    entry = session.get(MealPlanEntry, entry_id)
+    if entry is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meal plan entry not found")
+    session.delete(entry)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/plans/generate", response_model=MealPlanRead, status_code=status.HTTP_201_CREATED)
+def generate_meal_plan(request: MealPlanGenerateRequest, session: Session = Depends(get_session)) -> MealPlan:
+    return generate_simple_meal_plan(session, request)
+
+
+@router.post("/plans/{meal_plan_id}/duplicate", response_model=MealPlanRead, status_code=status.HTTP_201_CREATED)
+def duplicate_plan(meal_plan_id: int, session: Session = Depends(get_session)) -> MealPlan:
+    try:
+        return duplicate_meal_plan(session, meal_plan_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/grocery-lists", response_model=list[GroceryListRead])
+def list_grocery_lists(session: Session = Depends(get_session)) -> list[GroceryList]:
+    return list(session.exec(select(GroceryList).order_by(GroceryList.week_start_date.desc(), GroceryList.created_at.desc())).all())
+
+
+@router.post("/grocery-lists/generate", response_model=GroceryListRead, status_code=status.HTTP_201_CREATED)
+def generate_grocery_list(request: GroceryListGenerateRequest, session: Session = Depends(get_session)) -> GroceryList:
+    try:
+        return generate_grocery_list_from_meal_plan(session, request.meal_plan_id, remove_pantry_items=request.remove_pantry_items)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/grocery-lists/{grocery_list_id}", response_model=GroceryListDetail)
+def get_grocery_list(grocery_list_id: int, session: Session = Depends(get_session)) -> GroceryListDetail:
+    grocery_list = session.get(GroceryList, grocery_list_id)
+    if grocery_list is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grocery list not found")
+    return build_grocery_list_detail(session, grocery_list)
+
+
+@router.patch("/grocery-lists/{grocery_list_id}", response_model=GroceryListRead)
+def update_grocery_list(grocery_list_id: int, grocery_list_update: GroceryListUpdate, session: Session = Depends(get_session)) -> GroceryList:
+    grocery_list = session.get(GroceryList, grocery_list_id)
+    if grocery_list is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grocery list not found")
+    for field, value in grocery_list_update.model_dump(exclude_unset=True).items():
+        setattr(grocery_list, field, value)
+    grocery_list.updated_at = utc_now()
+    session.add(grocery_list)
+    session.commit()
+    session.refresh(grocery_list)
+    return grocery_list
+
+
+@router.post("/grocery-lists/{grocery_list_id}/items", response_model=GroceryListItemRead, status_code=status.HTTP_201_CREATED)
+def create_grocery_list_item(grocery_list_id: int, item: GroceryListItemCreate, session: Session = Depends(get_session)) -> GroceryListItem:
+    if session.get(GroceryList, grocery_list_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grocery list not found")
+    db_item = GroceryListItem.model_validate(item)
+    db_item.grocery_list_id = grocery_list_id
+    if not db_item.normalized_ingredient_name:
+        db_item.normalized_ingredient_name = normalize_ingredient_name(db_item.ingredient_name)
+    session.add(db_item)
+    session.commit()
+    session.refresh(db_item)
+    return db_item
+
+
+@router.patch("/grocery-lists/items/{item_id}", response_model=GroceryListItemRead)
+def update_grocery_list_item(item_id: int, item_update: GroceryListItemUpdate, session: Session = Depends(get_session)) -> GroceryListItem:
+    item = session.get(GroceryListItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grocery list item not found")
+    update_data = item_update.model_dump(exclude_unset=True)
+    for field, value in update_data.items():
+        setattr(item, field, value)
+    if "ingredient_name" in update_data and "normalized_ingredient_name" not in update_data:
+        item.normalized_ingredient_name = normalize_ingredient_name(item.ingredient_name)
+    item.updated_at = utc_now()
+    session.add(item)
+    session.commit()
+    session.refresh(item)
+    return item
+
+
+@router.delete("/grocery-lists/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_grocery_list_item(item_id: int, session: Session = Depends(get_session)) -> Response:
+    item = session.get(GroceryListItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grocery list item not found")
+    session.delete(item)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/grocery-lists/{grocery_list_id}/copy-text", response_model=CopyTextResult)
+def copy_grocery_list_text(grocery_list_id: int, session: Session = Depends(get_session)) -> CopyTextResult:
+    try:
+        return CopyTextResult(text=grocery_list_as_text(session, grocery_list_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/grocery-lists/{grocery_list_id}/mark-completed", response_model=GroceryListRead)
+def mark_grocery_list_completed(grocery_list_id: int, session: Session = Depends(get_session)) -> GroceryList:
+    grocery_list = session.get(GroceryList, grocery_list_id)
+    if grocery_list is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grocery list not found")
+    grocery_list.status = "completed"
+    grocery_list.updated_at = utc_now()
+    for item in session.exec(select(GroceryListItem).where(GroceryListItem.grocery_list_id == grocery_list_id)).all():
+        item.checked = True
+        item.updated_at = utc_now()
+        session.add(item)
+    session.add(grocery_list)
+    session.commit()
+    session.refresh(grocery_list)
+    return grocery_list
+
+
+def list_low_stock_items(session: Session) -> list[PantryItem]:
+    items = session.exec(select(PantryItem).where(PantryItem.active == True, PantryItem.staple == True)).all()  # noqa: E712
+    return [item for item in items if item.low_stock_threshold is not None and (item.quantity or 0) <= item.low_stock_threshold]
+
+
+@router.get("/pantry/low-stock", response_model=list[PantryItemRead])
+def get_low_stock_pantry(session: Session = Depends(get_session)) -> list[PantryItem]:
+    return list_low_stock_items(session)
+
+
+@router.get("/pantry", response_model=list[PantryItemRead])
+def list_pantry_items(session: Session = Depends(get_session)) -> list[PantryItem]:
+    return list(session.exec(select(PantryItem).where(PantryItem.active == True).order_by(PantryItem.grocery_category, PantryItem.name)).all())  # noqa: E712
+
+
+@router.post("/pantry", response_model=PantryItemRead, status_code=status.HTTP_201_CREATED)
+def create_pantry_item(item: PantryItemCreate, session: Session = Depends(get_session)) -> PantryItem:
+    db_item = PantryItem.model_validate(item)
+    if not db_item.normalized_name:
+        db_item.normalized_name = normalize_ingredient_name(db_item.name)
+    session.add(db_item)
+    session.commit()
+    session.refresh(db_item)
+    return db_item
+
+
+@router.patch("/pantry/{pantry_item_id}", response_model=PantryItemRead)
+def update_pantry_item(pantry_item_id: int, item_update: PantryItemUpdate, session: Session = Depends(get_session)) -> PantryItem:
+    item = session.get(PantryItem, pantry_item_id)
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pantry item not found")
+    update_data = item_update.model_dump(exclude_unset=True)
+    for field, value in update_data.items():
+        setattr(item, field, value)
+    if "name" in update_data and "normalized_name" not in update_data:
+        item.normalized_name = normalize_ingredient_name(item.name)
+    item.updated_at = utc_now()
+    session.add(item)
+    session.commit()
+    session.refresh(item)
+    return item
+
+
+@router.delete("/pantry/{pantry_item_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_pantry_item(pantry_item_id: int, session: Session = Depends(get_session)) -> Response:
+    item = session.get(PantryItem, pantry_item_id)
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pantry item not found")
+    item.active = False
+    item.updated_at = utc_now()
+    session.add(item)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/pantry/add-staples-to-grocery-list", response_model=list[GroceryListItemRead])
+def add_pantry_staples_to_list(request: PantryStaplesToGroceryListRequest, session: Session = Depends(get_session)) -> list[GroceryListItem]:
+    try:
+        return add_low_stock_staples_to_grocery_list(session, request.grocery_list_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/stores", response_model=list[GroceryStoreRead])
+def list_grocery_stores(session: Session = Depends(get_session)) -> list[GroceryStore]:
+    return list(session.exec(select(GroceryStore).order_by(GroceryStore.preferred.desc(), GroceryStore.name)).all())
+
+
+@router.post("/stores", response_model=GroceryStoreRead, status_code=status.HTTP_201_CREATED)
+def create_grocery_store(store: GroceryStoreCreate, session: Session = Depends(get_session)) -> GroceryStore:
+    db_store = GroceryStore.model_validate(store)
+    session.add(db_store)
+    session.commit()
+    session.refresh(db_store)
+    return db_store
+
+
+@router.get("/shopping-trips", response_model=list[ShoppingTripRead])
+def list_shopping_trips(session: Session = Depends(get_session)) -> list[ShoppingTrip]:
+    return list(session.exec(select(ShoppingTrip).order_by(ShoppingTrip.planned_date.desc(), ShoppingTrip.created_at.desc())).all())
+
+
+@router.post("/shopping-trips", response_model=ShoppingTripRead, status_code=status.HTTP_201_CREATED)
+def create_shopping_trip(trip: ShoppingTripCreate, session: Session = Depends(get_session)) -> ShoppingTrip:
+    db_trip = ShoppingTrip.model_validate(trip)
+    session.add(db_trip)
+    session.flush()
+    session.commit()
+    session.refresh(db_trip)
+    if db_trip.id is not None:
+        create_grocery_shopping_request(session, db_trip)
+    session.refresh(db_trip)
+    return db_trip
+
+
+@router.patch("/shopping-trips/{trip_id}", response_model=ShoppingTripRead)
+def update_shopping_trip(trip_id: int, trip_update: ShoppingTripUpdate, session: Session = Depends(get_session)) -> ShoppingTrip:
+    trip = session.get(ShoppingTrip, trip_id)
+    if trip is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shopping trip not found")
+    for field, value in trip_update.model_dump(exclude_unset=True).items():
+        setattr(trip, field, value)
+    trip.updated_at = utc_now()
+    session.add(trip)
+    session.commit()
+    session.refresh(trip)
+    return trip
+
+
+@router.delete("/shopping-trips/{trip_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_shopping_trip(trip_id: int, session: Session = Depends(get_session)) -> Response:
+    trip = session.get(ShoppingTrip, trip_id)
+    if trip is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shopping trip not found")
+    session.delete(trip)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/shopping-trips/{trip_id}/request-schedule", response_model=ScheduleRequestRead)
+def request_trip_schedule(trip_id: int, session: Session = Depends(get_session)) -> ScheduleRequest:
+    trip = session.get(ShoppingTrip, trip_id)
+    if trip is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shopping trip not found")
+    return create_grocery_shopping_request(session, trip)
+
+
+@router.post("/shopping-trips/{trip_id}/create-planner-block", response_model=ScheduleRequestRead)
+def create_trip_planner_block(trip_id: int, session: Session = Depends(get_session)) -> ScheduleRequest:
+    return request_trip_schedule(trip_id, session)
+
+
+@router.post("/shopping-trips/{trip_id}/complete", response_model=ShoppingTripRead)
+def complete_shopping_trip(trip_id: int, session: Session = Depends(get_session)) -> ShoppingTrip:
+    trip = session.get(ShoppingTrip, trip_id)
+    if trip is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shopping trip not found")
+    trip.status = "completed"
+    trip.updated_at = utc_now()
+    session.add(trip)
+    session.commit()
+    session.refresh(trip)
+    return trip
+
+
+@router.get("/meal-prep", response_model=list[MealPrepSessionRead])
+def list_meal_prep_sessions(session: Session = Depends(get_session)) -> list[MealPrepSession]:
+    return list(session.exec(select(MealPrepSession).order_by(MealPrepSession.planned_date.desc(), MealPrepSession.created_at.desc())).all())
+
+
+@router.post("/meal-prep", response_model=MealPrepSessionRead, status_code=status.HTTP_201_CREATED)
+def create_meal_prep_session(meal_prep: MealPrepSessionCreate, session: Session = Depends(get_session)) -> MealPrepSession:
+    db_session = MealPrepSession.model_validate(meal_prep)
+    session.add(db_session)
+    session.flush()
+    session.commit()
+    session.refresh(db_session)
+    if db_session.id is not None:
+        create_meal_prep_request(session, db_session)
+    session.refresh(db_session)
+    return db_session
+
+
+@router.patch("/meal-prep/{session_id}", response_model=MealPrepSessionRead)
+def update_meal_prep_session(session_id: int, session_update: MealPrepSessionUpdate, session: Session = Depends(get_session)) -> MealPrepSession:
+    meal_prep = session.get(MealPrepSession, session_id)
+    if meal_prep is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meal prep session not found")
+    for field, value in session_update.model_dump(exclude_unset=True).items():
+        setattr(meal_prep, field, value)
+    meal_prep.updated_at = utc_now()
+    session.add(meal_prep)
+    session.commit()
+    session.refresh(meal_prep)
+    return meal_prep
+
+
+@router.delete("/meal-prep/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_meal_prep_session(session_id: int, session: Session = Depends(get_session)) -> Response:
+    meal_prep = session.get(MealPrepSession, session_id)
+    if meal_prep is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meal prep session not found")
+    session.delete(meal_prep)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/meal-prep/{session_id}/request-schedule", response_model=ScheduleRequestRead)
+def request_meal_prep_schedule(session_id: int, session: Session = Depends(get_session)) -> ScheduleRequest:
+    meal_prep = session.get(MealPrepSession, session_id)
+    if meal_prep is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meal prep session not found")
+    return create_meal_prep_request(session, meal_prep)
+
+
+@router.post("/meal-prep/{session_id}/create-planner-block", response_model=ScheduleRequestRead)
+def create_meal_prep_planner_block(session_id: int, session: Session = Depends(get_session)) -> ScheduleRequest:
+    return request_meal_prep_schedule(session_id, session)
+
+
+@router.post("/meal-prep/{session_id}/complete", response_model=MealPrepSessionRead)
+def complete_meal_prep_session(session_id: int, session: Session = Depends(get_session)) -> MealPrepSession:
+    meal_prep = session.get(MealPrepSession, session_id)
+    if meal_prep is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meal prep session not found")
+    meal_prep.status = "completed"
+    meal_prep.updated_at = utc_now()
+    session.add(meal_prep)
+    session.commit()
+    session.refresh(meal_prep)
+    return meal_prep

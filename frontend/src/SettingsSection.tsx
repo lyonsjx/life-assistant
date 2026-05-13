@@ -1,0 +1,694 @@
+import { useEffect, useMemo, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+import { Archive, CheckCircle2, Loader2, RotateCw, ShieldCheck, ToggleLeft, ToggleRight } from "lucide-react";
+
+import {
+  addAllowedOrigin,
+  changePassword,
+  completeOnboarding,
+  completeOnboardingStep,
+  createScheduleAnchor,
+  deleteAllowedOrigin,
+  exportSettings,
+  generateScheduleAnchorTemplates,
+  getAllowedOrigins,
+  getAuthSessions,
+  getAuthStatus,
+  getBackupSettings,
+  getCategoryLoadLimits,
+  getCoreHealth,
+  getDataSummary,
+  getEnergyProfiles,
+  getFeatureFlags,
+  getLocalNetworkSettings,
+  getLoginAttempts,
+  getModuleSettings,
+  getOnboarding,
+  getSetupChecks,
+  getScheduleAnchors,
+  getUserProfile,
+  resetOnboarding,
+  reauth,
+  revokeAuthSession,
+  revokeOtherAuthSessions,
+  runDatabaseBackup,
+  runFullBackup,
+  runSetupChecks,
+  seedAllSettingsDefaults,
+  seedScheduleAnchors,
+  skipOnboardingStep,
+  startOnboarding,
+  updateFeatureFlag,
+  updateLocalNetworkSettings,
+  updateModuleSetting,
+  updateUserProfile,
+} from "./api";
+import type {
+  BackupSettings,
+  AllowedOrigin,
+  AuthSession,
+  AuthStatus,
+  DataSummary,
+  EnergyProfile,
+  FeatureFlag,
+  ModuleSetting,
+  OnboardingPayload,
+  ScheduleAnchor,
+  SetupStatusSummary,
+  CategoryLoadLimit,
+  SystemHealthDetail,
+  LocalNetworkSettings,
+  LoginAttempt,
+  UserProfile,
+} from "./types";
+
+type SettingsView =
+  | "dashboard"
+  | "onboarding"
+  | "profile"
+  | "modules"
+  | "planner"
+  | "anchors"
+  | "energy"
+  | "load"
+  | "calendar"
+  | "finance"
+  | "meals"
+  | "housework"
+  | "fitness"
+  | "reminders"
+  | "assistant"
+  | "security"
+  | "backups"
+  | "privacy"
+  | "system"
+  | "flags";
+
+type Props = {
+  onModulesChange?: (modules: ModuleSetting[]) => void;
+  openSystem?: () => void;
+  openCalendar?: () => void;
+};
+
+const tabs: { key: SettingsView; label: string }[] = [
+  { key: "dashboard", label: "Dashboard" },
+  { key: "onboarding", label: "First-Run Setup" },
+  { key: "profile", label: "Profile" },
+  { key: "modules", label: "Modules" },
+  { key: "planner", label: "Planner" },
+  { key: "anchors", label: "Schedule Anchors" },
+  { key: "energy", label: "Energy Profile" },
+  { key: "load", label: "Load Limits" },
+  { key: "calendar", label: "Calendar" },
+  { key: "finance", label: "Finance" },
+  { key: "meals", label: "Meals" },
+  { key: "housework", label: "Housework" },
+  { key: "fitness", label: "Fitness" },
+  { key: "reminders", label: "Reminders" },
+  { key: "assistant", label: "Assistant" },
+  { key: "security", label: "Security" },
+  { key: "backups", label: "Backups" },
+  { key: "privacy", label: "Data & Privacy" },
+  { key: "system", label: "System" },
+  { key: "flags", label: "Feature Flags" },
+];
+
+const moduleDescriptions: Record<string, string> = {
+  planner: "Schedule generation, time blocks, conflicts, and schedule requests.",
+  tasks: "Tasks, inbox, habits, actions, and review queue basics.",
+  reminders: "Local in-app reminders, snooze, digests, and reminder rules.",
+  calendar: "One-way Google Calendar sync for selected Planner blocks.",
+  meals: "Recipes, meal plans, grocery lists, pantry, shopping, and meal prep.",
+  housework: "Rooms, cleaning jobs, supplies, and local photo storage.",
+  finance: "Manual finance tracking, bills, budgets, and local file imports.",
+  fitness: "Running, lifting, activity logs, plans, and progress.",
+  backups: "Local backups, exports, restore safety, and migration backups.",
+};
+
+function badgeClass(value: string) {
+  if (["complete", "completed", "connected", "ok"].includes(value)) return "bg-emerald-50 text-emerald-700 ring-emerald-200";
+  if (["missing", "failed", "important", "disabled"].includes(value)) return "bg-rose-50 text-rose-700 ring-rose-200";
+  if (["partial", "warning", "in_progress", "recommended", "pending"].includes(value)) return "bg-amber-50 text-amber-700 ring-amber-200";
+  return "bg-stone-50 text-stone-700 ring-stone-200";
+}
+
+function formatDateTime(value: string | null | undefined) {
+  if (!value) return "Not yet";
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
+}
+
+function timeValue(value: string) {
+  return value.length >= 5 ? value.slice(0, 5) : value;
+}
+
+export default function SettingsSection({ onModulesChange, openSystem, openCalendar }: Props) {
+  const [activeTab, setActiveTab] = useState<SettingsView>("dashboard");
+  const [setup, setSetup] = useState<SetupStatusSummary | null>(null);
+  const [onboarding, setOnboarding] = useState<OnboardingPayload | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [modules, setModules] = useState<ModuleSetting[]>([]);
+  const [anchors, setAnchors] = useState<ScheduleAnchor[]>([]);
+  const [energy, setEnergy] = useState<EnergyProfile[]>([]);
+  const [loadLimits, setLoadLimits] = useState<CategoryLoadLimit[]>([]);
+  const [backupSettings, setBackupSettings] = useState<BackupSettings | null>(null);
+  const [dataSummary, setDataSummary] = useState<DataSummary | null>(null);
+  const [health, setHealth] = useState<SystemHealthDetail | null>(null);
+  const [flags, setFlags] = useState<FeatureFlag[]>([]);
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [authSessions, setAuthSessions] = useState<AuthSession[]>([]);
+  const [loginAttempts, setLoginAttempts] = useState<LoginAttempt[]>([]);
+  const [localNetwork, setLocalNetwork] = useState<LocalNetworkSettings | null>(null);
+  const [allowedOrigins, setAllowedOrigins] = useState<AllowedOrigin[]>([]);
+  const [profileForm, setProfileForm] = useState({ display_name: "", timezone: "America/Toronto", default_week_start_day: "0", preferred_units_distance: "mi", preferred_units_weight: "lb", preferred_currency: "CAD" });
+  const [anchorForm, setAnchorForm] = useState({ title: "", anchor_type: "work", day_of_week: "0", start_time: "09:00", end_time: "17:00", recurrence_rule: "weekly", rigidity: "fixed", notes: "" });
+  const [passwordForm, setPasswordForm] = useState({ current_password: "", new_password: "", reauth_password: "" });
+  const [originForm, setOriginForm] = useState({ origin: "", description: "" });
+  const [isLoading, setIsLoading] = useState(true);
+  const [activeJob, setActiveJob] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const currentStep = useMemo(() => onboarding?.steps.find((step) => step.step_key === onboarding.state.current_step) ?? onboarding?.steps.find((step) => step.status === "pending") ?? null, [onboarding]);
+
+  async function loadSettings() {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const [setupSummary, onboardingPayload, userProfile, moduleRows, anchorRows, energyRows, loadRows, backupConfig, data, healthSummary, featureFlags, authInfo, sessions, attempts, networkSettings, origins] = await Promise.all([
+        getSetupChecks(),
+        getOnboarding(),
+        getUserProfile(),
+        getModuleSettings(),
+        getScheduleAnchors(),
+        getEnergyProfiles(),
+        getCategoryLoadLimits(),
+        getBackupSettings(),
+        getDataSummary(),
+        getCoreHealth(),
+        getFeatureFlags(),
+        getAuthStatus(),
+        getAuthSessions().catch(() => []),
+        getLoginAttempts().catch(() => []),
+        getLocalNetworkSettings().catch(() => null),
+        getAllowedOrigins().catch(() => []),
+      ]);
+      setSetup(setupSummary);
+      setOnboarding(onboardingPayload);
+      setProfile(userProfile);
+      setModules(moduleRows);
+      setAnchors(anchorRows);
+      setEnergy(energyRows);
+      setLoadLimits(loadRows);
+      setBackupSettings(backupConfig);
+      setDataSummary(data);
+      setHealth(healthSummary);
+      setFlags(featureFlags);
+      setAuthStatus(authInfo);
+      setAuthSessions(sessions);
+      setLoginAttempts(attempts);
+      setLocalNetwork(networkSettings);
+      setAllowedOrigins(origins);
+      setProfileForm({
+        display_name: userProfile.display_name ?? "",
+        timezone: userProfile.timezone,
+        default_week_start_day: String(userProfile.default_week_start_day),
+        preferred_units_distance: userProfile.preferred_units_distance,
+        preferred_units_weight: userProfile.preferred_units_weight,
+        preferred_currency: userProfile.preferred_currency,
+      });
+      onModulesChange?.(moduleRows);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to load settings");
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadSettings();
+  }, []);
+
+  async function withJob(job: string, action: () => Promise<void>) {
+    setActiveJob(job);
+    setError(null);
+    setMessage(null);
+    try {
+      await action();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save settings");
+    } finally {
+      setActiveJob(null);
+    }
+  }
+
+  async function handleRunChecks() {
+    await withJob("checks", async () => {
+      const result = await runSetupChecks();
+      setSetup(result);
+      setMessage("Setup checks completed.");
+    });
+  }
+
+  async function handleSeedDefaults() {
+    await withJob("seed", async () => {
+      await seedAllSettingsDefaults();
+      setMessage("Default settings and module seed data verified.");
+      await loadSettings();
+    });
+  }
+
+  async function handleProfileSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await withJob("profile", async () => {
+      const updated = await updateUserProfile({
+        display_name: profileForm.display_name || null,
+        timezone: profileForm.timezone,
+        default_week_start_day: Number(profileForm.default_week_start_day),
+        preferred_units_distance: profileForm.preferred_units_distance,
+        preferred_units_weight: profileForm.preferred_units_weight,
+        preferred_currency: profileForm.preferred_currency,
+      });
+      setProfile(updated);
+      setMessage("Profile saved.");
+      await loadSettings();
+    });
+  }
+
+  async function handleToggleModule(module: ModuleSetting) {
+    await withJob(`module-${module.module_key}`, async () => {
+      const updated = await updateModuleSetting(module.module_key, { enabled: !module.enabled });
+      const next = modules.map((item) => (item.id === updated.id ? updated : item));
+      setModules(next);
+      onModulesChange?.(next);
+      await loadSettings();
+    });
+  }
+
+  async function handleToggleFlag(flag: FeatureFlag) {
+    await withJob(`flag-${flag.id}`, async () => {
+      const updated = await updateFeatureFlag(flag.id, { enabled: !flag.enabled });
+      setFlags((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+    });
+  }
+
+  async function handleReauth(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await withJob("reauth", async () => {
+      await reauth(passwordForm.reauth_password);
+      setPasswordForm((current) => ({ ...current, reauth_password: "" }));
+      setMessage("Recent authentication refreshed for sensitive settings.");
+      await loadSettings();
+    });
+  }
+
+  async function handlePasswordChange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await withJob("password", async () => {
+      await changePassword({ current_password: passwordForm.current_password, new_password: passwordForm.new_password });
+      setPasswordForm({ current_password: "", new_password: "", reauth_password: "" });
+      setMessage("Password changed. Other sessions were revoked.");
+      await loadSettings();
+    });
+  }
+
+  async function handleToggleLocalNetwork(enabled: boolean) {
+    await withJob("local-network", async () => {
+      const updated = await updateLocalNetworkSettings({ local_network_access_enabled: enabled });
+      setLocalNetwork(updated);
+      setMessage(enabled ? "Local network access setting enabled. Start uvicorn with --host 0.0.0.0 only on a trusted network." : "Local network access disabled.");
+    });
+  }
+
+  async function handleAddOrigin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await withJob("origin", async () => {
+      await addAllowedOrigin({ origin: originForm.origin, description: originForm.description || null, enabled: true });
+      setOriginForm({ origin: "", description: "" });
+      setAllowedOrigins(await getAllowedOrigins());
+      setMessage("Allowed origin saved.");
+    });
+  }
+
+  async function handleAnchorSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await withJob("anchor", async () => {
+      await createScheduleAnchor({
+        title: anchorForm.title,
+        anchor_type: anchorForm.anchor_type,
+        day_of_week: anchorForm.day_of_week === "" ? null : Number(anchorForm.day_of_week),
+        start_time: `${anchorForm.start_time}:00`,
+        end_time: `${anchorForm.end_time}:00`,
+        recurrence_rule: anchorForm.recurrence_rule,
+        rigidity: anchorForm.rigidity,
+        active: true,
+        notes: anchorForm.notes || null,
+      });
+      setAnchorForm((current) => ({ ...current, title: "", notes: "" }));
+      setAnchors(await getScheduleAnchors());
+      setMessage("Schedule anchor added.");
+    });
+  }
+
+  async function handleOnboardingAction(action: "start" | "complete-step" | "skip-step" | "complete" | "reset") {
+    await withJob(`onboarding-${action}`, async () => {
+      if (action === "start") await startOnboarding();
+      if (action === "complete-step" && currentStep) await completeOnboardingStep({ step_key: currentStep.step_key });
+      if (action === "skip-step" && currentStep) await skipOnboardingStep({ step_key: currentStep.step_key });
+      if (action === "complete") await completeOnboarding();
+      if (action === "reset") await resetOnboarding();
+      setOnboarding(await getOnboarding());
+      setSetup(await getSetupChecks());
+    });
+  }
+
+  return (
+    <div className="grid gap-6">
+      {error ? <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div> : null}
+      {message ? <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{message}</div> : null}
+
+      <section className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h2 className="text-xl font-semibold">Settings</h2>
+            <p className="mt-1 text-sm text-stone-500">{setup?.completion_percentage ?? 0}% setup complete</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700" onClick={() => void loadSettings()}>
+              {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCw className="h-4 w-4" />}
+              Refresh
+            </button>
+            <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white hover:bg-cyan-900 disabled:bg-stone-400" onClick={() => void handleRunChecks()} disabled={activeJob !== null}>
+              {activeJob === "checks" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+              Run Setup Checks
+            </button>
+          </div>
+        </div>
+        <nav className="mt-4 flex flex-wrap gap-2">
+          {tabs.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              className={`rounded-md px-3 py-2 text-sm font-semibold transition ${activeTab === tab.key ? "bg-cyan-800 text-white" : "bg-stone-100 text-slate-700 hover:bg-stone-200"}`}
+              onClick={() => setActiveTab(tab.key)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+      </section>
+
+      {activeTab === "dashboard" ? (
+        <section className="grid gap-6 lg:grid-cols-[1fr_360px]">
+          <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="text-xl font-semibold">Setup Status</h2>
+            <div className="mt-4 grid gap-3 md:grid-cols-3">
+              <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                <p className="text-sm text-stone-500">Onboarding</p>
+                <p className="mt-1 font-semibold">{setup?.onboarding.status ?? "not started"}</p>
+              </div>
+              <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                <p className="text-sm text-stone-500">Required steps</p>
+                <p className="mt-1 font-semibold">{setup?.required_steps_completed ? "Complete" : "Needs attention"}</p>
+              </div>
+              <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                <p className="text-sm text-stone-500">Last backup</p>
+                <p className="mt-1 font-semibold">{formatDateTime(health?.last_successful_backup?.finished_at)}</p>
+              </div>
+            </div>
+            <div className="mt-4 grid gap-3">
+              {[...(setup?.missing_items ?? []), ...(setup?.recommended_actions ?? [])].slice(0, 8).map((item) => (
+                <article key={item.key} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-semibold text-slate-950">{item.title}</p>
+                    <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(item.severity)}`}>{item.severity}</span>
+                  </div>
+                  {item.details ? <p className="mt-1 text-sm text-stone-600">{item.details}</p> : null}
+                </article>
+              ))}
+            </div>
+          </div>
+          <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="text-xl font-semibold">Quick Setup</h2>
+            <div className="mt-4 grid gap-2">
+              <button type="button" className="rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white hover:bg-cyan-900" onClick={() => setActiveTab("onboarding")}>Continue Setup</button>
+              <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700" onClick={() => void handleSeedDefaults()} disabled={activeJob !== null}>Seed Defaults</button>
+              <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700" onClick={() => void withJob("backup", async () => { await runFullBackup({ backup_type: "full" }); setMessage("Full backup complete."); await loadSettings(); })}>Run Full Backup</button>
+              <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700" onClick={openSystem}>Open System Page</button>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {activeTab === "onboarding" ? (
+        <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h2 className="text-xl font-semibold">First-Run Setup</h2>
+              <p className="mt-1 text-sm text-stone-500">Current step: {currentStep?.title ?? "Finish"}</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => void handleOnboardingAction("start")}>Start</button>
+              <button type="button" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800" onClick={() => void handleOnboardingAction("complete-step")} disabled={!currentStep}>Complete Step</button>
+              <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void handleOnboardingAction("skip-step")} disabled={!currentStep || currentStep.required}>Skip</button>
+              <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void handleOnboardingAction("complete")}>Finish</button>
+              <button type="button" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800" onClick={() => void handleOnboardingAction("reset")}>Reset Progress</button>
+            </div>
+          </div>
+          <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {onboarding?.steps.map((step) => (
+              <article key={step.step_key} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-semibold text-slate-950">{step.title}</p>
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(step.status)}`}>{step.status}</span>
+                </div>
+                <p className="mt-1 text-xs text-stone-500">{step.required ? "Required" : "Optional"}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {activeTab === "profile" ? (
+        <form onSubmit={handleProfileSubmit} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <h2 className="text-xl font-semibold">Profile</h2>
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            <label className="grid gap-1 text-sm font-semibold text-slate-700">Display name<input className="rounded-md border border-stone-300 px-3 py-2 font-normal" value={profileForm.display_name} onChange={(event) => setProfileForm((current) => ({ ...current, display_name: event.target.value }))} /></label>
+            <label className="grid gap-1 text-sm font-semibold text-slate-700">Timezone<input className="rounded-md border border-stone-300 px-3 py-2 font-normal" value={profileForm.timezone} onChange={(event) => setProfileForm((current) => ({ ...current, timezone: event.target.value }))} /></label>
+            <label className="grid gap-1 text-sm font-semibold text-slate-700">Week starts<select className="rounded-md border border-stone-300 px-3 py-2 font-normal" value={profileForm.default_week_start_day} onChange={(event) => setProfileForm((current) => ({ ...current, default_week_start_day: event.target.value }))}><option value="0">Monday</option><option value="6">Sunday</option></select></label>
+            <label className="grid gap-1 text-sm font-semibold text-slate-700">Distance unit<select className="rounded-md border border-stone-300 px-3 py-2 font-normal" value={profileForm.preferred_units_distance} onChange={(event) => setProfileForm((current) => ({ ...current, preferred_units_distance: event.target.value }))}><option value="mi">Miles</option><option value="km">Kilometers</option></select></label>
+            <label className="grid gap-1 text-sm font-semibold text-slate-700">Weight unit<select className="rounded-md border border-stone-300 px-3 py-2 font-normal" value={profileForm.preferred_units_weight} onChange={(event) => setProfileForm((current) => ({ ...current, preferred_units_weight: event.target.value }))}><option value="lb">Pounds</option><option value="kg">Kilograms</option></select></label>
+            <label className="grid gap-1 text-sm font-semibold text-slate-700">Currency<input className="rounded-md border border-stone-300 px-3 py-2 font-normal" value={profileForm.preferred_currency} onChange={(event) => setProfileForm((current) => ({ ...current, preferred_currency: event.target.value.toUpperCase() }))} /></label>
+          </div>
+          <button type="submit" className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" disabled={activeJob === "profile"}>{activeJob === "profile" ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Save Profile</button>
+        </form>
+      ) : null}
+
+      {activeTab === "modules" ? (
+        <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <h2 className="text-xl font-semibold">Modules</h2>
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            {modules.map((module) => (
+              <button key={module.id} type="button" className="flex min-h-24 items-center justify-between gap-3 rounded-lg border border-stone-200 bg-stone-50 p-4 text-left hover:border-cyan-700" onClick={() => void handleToggleModule(module)}>
+                <span>
+                  <span className="block font-semibold capitalize text-slate-950">{module.module_key.replace("_", " ")}</span>
+                  <span className="mt-1 block text-sm text-stone-600">{moduleDescriptions[module.module_key] ?? module.setup_notes}</span>
+                  <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(module.setup_status)}`}>{module.setup_status}</span>
+                </span>
+                {module.enabled ? <ToggleRight className="h-7 w-7 text-cyan-800" /> : <ToggleLeft className="h-7 w-7 text-stone-400" />}
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {activeTab === "anchors" ? (
+        <section className="grid gap-6 lg:grid-cols-[340px_1fr]">
+          <form onSubmit={handleAnchorSubmit} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="text-xl font-semibold">Add Anchor</h2>
+            <div className="mt-4 grid gap-3">
+              <input className="rounded-md border border-stone-300 px-3 py-2" placeholder="Title" value={anchorForm.title} onChange={(event) => setAnchorForm((current) => ({ ...current, title: event.target.value }))} required />
+              <select className="rounded-md border border-stone-300 px-3 py-2" value={anchorForm.anchor_type} onChange={(event) => setAnchorForm((current) => ({ ...current, anchor_type: event.target.value }))}><option value="sleep">Sleep</option><option value="work">Work</option><option value="class">Class</option><option value="commute">Commute</option><option value="other">Other</option></select>
+              <select className="rounded-md border border-stone-300 px-3 py-2" value={anchorForm.day_of_week} onChange={(event) => setAnchorForm((current) => ({ ...current, day_of_week: event.target.value }))}><option value="">Every day</option><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select>
+              <div className="grid grid-cols-2 gap-2"><input type="time" className="rounded-md border border-stone-300 px-3 py-2" value={anchorForm.start_time} onChange={(event) => setAnchorForm((current) => ({ ...current, start_time: event.target.value }))} /><input type="time" className="rounded-md border border-stone-300 px-3 py-2" value={anchorForm.end_time} onChange={(event) => setAnchorForm((current) => ({ ...current, end_time: event.target.value }))} /></div>
+              <button type="submit" className="rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white">Add Anchor</button>
+              <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void withJob("seed-anchors", async () => { setAnchors(await seedScheduleAnchors()); setMessage("Default sleep anchors seeded."); })}>Seed Defaults</button>
+              <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void withJob("anchor-templates", async () => { await generateScheduleAnchorTemplates(); setMessage("Schedule templates generated from anchors."); })}>Generate Blocks</button>
+            </div>
+          </form>
+          <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="text-xl font-semibold">Schedule Anchors</h2>
+            <div className="mt-4 grid gap-3">
+              {anchors.map((anchor) => (
+                <article key={anchor.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-semibold text-slate-950">{anchor.title}</p><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(anchor.active ? "ok" : "disabled")}`}>{anchor.active ? "active" : "inactive"}</span></div>
+                  <p className="mt-1 text-sm text-stone-600">Day {anchor.day_of_week ?? "daily"} - {timeValue(anchor.start_time)} to {timeValue(anchor.end_time)} - {anchor.anchor_type}</p>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {["planner", "energy", "load", "calendar", "finance", "meals", "housework", "fitness", "reminders", "assistant", "security", "backups", "privacy", "system", "flags"].includes(activeTab) ? (
+        <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          {activeTab === "planner" ? (
+            <>
+              <h2 className="text-xl font-semibold">Planner Settings</h2>
+              <p className="mt-1 text-sm text-stone-500">Planner uses schedule anchors, energy profiles, category load limits, and ScheduleRequests.</p>
+              <div className="mt-4 grid gap-3 md:grid-cols-3"><Metric label="Anchors" value={anchors.length} /><Metric label="Energy windows" value={energy.length} /><Metric label="Load limits" value={loadLimits.length} /></div>
+            </>
+          ) : activeTab === "energy" ? (
+            <SimpleList title="Energy Profile" rows={energy.map((item) => ({ title: `${item.day_of_week}: ${timeValue(item.start_time)}-${timeValue(item.end_time)}`, meta: item.energy_level }))} />
+          ) : activeTab === "load" ? (
+            <SimpleList title="Category Load Limits" rows={loadLimits.map((item) => ({ title: item.category, meta: `${item.max_minutes_per_day ?? "-"} min/day, ${item.max_minutes_per_week ?? "-"} min/week` }))} />
+          ) : activeTab === "calendar" ? (
+            <SettingsLanding title="Calendar Settings" copy="Google Calendar remains optional. Life Assistant stays the source of truth and syncs selected Planner TimeBlocks to the dedicated Life Assistant calendar." action="Open Calendar Settings" onAction={openCalendar} />
+          ) : activeTab === "finance" ? (
+            <SettingsLanding title="Finance Settings" copy={`Finance inbox: ${dataSummary?.finance_import_folder ?? "not configured"}. Imports stay local and only process files you manually download.`} />
+          ) : activeTab === "meals" ? (
+            <SettingsLanding title="Meals Settings" copy="Meals defaults include sample recipes, tags, grocery planning, shopping, and meal prep routines. AI recipe generation is not enabled." />
+          ) : activeTab === "housework" ? (
+            <SettingsLanding title="Housework Settings" copy={`Photo storage: ${dataSummary?.housework_photo_folder ?? "not configured"}. Photo analysis is disabled by default and photos stay local.`} />
+          ) : activeTab === "fitness" ? (
+            <SettingsLanding title="Fitness Settings" copy={`Profile units: ${profile?.preferred_units_distance ?? "mi"} and ${profile?.preferred_units_weight ?? "lb"}. Fitness defaults can be edited in the Fitness section.`} />
+          ) : activeTab === "reminders" ? (
+            <SettingsLanding title="Reminder Settings" copy="Reminders are local in-app nudges. Push, email, and SMS are not enabled." />
+          ) : activeTab === "assistant" ? (
+            <>
+              <h2 className="text-xl font-semibold">Assistant Settings</h2>
+              <p className="mt-1 text-sm leading-6 text-stone-600">The Command Palette and deterministic Assistant Console work locally. AI mode and write approvals stay off unless you explicitly enable them.</p>
+              <div className="mt-4 grid gap-3 md:grid-cols-2">
+                {flags
+                  .filter((flag) => ["command_palette_enabled", "assistant_console_enabled", "ai_assistant_enabled", "assistant_write_actions_enabled", "assistant_debug_mode_enabled"].includes(flag.key))
+                  .map((flag) => (
+                    <button key={flag.id} type="button" className="flex min-h-20 items-center justify-between gap-3 rounded-lg border border-stone-200 bg-stone-50 p-4 text-left hover:border-cyan-700" onClick={() => void handleToggleFlag(flag)}>
+                      <span>
+                        <span className="block font-semibold text-slate-950">{flag.key}</span>
+                        <span className="mt-1 block text-sm text-stone-600">{flag.description}</span>
+                      </span>
+                      {flag.enabled ? <ToggleRight className="h-7 w-7 text-cyan-800" /> : <ToggleLeft className="h-7 w-7 text-stone-400" />}
+                    </button>
+                  ))}
+              </div>
+            </>
+          ) : activeTab === "security" ? (
+            <>
+              <h2 className="text-xl font-semibold">Security</h2>
+              <p className="mt-1 text-sm leading-6 text-stone-600">
+                Single-user auth protects the backend when you access the app from a phone or another device on your trusted local network.
+              </p>
+              <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                Only enable local network access on trusted networks. Do not expose this backend to the public internet.
+              </div>
+              <div className="mt-5 grid gap-5 lg:grid-cols-2">
+                <section className="rounded-lg border border-stone-200 bg-stone-50 p-4">
+                  <h3 className="font-semibold text-slate-950">Authentication</h3>
+                  <p className="mt-1 text-sm text-stone-600">User: {authStatus?.username ?? "not set"} - {authStatus?.auth_enabled ? "enabled" : "not enabled"}</p>
+                  <form onSubmit={handleReauth} className="mt-3 flex gap-2">
+                    <input className="min-w-0 flex-1 rounded-md border border-stone-300 px-3 py-2 text-sm" type="password" placeholder="Password for sensitive changes" value={passwordForm.reauth_password} onChange={(event) => setPasswordForm((current) => ({ ...current, reauth_password: event.target.value }))} />
+                    <button className="rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" disabled={activeJob === "reauth"}>Reauth</button>
+                  </form>
+                  <form onSubmit={handlePasswordChange} className="mt-4 grid gap-2">
+                    <input className="rounded-md border border-stone-300 px-3 py-2 text-sm" type="password" placeholder="Current password" value={passwordForm.current_password} onChange={(event) => setPasswordForm((current) => ({ ...current, current_password: event.target.value }))} />
+                    <input className="rounded-md border border-stone-300 px-3 py-2 text-sm" type="password" placeholder="New password" value={passwordForm.new_password} onChange={(event) => setPasswordForm((current) => ({ ...current, new_password: event.target.value }))} />
+                    <button className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" disabled={activeJob === "password"}>Change Password</button>
+                  </form>
+                </section>
+                <section className="rounded-lg border border-stone-200 bg-stone-50 p-4">
+                  <h3 className="font-semibold text-slate-950">Local Network Access</h3>
+                  <p className="mt-1 text-sm text-stone-600">Detected LAN URL: {localNetwork?.detected_local_url ?? "not detected"}</p>
+                  <p className="mt-1 text-sm text-stone-600">Backend host setting: {localNetwork?.bind_host}:{localNetwork?.bind_port}</p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button type="button" className="rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white disabled:bg-stone-400" onClick={() => void handleToggleLocalNetwork(!localNetwork?.local_network_access_enabled)} disabled={activeJob === "local-network"}>
+                      {localNetwork?.local_network_access_enabled ? "Disable LAN Access" : "Enable LAN Access"}
+                    </button>
+                  </div>
+                  <p className="mt-3 text-xs leading-5 text-stone-500">The app does not open firewall ports or configure router forwarding. If enabled, run the backend with a LAN bind host only while on a trusted network.</p>
+                </section>
+              </div>
+              <div className="mt-5 grid gap-5 lg:grid-cols-2">
+                <section className="rounded-lg border border-stone-200 bg-stone-50 p-4">
+                  <h3 className="font-semibold text-slate-950">Allowed Frontend Origins</h3>
+                  <form onSubmit={handleAddOrigin} className="mt-3 grid gap-2">
+                    <input className="rounded-md border border-stone-300 px-3 py-2 text-sm" placeholder="http://192.168.1.25:5173" value={originForm.origin} onChange={(event) => setOriginForm((current) => ({ ...current, origin: event.target.value }))} />
+                    <input className="rounded-md border border-stone-300 px-3 py-2 text-sm" placeholder="Description" value={originForm.description} onChange={(event) => setOriginForm((current) => ({ ...current, description: event.target.value }))} />
+                    <button className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700">Add Origin</button>
+                  </form>
+                  <div className="mt-3 grid gap-2">
+                    {allowedOrigins.map((origin) => (
+                      <div key={origin.id} className="flex items-center justify-between gap-2 rounded-md border border-stone-200 bg-white px-3 py-2 text-sm">
+                        <span className="break-all">{origin.origin}</span>
+                        <button type="button" className="font-semibold text-rose-700" onClick={() => void withJob(`origin-${origin.id}`, async () => { await deleteAllowedOrigin(origin.id); setAllowedOrigins(await getAllowedOrigins()); })}>Remove</button>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+                <section className="rounded-lg border border-stone-200 bg-stone-50 p-4">
+                  <h3 className="font-semibold text-slate-950">Sessions and Login Attempts</h3>
+                  <div className="mt-3 grid gap-2">
+                    {authSessions.slice(0, 5).map((session) => (
+                      <div key={session.id} className="rounded-md border border-stone-200 bg-white px-3 py-2 text-sm">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold">{session.device_name ?? "Unknown device"}{session.current ? " (current)" : ""}</span>
+                          {!session.revoked_at ? <button type="button" className="text-rose-700" onClick={() => void withJob(`session-${session.id}`, async () => { await revokeAuthSession(session.id); setAuthSessions(await getAuthSessions()); })}>Revoke</button> : <span className="text-stone-400">revoked</span>}
+                        </div>
+                        <p className="mt-1 text-xs text-stone-500">{session.ip_address ?? "unknown IP"} - expires {formatDateTime(session.expires_at)}</p>
+                      </div>
+                    ))}
+                  </div>
+                  <button type="button" className="mt-3 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void withJob("revoke-others", async () => { await revokeOtherAuthSessions(); setAuthSessions(await getAuthSessions()); })}>Revoke Other Sessions</button>
+                  <div className="mt-4 grid gap-2">
+                    {loginAttempts.filter((attempt) => !attempt.success).slice(0, 3).map((attempt) => (
+                      <p key={attempt.id} className="rounded-md border border-rose-100 bg-rose-50 px-3 py-2 text-xs text-rose-800">{attempt.username} failed from {attempt.ip_address ?? "unknown IP"} at {formatDateTime(attempt.created_at)}</p>
+                    ))}
+                  </div>
+                </section>
+              </div>
+            </>
+          ) : activeTab === "backups" ? (
+            <>
+              <h2 className="text-xl font-semibold">Backup Settings</h2>
+              <p className="mt-1 break-all text-sm text-stone-500">{backupSettings?.backup_folder}</p>
+              <div className="mt-4 flex flex-wrap gap-2"><button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => void withJob("db-backup", async () => { await runDatabaseBackup({ backup_type: "database" }); setMessage("Database backup complete."); await loadSettings(); })}><Archive className="h-4 w-4" /> Run Database Backup</button><button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={openSystem}>Backup/Restore Page</button></div>
+            </>
+          ) : activeTab === "privacy" ? (
+            <>
+              <h2 className="text-xl font-semibold">Data & Privacy</h2>
+              <p className="mt-1 text-sm text-stone-500">Data is stored locally. Disabling a module hides it from navigation but does not delete its data.</p>
+              <div className="mt-4 grid gap-3">
+                <PathLine label="Database" value={dataSummary?.database_path} />
+                <PathLine label="Backups" value={dataSummary?.backup_folder} />
+                <PathLine label="Finance imports" value={dataSummary?.finance_import_folder} />
+                <PathLine label="Housework photos" value={dataSummary?.housework_photo_folder} />
+              </div>
+              <button type="button" className="mt-4 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => void withJob("settings-export", async () => { const result = await exportSettings(); setMessage(`Settings exported to ${result.file_path}`); })}>Export Settings</button>
+            </>
+          ) : activeTab === "system" ? (
+            <SettingsLanding title="System" copy={`Database ${health?.database_reachable ? "reachable" : "needs attention"}. ${health?.warnings.length ?? 0} health warnings.`} action="Open System Page" onAction={openSystem} />
+          ) : (
+            <SimpleList title="Feature Flags" rows={flags.map((flag) => ({ title: flag.key, meta: flag.enabled ? "enabled" : "disabled", id: flag.id }))} renderAction={(id) => {
+              const flag = flags.find((item) => item.id === id);
+              return flag ? <button type="button" className="text-cyan-800" onClick={() => void handleToggleFlag(flag)}>{flag.enabled ? <ToggleRight className="h-6 w-6" /> : <ToggleLeft className="h-6 w-6 text-stone-400" />}</button> : null;
+            }} />
+          )}
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+function Metric({ label, value }: { label: string; value: number }) {
+  return <div className="rounded-lg border border-stone-200 bg-stone-50 p-3"><p className="text-sm text-stone-500">{label}</p><p className="mt-1 text-2xl font-semibold">{value}</p></div>;
+}
+
+function PathLine({ label, value }: { label: string; value: string | null | undefined }) {
+  return <div className="rounded-lg border border-stone-200 bg-stone-50 p-3"><p className="text-sm font-semibold text-slate-700">{label}</p><p className="mt-1 break-all text-sm text-stone-600">{value ?? "Not configured"}</p></div>;
+}
+
+function SettingsLanding({ title, copy, action, onAction }: { title: string; copy: string; action?: string; onAction?: () => void }) {
+  return <div><h2 className="text-xl font-semibold">{title}</h2><p className="mt-1 text-sm leading-6 text-stone-600">{copy}</p>{action ? <button type="button" className="mt-4 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" onClick={onAction}>{action}</button> : null}</div>;
+}
+
+function SimpleList({ title, rows, renderAction }: { title: string; rows: { title: string; meta: string; id?: number }[]; renderAction?: (id: number | undefined) => ReactNode }) {
+  return <div><h2 className="text-xl font-semibold">{title}</h2><div className="mt-4 grid gap-3">{rows.map((row, index) => <article key={`${row.title}-${index}`} className="flex items-center justify-between gap-3 rounded-lg border border-stone-200 bg-stone-50 p-3"><span><span className="block font-semibold text-slate-950">{row.title}</span><span className="mt-1 block text-sm text-stone-600">{row.meta}</span></span>{renderAction?.(row.id)}</article>)}</div></div>;
+}

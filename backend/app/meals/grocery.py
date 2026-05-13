@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+import json
+
+from sqlmodel import Session, select
+
+from ..core.audit_log import record_audit_log
+from ..models import (
+    GroceryList,
+    GroceryListItem,
+    MealPlan,
+    MealPlanEntry,
+    PantryItem,
+    Recipe,
+    RecipeIngredient,
+    utc_now,
+)
+from .normalization import normalize_ingredient_name
+
+
+def pantry_matches(session: Session, normalized_name: str, unit: str | None = None) -> PantryItem | None:
+    pantry_items = session.exec(
+        select(PantryItem).where(PantryItem.active == True, PantryItem.normalized_name == normalized_name)  # noqa: E712
+    ).all()
+    for item in pantry_items:
+        if unit is None or item.unit is None or item.unit == unit:
+            return item
+    return None
+
+
+def generate_grocery_list_from_meal_plan(
+    session: Session,
+    meal_plan_id: int,
+    *,
+    remove_pantry_items: bool = False,
+) -> GroceryList:
+    meal_plan = session.get(MealPlan, meal_plan_id)
+    if meal_plan is None:
+        raise ValueError("Meal plan not found.")
+
+    grocery_list = session.exec(select(GroceryList).where(GroceryList.meal_plan_id == meal_plan_id)).first()
+    if grocery_list is None:
+        grocery_list = GroceryList(
+            meal_plan_id=meal_plan_id,
+            name=f"{meal_plan.name} Grocery List",
+            week_start_date=meal_plan.week_start_date,
+            status="draft",
+        )
+        session.add(grocery_list)
+        session.flush()
+    else:
+        for item in session.exec(select(GroceryListItem).where(GroceryListItem.grocery_list_id == grocery_list.id)).all():
+            session.delete(item)
+        grocery_list.updated_at = utc_now()
+        session.flush()
+
+    aggregates: dict[tuple[str, str | None], dict] = {}
+    entries = session.exec(select(MealPlanEntry).where(MealPlanEntry.meal_plan_id == meal_plan_id)).all()
+    for entry in entries:
+        recipe = session.get(Recipe, entry.recipe_id)
+        if recipe is None:
+            continue
+        multiplier = entry.servings_planned / recipe.servings if recipe.servings else entry.servings_planned
+        ingredients = session.exec(select(RecipeIngredient).where(RecipeIngredient.recipe_id == recipe.id)).all()
+        for ingredient in ingredients:
+            normalized = ingredient.normalized_ingredient_name or normalize_ingredient_name(ingredient.ingredient_name)
+            key = (normalized, ingredient.unit)
+            quantity = ingredient.quantity * multiplier if ingredient.quantity is not None else None
+            existing = aggregates.get(key)
+            if existing is None:
+                aggregates[key] = {
+                    "ingredient_name": ingredient.ingredient_name,
+                    "normalized_ingredient_name": normalized,
+                    "quantity": quantity,
+                    "unit": ingredient.unit,
+                    "grocery_category": ingredient.grocery_category,
+                    "source_recipe_ids": {recipe.id},
+                }
+            else:
+                existing["source_recipe_ids"].add(recipe.id)
+                if existing["quantity"] is not None and quantity is not None:
+                    existing["quantity"] += quantity
+                else:
+                    existing["quantity"] = existing["quantity"] or quantity
+
+    for row in aggregates.values():
+        match = pantry_matches(session, row["normalized_ingredient_name"], row["unit"])
+        already_in_pantry = match is not None
+        if remove_pantry_items and already_in_pantry:
+            continue
+        session.add(
+            GroceryListItem(
+                grocery_list_id=grocery_list.id,
+                ingredient_name=row["ingredient_name"],
+                normalized_ingredient_name=row["normalized_ingredient_name"],
+                quantity=row["quantity"],
+                unit=row["unit"],
+                grocery_category=row["grocery_category"],
+                source_recipe_ids=json.dumps(sorted(row["source_recipe_ids"])),
+                already_in_pantry=already_in_pantry,
+            )
+        )
+
+    session.commit()
+    session.refresh(grocery_list)
+    record_audit_log(
+        session,
+        actor="system",
+        module="meals",
+        action="generate_grocery_list",
+        object_type="grocery_list",
+        object_id=grocery_list.id,
+        after={"meal_plan_id": meal_plan_id, "grocery_list_id": grocery_list.id, "remove_pantry_items": remove_pantry_items},
+    )
+    return grocery_list
+
+
+def grocery_list_as_text(session: Session, grocery_list_id: int) -> str:
+    grocery_list = session.get(GroceryList, grocery_list_id)
+    if grocery_list is None:
+        raise ValueError("Grocery list not found.")
+    items = list(
+        session.exec(
+            select(GroceryListItem)
+            .where(GroceryListItem.grocery_list_id == grocery_list_id)
+            .order_by(GroceryListItem.grocery_category, GroceryListItem.ingredient_name)
+        ).all()
+    )
+    lines = [grocery_list.name]
+    current_category = None
+    for item in items:
+        if item.grocery_category != current_category:
+            current_category = item.grocery_category
+            lines.append("")
+            lines.append(f"{current_category}:")
+        quantity = "" if item.quantity is None else f"{item.quantity:g} "
+        unit = "" if not item.unit else f"{item.unit} "
+        checked = "x" if item.checked else " "
+        pantry_note = " (pantry)" if item.already_in_pantry else ""
+        lines.append(f"- [{checked}] {quantity}{unit}{item.ingredient_name}{pantry_note}")
+    return "\n".join(lines).strip()
+
+
+def add_low_stock_staples_to_grocery_list(session: Session, grocery_list_id: int) -> list[GroceryListItem]:
+    grocery_list = session.get(GroceryList, grocery_list_id)
+    if grocery_list is None:
+        raise ValueError("Grocery list not found.")
+    staples = session.exec(
+        select(PantryItem).where(
+            PantryItem.active == True,  # noqa: E712
+            PantryItem.staple == True,  # noqa: E712
+        )
+    ).all()
+    added: list[GroceryListItem] = []
+    for staple in staples:
+        low_stock = staple.low_stock_threshold is not None and (staple.quantity or 0) <= staple.low_stock_threshold
+        if not low_stock:
+            continue
+        existing = session.exec(
+            select(GroceryListItem).where(
+                GroceryListItem.grocery_list_id == grocery_list_id,
+                GroceryListItem.normalized_ingredient_name == staple.normalized_name,
+                GroceryListItem.unit == staple.unit,
+            )
+        ).first()
+        if existing is not None:
+            continue
+        item = GroceryListItem(
+            grocery_list_id=grocery_list_id,
+            ingredient_name=staple.name,
+            normalized_ingredient_name=staple.normalized_name,
+            quantity=staple.low_stock_threshold,
+            unit=staple.unit,
+            grocery_category=staple.grocery_category,
+            notes="Low-stock pantry staple",
+        )
+        session.add(item)
+        session.flush()
+        added.append(item)
+    session.commit()
+    return added
