@@ -96,6 +96,20 @@ function formatBytes(value: number | null | undefined) {
   return `${(value / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
+function formatCalendarSystemError(value: string) {
+  const lower = value.toLowerCase();
+  if (lower.includes('"reason":"notfound"') || lower.includes("not found")) {
+    return "Google could not find the saved calendar or event. Open Calendar settings, repair the app calendar, then retry the sync.";
+  }
+  if (lower.includes("invalid_grant") || lower.includes("reauth")) {
+    return "Google authorization needs to be refreshed. Open Calendar settings and reconnect/repair Google.";
+  }
+  if (lower.includes("permission") || lower.includes("forbidden")) {
+    return "Google denied access to a calendar or event. Check the calendar sharing settings, then retry.";
+  }
+  return value;
+}
+
 function parseValidationSummary(run: RestoreRun | null): BackupValidationSummary | null {
   if (!run?.validation_summary_json) return null;
   try {
@@ -1074,7 +1088,7 @@ export default function SystemSection() {
               disabled={calendarStatus?.integration?.status !== "connected"}
             >
               <RotateCw className="h-4 w-4" aria-hidden="true" />
-              Sync Now
+              Sync Planner to Google
             </button>
           </div>
           <div className="mt-4 grid gap-3">
@@ -1086,7 +1100,15 @@ export default function SystemSection() {
               <p className="text-sm text-stone-500">Open calendar review items</p>
               <p className="mt-1 font-semibold">{reviewItems.filter((item) => item.source_module === "calendar").length}</p>
             </div>
-            {calendarStatus?.integration?.last_error ? <p className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{calendarStatus.integration.last_error}</p> : null}
+            {calendarStatus?.integration?.last_error ? (
+              <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
+                <p>{formatCalendarSystemError(calendarStatus.integration.last_error)}</p>
+                <details className="mt-2">
+                  <summary className="cursor-pointer font-semibold">Technical details</summary>
+                  <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap rounded bg-white/70 p-2 text-xs">{calendarStatus.integration.last_error}</pre>
+                </details>
+              </div>
+            ) : null}
           </div>
         </div>
 
@@ -1102,7 +1124,7 @@ export default function SystemSection() {
               onClick={() => void handleTriggerReminders()}
             >
               <RotateCw className="h-4 w-4" aria-hidden="true" />
-              Trigger Due
+              Check due reminders
             </button>
           </div>
           <div className="mt-4 grid gap-3">

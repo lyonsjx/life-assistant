@@ -515,3 +515,13 @@ Changes applied:
 Remaining friction:
 - Settings still contains several landing-only pages that should eventually become real focused settings pages or route directly to their owning modules.
 - Security and local-network setup are clearer than before, but still need a checklist-style phone-access flow.
+
+## Follow-Up Sweep Notes - System Wording
+
+Changes applied:
+- System Calendar Sync action now says `Sync Planner to Google`, matching Calendar Settings.
+- System Reminder Scheduler action now says `Check due reminders`, matching Reminders.
+- Raw Google Calendar error payloads in System are summarized first, with technical details tucked behind an expandable panel.
+
+Remaining friction:
+- System still needs a larger information architecture pass to separate daily health checks from advanced/developer tooling.
