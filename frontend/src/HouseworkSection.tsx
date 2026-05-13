@@ -709,17 +709,21 @@ function HouseworkSection() {
               <FormField id="housework-supply-name" label="Supply name" required>
                 <input id="housework-supply-name" className={inputClass} placeholder="Example: trash bags" value={supplyForm.name} onChange={(event) => setSupplyForm({ ...supplyForm, name: event.target.value })} />
               </FormField>
-              <select className={inputClass} aria-label="Supply category" value={supplyForm.category} onChange={(event) => setSupplyForm({ ...supplyForm, category: event.target.value })}>
-                {supplyCategories.map((category) => (
-                  <option key={category} value={category}>{category.replace("_", " ")}</option>
-                ))}
-              </select>
-              <select className={inputClass} aria-label="Room for this supply" value={supplyForm.room_id ?? ""} onChange={(event) => setSupplyForm({ ...supplyForm, room_id: event.target.value ? Number(event.target.value) : null })}>
-                <option value="">Any room</option>
-                {rooms.map((room) => (
-                  <option key={room.id} value={room.id}>{room.name}</option>
-                ))}
-              </select>
+              <FormField id="housework-supply-category" label="Supply category">
+                <select id="housework-supply-category" className={inputClass} value={supplyForm.category} onChange={(event) => setSupplyForm({ ...supplyForm, category: event.target.value })}>
+                  {supplyCategories.map((category) => (
+                    <option key={category} value={category}>{category.replace("_", " ")}</option>
+                  ))}
+                </select>
+              </FormField>
+              <FormField id="housework-supply-room" label="Room" optional helperText="Leave as any room for shared supplies.">
+                <select id="housework-supply-room" className={inputClass} value={supplyForm.room_id ?? ""} onChange={(event) => setSupplyForm({ ...supplyForm, room_id: event.target.value ? Number(event.target.value) : null })}>
+                  <option value="">Any room</option>
+                  {rooms.map((room) => (
+                    <option key={room.id} value={room.id}>{room.name}</option>
+                  ))}
+                </select>
+              </FormField>
               <div className="grid gap-3 sm:grid-cols-3">
                 <FormField id="housework-supply-quantity" label="Quantity" optional>
                   <input id="housework-supply-quantity" className={inputClass} type="number" placeholder="Example: 2" value={supplyForm.quantity ?? ""} onChange={(event) => setSupplyForm({ ...supplyForm, quantity: event.target.value ? Number(event.target.value) : null })} />

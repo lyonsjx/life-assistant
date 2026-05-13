@@ -533,3 +533,9 @@ Changes applied:
 
 Remaining friction:
 - Some backend/API fallback errors still contain generic `Request failed` text, but most frontend surfaces now translate common failures into friendlier messages.
+
+## Follow-Up Sweep Notes - Remaining Form Labels
+
+Changes applied:
+- Housework supply category and room controls now have visible labels and helper text instead of aria-only labels.
+- Automated no-op/dead-button and vocabulary search did not find obvious inert controls in the main frontend source.
