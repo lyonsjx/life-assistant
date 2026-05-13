@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import threading
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlparse, urlunparse
 from urllib.robotparser import RobotFileParser
@@ -51,7 +52,27 @@ def same_domain(url: str, domain: str) -> bool:
     return urlparse(url).netloc.lower() == domain.lower()
 
 
-def block_private_target(url: str, *, allow_private: bool = False) -> None:
+def _resolve_host_addresses(host: str, timeout_seconds: float) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    addresses: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
+    errors: list[BaseException] = []
+
+    def resolve() -> None:
+        try:
+            addresses.extend(ipaddress.ip_address(info[4][0]) for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM))
+        except BaseException as exc:  # pragma: no cover - re-raised in caller.
+            errors.append(exc)
+
+    thread = threading.Thread(target=resolve, daemon=True)
+    thread.start()
+    thread.join(timeout_seconds)
+    if thread.is_alive():
+        raise TimeoutError(f"Timed out resolving recipe site host: {host}")
+    if errors:
+        raise errors[0]
+    return list(dict.fromkeys(addresses))
+
+
+def block_private_target(url: str, *, allow_private: bool = False, resolve_dns: bool = True, dns_timeout_seconds: float = 3) -> None:
     parsed = urlparse(normalize_source_url(url))
     host = parsed.hostname or ""
     if allow_private or not is_production():
@@ -59,9 +80,13 @@ def block_private_target(url: str, *, allow_private: bool = False) -> None:
     try:
         addresses = [ipaddress.ip_address(host)]
     except ValueError:
+        if not resolve_dns:
+            return
         try:
-            addresses = [ipaddress.ip_address(info[4][0]) for info in socket.getaddrinfo(host, None)]
-        except socket.gaierror as exc:
+            addresses = _resolve_host_addresses(host, dns_timeout_seconds)
+        except TimeoutError as exc:
+            raise ValueError(f"Could not resolve recipe site host quickly enough: {host}") from exc
+        except (socket.gaierror, OSError) as exc:
             raise ValueError(f"Could not resolve recipe site host: {host}") from exc
     for address in addresses:
         if address.is_private or address.is_loopback or address.is_link_local or address.is_reserved or address.is_multicast:
@@ -69,6 +94,7 @@ def block_private_target(url: str, *, allow_private: bool = False) -> None:
 
 
 def fetch_text(url: str, *, timeout: float = 15) -> tuple[str, str, str]:
+    block_private_target(url)
     response = httpx.get(url, follow_redirects=True, timeout=timeout, headers={"User-Agent": USER_AGENT})
     if response.status_code in {401, 402, 403}:
         raise RuntimeError(f"Page appears restricted, blocked, or login-required. HTTP {response.status_code}.")

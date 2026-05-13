@@ -35,7 +35,9 @@ def create_site_import_run(
     discovery_method: str | None = None,
 ) -> RecipeSiteImportRun:
     normalized = normalized_url(source_url)
-    block_private_target(normalized)
+    # Keep run creation fast. Full DNS/private-network validation still happens
+    # before any external fetch in fetch_text().
+    block_private_target(normalized, resolve_dns=False)
     run = RecipeSiteImportRun(
         source_url=normalized,
         normalized_domain=normalized_domain(normalized),

@@ -212,7 +212,7 @@ function readableError(caught: unknown, fallback: string) {
 }
 
 function isBackendReachabilityMessage(message: string) {
-  return message.includes("could not reach the backend") || message.includes("cannot run until the backend is reachable");
+  return message.includes("could not reach the backend") || message.includes("cannot run until the backend is reachable") || message.includes("backend health check is reachable");
 }
 
 function siteStepProgress(active: "create" | "discover" | "load" | "done" | "failed"): ImportStep[] {
@@ -1009,7 +1009,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setSiteImportForm({ ...siteImportForm, source_url: "", max_pages: run.max_pages });
     } catch (caught) {
       const message = readableError(caught, "Unable to discover recipes from site");
-      setError(message);
+      setError(null);
       setImportProgress({
         operation: "site-discovery",
         state: "error",
@@ -1083,7 +1083,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       });
     } catch (caught) {
       const message = readableError(caught, "Unable to parse recipe previews");
-      setError(message);
+      setError(null);
       setImportProgress({
         operation: "site-previews",
         state: "error",
@@ -1134,7 +1134,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       });
     } catch (caught) {
       const message = readableError(caught, "Unable to import selected recipes");
-      setError(message);
+      setError(null);
       setImportProgress({
         operation: "bulk-import",
         state: "error",

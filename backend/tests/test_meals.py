@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import socket
 from collections.abc import Generator
 from datetime import date, time
 from pathlib import Path
@@ -334,6 +335,28 @@ def test_private_recipe_site_url_blocked_in_production(monkeypatch: pytest.Monke
     monkeypatch.setenv("APP_ENV", "production")
     with pytest.raises(ValueError):
         block_private_target("http://127.0.0.1/recipes")
+
+
+def test_recipe_site_create_skips_slow_dns_in_production(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("AUTH_REQUIRED", "false")
+
+    def slow_dns(*args, **kwargs):
+        raise AssertionError("create should not resolve DNS before saving the import run")
+
+    monkeypatch.setattr("socket.getaddrinfo", slow_dns)
+    response = client.post("/meals/site-imports", json={"source_url": "https://example.com/recipes", "crawl_delay_seconds": 0})
+
+    assert response.status_code == 201
+    assert response.json()["normalized_domain"] == "example.com"
+
+
+def test_external_fetch_blocks_private_dns_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setattr("socket.getaddrinfo", lambda *args, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))])
+
+    with pytest.raises(ValueError):
+        block_private_target("https://private.example/recipes")
 
 
 def test_sitemap_index_is_parsed() -> None:
