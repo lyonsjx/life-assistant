@@ -143,6 +143,8 @@ export default function PlannerCalendarPage({
   const [localGeneratingWeek, setLocalGeneratingWeek] = useState(false);
   const [schedulerRunning, setSchedulerRunning] = useState(false);
   const [calendarError, setCalendarError] = useState<string | null>(null);
+  const [calendarMessage, setCalendarMessage] = useState<string | null>(null);
+  const [calendarConstraint, setCalendarConstraint] = useState<{ blockTitle: string; attemptedDate: string; attemptedTime: string } | null>(null);
   const [defaultView, setDefaultView] = useState<PlannerViewName>(mobileDefaultView);
   const [dayStart, setDayStart] = useState("06:00");
   const [dayEnd, setDayEnd] = useState("23:59");
@@ -165,6 +167,7 @@ export default function PlannerCalendarPage({
   async function loadPlannerDrawers() {
     setDrawerLoading(true);
     setCalendarError(null);
+    setCalendarConstraint(null);
     try {
       const [requestRows, conflictRows] = await Promise.all([getScheduleRequests(), getOpenScheduleConflicts()]);
       setRequests(requestRows);
@@ -180,6 +183,7 @@ export default function PlannerCalendarPage({
     if (!start || !end) return;
     setCalendarLoading(true);
     setCalendarError(null);
+    setCalendarConstraint(null);
     try {
       const weekKeys = weekStartsForRange(start, end);
       const weeks = await Promise.all(weekKeys.map((weekStart) => getScheduleWeek(weekStart)));
@@ -271,6 +275,8 @@ export default function PlannerCalendarPage({
 
     const end = arg.event.end ?? new Date(arg.event.start.getTime() + Math.max(15, block.estimated_minutes) * 60_000);
     try {
+      setCalendarMessage(null);
+      setCalendarConstraint(null);
       await updateTimeBlock(block.id, {
         date: formatDateKey(arg.event.start),
         start_time: dateToTime(arg.event.start),
@@ -278,8 +284,13 @@ export default function PlannerCalendarPage({
       });
       await loadVisibleRange();
       await onRefreshSchedule();
+      setCalendarMessage(`Moved "${block.title}" to ${formatDateKey(arg.event.start)} at ${dateToTime(arg.event.start)}.`);
     } catch (caught) {
-      setCalendarError(friendlyErrorMessage(caught, "Unable to move time block."));
+      const message = friendlyErrorMessage(caught, "Unable to move time block.");
+      setCalendarError(message);
+      if (message.toLowerCase().includes("time is already taken")) {
+        setCalendarConstraint({ blockTitle: block.title, attemptedDate: formatDateKey(arg.event.start), attemptedTime: dateToTime(arg.event.start) });
+      }
       arg.revert();
     }
   }
@@ -287,10 +298,13 @@ export default function PlannerCalendarPage({
   async function handleGenerateVisibleWeek() {
     setLocalGeneratingWeek(true);
     setCalendarError(null);
+    setCalendarMessage(null);
+    setCalendarConstraint(null);
     try {
       const week = await generateScheduleWeek({ week_start: currentWeekStart });
       setLoadedWeeks((current) => ({ ...current, [week.week_start]: week }));
       await Promise.all([loadVisibleRange(), loadPlannerDrawers()]);
+      setCalendarMessage("Generated this calendar week.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to generate week."));
     } finally {
@@ -308,10 +322,13 @@ export default function PlannerCalendarPage({
     event.preventDefault();
     setSchedulerRunning(true);
     setCalendarError(null);
+    setCalendarMessage(null);
+    setCalendarConstraint(null);
     try {
       await createScheduleRequest(buildScheduleRequestPayload(requestForm));
       setShowRequestDrawer(false);
       await loadPlannerDrawers();
+      setCalendarMessage("Schedule request created. Use Process Pending when you want the Planner to place it.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to create schedule request."));
     } finally {
@@ -322,9 +339,12 @@ export default function PlannerCalendarPage({
   async function handleProcessPending() {
     setSchedulerRunning(true);
     setCalendarError(null);
+    setCalendarMessage(null);
+    setCalendarConstraint(null);
     try {
       await processPendingScheduleRequests();
       await Promise.all([loadVisibleRange(), loadPlannerDrawers(), onRefreshSchedule()]);
+      setCalendarMessage("Pending schedule requests processed.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to process pending requests."));
     } finally {
@@ -335,10 +355,13 @@ export default function PlannerCalendarPage({
   async function handleDetectConflicts() {
     setSchedulerRunning(true);
     setCalendarError(null);
+    setCalendarMessage(null);
+    setCalendarConstraint(null);
     try {
       const detected = await detectScheduleConflicts({ start_date: rangeStart ? formatDateKey(rangeStart) : currentWeekStart, end_date: rangeEndKey(rangeEnd) });
       setConflicts(detected);
       setShowConflictsDrawer(true);
+      setCalendarMessage(detected.length ? `Found ${detected.length} conflicts to review.` : "No schedule conflicts found in this range.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to detect schedule conflicts."));
     } finally {
@@ -350,6 +373,7 @@ export default function PlannerCalendarPage({
     try {
       await resolveScheduleConflict(conflict.id);
       await loadPlannerDrawers();
+      setCalendarMessage("Conflict resolved.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to resolve conflict."));
     }
@@ -359,6 +383,7 @@ export default function PlannerCalendarPage({
     try {
       await dismissScheduleConflict(conflict.id);
       await loadPlannerDrawers();
+      setCalendarMessage("Conflict dismissed.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to dismiss conflict."));
     }
@@ -405,14 +430,46 @@ export default function PlannerCalendarPage({
           message={calendarError}
           actions={
             <>
+              {calendarConstraint ? (
+                <button
+                  type="button"
+                  className="rounded-md bg-amber-900 px-3 py-2 text-sm font-semibold text-white hover:bg-amber-950"
+                  onClick={() => {
+                    setRequestForm({
+                      ...initialRequestForm(calendarConstraint.attemptedDate, calendarConstraint.attemptedTime),
+                      title: calendarConstraint.blockTitle,
+                    });
+                    setShowRequestDrawer(true);
+                  }}
+                >
+                  Request a different slot
+                </button>
+              ) : null}
+              {calendarConstraint ? (
+                <button type="button" className="rounded-md border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950 hover:border-amber-500" onClick={() => setShowConflictsDrawer(true)}>
+                  Open conflicts
+                </button>
+              ) : null}
               <RetryButton onRetry={() => void loadVisibleRange()} isLoading={calendarLoading} label="Refresh calendar" />
-              <button type="button" className="rounded-md border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950 hover:border-amber-500" onClick={() => setCalendarError(null)}>
+              <button
+                type="button"
+                className="rounded-md border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950 hover:border-amber-500"
+                onClick={() => {
+                  setCalendarError(null);
+                  setCalendarConstraint(null);
+                }}
+              >
                 Dismiss
               </button>
             </>
           }
           className="border-amber-300 bg-amber-50 text-amber-950"
         />
+      ) : null}
+      {calendarMessage && !calendarError ? (
+        <div className="inline-flex w-fit items-center gap-2 rounded-md border border-emerald-100 bg-emerald-50 px-3 py-2 text-sm text-emerald-900" role="status" aria-live="polite">
+          {calendarMessage}
+        </div>
       ) : null}
       {calendarLoading || isLoadingSchedule ? <LoadingState label="Loading planner calendar" /> : null}
 

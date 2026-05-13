@@ -24,6 +24,11 @@ Scope: app-wide route, tab, drawer, modal, list, form, notice, and action review
 - Replaced remaining native browser `window.confirm` / `window.prompt` flows in frontend source with app-native confirmation and reason dialogs.
 - Consolidated the Today page's separate setup/insight warning panels into one calmer `Today Brief` section.
 - Added an `Open Planner` recovery action when a scheduling operation fails because another block already occupies the time.
+- Added Planner-local recovery for calendar drag/resize overlap failures:
+  - failed moves are reverted,
+  - the error offers `Request a different slot`,
+  - the error can open the conflicts drawer,
+  - successful calendar actions now show completion feedback.
 - Replaced the placeholder `/search` route with a usable global search page backed by the existing local search API.
 - Turned the top header metric tiles into clickable navigation targets with short helper labels.
 - Added transient success feedback for common Today, Weekly Review, Planner, Google Calendar, task, habit, review, and time-block actions.
@@ -151,6 +156,7 @@ Findings:
 - Overlap failures now have friendlier language.
 - Legend location was previously intrusive; keep it out of the calendar body.
 - Drag/drop constraints need in-context recovery choices, not only an error.
+- Fixed partially in this pass: overlap failures from drag/resize now offer a schedule-request recovery and conflict drawer shortcut.
 - Settings drawer exposes advanced scheduling concepts but does not explain when to use Energy Profiles vs Load Limits.
 
 Recommended next fixes:
