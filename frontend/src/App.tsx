@@ -1121,6 +1121,10 @@ function AppContent() {
         ) : activeView === "today" ? (
           <>
             <form onSubmit={handleCaptureSubmit} className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
+              <div className="mb-3">
+                <h2 className="text-lg font-semibold text-slate-950">Quick Capture</h2>
+                <p className="mt-1 text-sm text-stone-500">Drop something here without deciding where it belongs yet.</p>
+              </div>
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
                 <label className="sr-only" htmlFor="quick-capture">
                   Quick capture
@@ -1258,26 +1262,30 @@ function AppContent() {
               <form onSubmit={handleDailyCheckInSubmit} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
                 <div className="mb-4">
                   <h2 className="text-xl font-semibold">Daily Check-In</h2>
-                  <p className="mt-1 text-sm text-stone-500">{formatDate(todayKey)}</p>
+                  <p className="mt-1 text-sm text-stone-500">{formatDate(todayKey)}. Quick 1-10 ratings for planning context, not a judgment.</p>
                 </div>
                 <div className="grid gap-3">
                   <div className="grid grid-cols-3 gap-3">
                     <label className="grid gap-1 text-sm font-medium text-slate-700">
                       Mood
                       <input type="number" min={1} max={10} className="rounded-md border border-stone-300 px-3 py-2" value={checkInForm.mood_score} onChange={(event) => setCheckInForm((current) => ({ ...current, mood_score: event.target.value }))} />
+                      <span className="text-xs font-normal text-stone-500">1 low, 10 great.</span>
                     </label>
                     <label className="grid gap-1 text-sm font-medium text-slate-700">
                       Energy
                       <input type="number" min={1} max={10} className="rounded-md border border-stone-300 px-3 py-2" value={checkInForm.energy_score} onChange={(event) => setCheckInForm((current) => ({ ...current, energy_score: event.target.value }))} />
+                      <span className="text-xs font-normal text-stone-500">Used as a planning signal.</span>
                     </label>
                     <label className="grid gap-1 text-sm font-medium text-slate-700">
                       Sleep
                       <input type="number" min={1} max={10} className="rounded-md border border-stone-300 px-3 py-2" value={checkInForm.sleep_quality_score} onChange={(event) => setCheckInForm((current) => ({ ...current, sleep_quality_score: event.target.value }))} />
+                      <span className="text-xs font-normal text-stone-500">Subjective quality.</span>
                     </label>
                   </div>
                   <label className="grid gap-1 text-sm font-medium text-slate-700">
                     Today focus
                     <input className="rounded-md border border-stone-300 px-3 py-2" value={checkInForm.focus_text} onChange={(event) => setCheckInForm((current) => ({ ...current, focus_text: event.target.value }))} placeholder="What matters most today?" />
+                    <span className="text-xs font-normal text-stone-500">One sentence is enough.</span>
                   </label>
                   <button type="submit" className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white disabled:bg-stone-400" disabled={isSavingCheckIn}>
                     {isSavingCheckIn ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
@@ -2652,14 +2660,31 @@ function ActionNotice({
   compact?: boolean;
   onOpenPlanner?: () => void;
 }) {
-  const canRecoverInPlanner = message.toLowerCase().includes("time is already taken");
+  const lower = message.toLowerCase();
+  const canRecoverInPlanner = lower.includes("time is already taken") || lower.includes("already taken by");
+  const isBackendIssue = lower.includes("backend") || lower.includes("api url") || lower.includes("cannot reach");
+  const title = canRecoverInPlanner
+    ? "Time conflict"
+    : isBackendIssue
+      ? "Backend connection issue"
+      : compact
+        ? "Action needs attention"
+        : "This action did not complete";
+  const toneClass = isBackendIssue
+    ? "border-stone-200 bg-stone-50 text-stone-800"
+    : canRecoverInPlanner
+      ? "border-amber-200 bg-amber-50 text-amber-950"
+      : "border-amber-200 bg-amber-50 text-amber-950";
+  const iconClass = isBackendIssue ? "text-stone-500" : "text-amber-800";
   return (
-    <section className={`rounded-lg border border-amber-200 bg-amber-50 text-amber-950 shadow-sm ${compact ? "px-3 py-2" : "p-4"}`} role="status" aria-live="polite">
+    <section className={`rounded-lg border shadow-sm ${toneClass} ${compact ? "px-3 py-2" : "p-4"}`} role="status" aria-live="polite">
       <div className="flex items-start gap-3">
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <AlertTriangle className={`mt-0.5 h-4 w-4 shrink-0 ${iconClass}`} aria-hidden="true" />
         <div className="min-w-0 flex-1">
-          <p className="font-semibold">{compact ? "Action needs a different step" : "This action did not complete"}</p>
+          <p className="font-semibold">{title}</p>
           <p className="mt-1 text-sm leading-6">{message}</p>
+          {canRecoverInPlanner ? <p className="mt-1 text-sm leading-6">Open Planner to move one of the blocks, or create a flexible Schedule Request so the Planner can find another slot.</p> : null}
+          {isBackendIssue ? <p className="mt-1 text-sm leading-6">This usually means the frontend loaded but the API request could not complete. Retry once, then check System if it keeps happening.</p> : null}
           <div className="mt-2 flex flex-wrap gap-2">
             {canRecoverInPlanner && onOpenPlanner ? (
               <button

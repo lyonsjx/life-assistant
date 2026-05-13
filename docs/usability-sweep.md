@@ -551,3 +551,15 @@ Changes applied:
 Remaining friction:
 - Assistant proposal action JSON is still technical on desktop, though it remains hidden behind a disclosure on mobile.
 - The assistant would benefit from source links on every summary item in a later pass.
+
+## Follow-Up Sweep Notes - Today Feedback Tone
+
+Changes applied:
+- Today action notices now distinguish time conflicts, backend connection problems, and ordinary failed actions.
+- Time conflict notices now explain the recovery path: open Planner, move an existing block, or create a flexible Schedule Request.
+- Backend connection notices now use a quieter neutral style and explain that the app shell loaded but the API request did not complete.
+- Quick Capture now has a visible heading and helper text instead of appearing as an unlabeled top-of-page input.
+- Daily Check-In now explains that mood, energy, and sleep scores are planning context rather than judgment.
+
+Remaining friction:
+- Today still contains a lot of sections. A later layout pass should prioritize a true landing hierarchy with collapsible system/module sections.
