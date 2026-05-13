@@ -21,6 +21,7 @@ OPEN_PATHS = (
     "/auth/refresh",
     "/calendar/google/callback",
     "/core/health/production",
+    "/core/health/mobile-summary",
 )
 
 OPEN_PREFIXES = (
