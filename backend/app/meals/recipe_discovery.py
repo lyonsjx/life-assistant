@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlparse
 
 from sqlmodel import Session, select
@@ -11,6 +12,14 @@ from ..models import RecipeSiteCandidateUrl, RecipeSiteImportRun, utc_now
 from .recipe_page_parser import parse_page_metadata
 from .robots_checker import block_private_target, fetch_robots, fetch_text, normalized_domain, normalized_url, path_is_allowed, same_domain
 from .sitemap_parser import looks_like_recipe_url, parse_sitemap_xml
+
+
+@dataclass
+class SitemapDiscoveryInventory:
+    urls: list[tuple[str, str]] = field(default_factory=list)
+    sitemap_files_checked: int = 0
+    total_urls_found: int = 0
+    skipped_urls: int = 0
 
 
 def create_site_import_run(session: Session, source_url: str, *, max_pages: int | None = None, crawl_delay_seconds: float | None = None, discovery_method: str | None = None) -> RecipeSiteImportRun:
@@ -63,8 +72,11 @@ def discover_recipe_candidates(session: Session, run_id: int, *, sitemap_only: b
         source_path = urlparse(run.source_url).path.lower()
         submitted_sitemap = [run.source_url] if "sitemap" in source_path and source_path.endswith((".xml", ".xml.gz", ".txt")) else []
         sitemap_urls = list(dict.fromkeys([*submitted_sitemap, *robots.sitemaps, urljoin(run.source_url, "/sitemap.xml")]))
-        discovered = discover_from_sitemaps(run, sitemap_urls, robots)
-        run.sitemap_urls_found = len(sitemap_urls)
+        sitemap_inventory = discover_from_sitemaps_with_inventory(run, sitemap_urls, robots)
+        discovered = sitemap_inventory.urls
+        run.sitemap_urls_found = sitemap_inventory.sitemap_files_checked
+        run.sitemap_total_urls_found = sitemap_inventory.total_urls_found
+        run.sitemap_urls_skipped = sitemap_inventory.skipped_urls
         if len(discovered) < 5 and not sitemap_only:
             discovered.extend(discover_from_shallow_links(run, robots))
             run.discovery_method = "mixed"
@@ -82,7 +94,13 @@ def discover_recipe_candidates(session: Session, run_id: int, *, sitemap_only: b
             action="discover_recipe_site_urls",
             object_type="recipe_site_import_run",
             object_id=run.id,
-            after={"candidate_urls_found": run.candidate_urls_found, "candidates_added": added},
+            after={
+                "sitemap_urls_found": run.sitemap_urls_found,
+                "sitemap_total_urls_found": run.sitemap_total_urls_found,
+                "sitemap_urls_skipped": run.sitemap_urls_skipped,
+                "candidate_urls_found": run.candidate_urls_found,
+                "candidates_added": added,
+            },
         )
         return run
     except Exception as exc:
@@ -111,10 +129,14 @@ def discover_recipe_candidates(session: Session, run_id: int, *, sitemap_only: b
 
 
 def discover_from_sitemaps(run: RecipeSiteImportRun, sitemap_urls: list[str], robots) -> list[tuple[str, str]]:
-    found: list[tuple[str, str]] = []
+    return discover_from_sitemaps_with_inventory(run, sitemap_urls, robots).urls
+
+
+def discover_from_sitemaps_with_inventory(run: RecipeSiteImportRun, sitemap_urls: list[str], robots) -> SitemapDiscoveryInventory:
+    inventory = SitemapDiscoveryInventory()
     visited: set[str] = set()
     queue = list(sitemap_urls)
-    while queue and len(found) < run.max_pages:
+    while queue and len(visited) < 100:
         sitemap_url = queue.pop(0)
         if sitemap_url in visited:
             continue
@@ -128,14 +150,20 @@ def discover_from_sitemaps(run: RecipeSiteImportRun, sitemap_urls: list[str], ro
             parsed = parse_sitemap_xml(xml_text)
         except Exception:
             continue
+        inventory.sitemap_files_checked += 1
         queue.extend([url for url in parsed.sitemap_indexes if same_domain(url, run.normalized_domain)])
         trust_content_urls = sitemap_is_likely_recipe_catalog(sitemap_url)
         for url in parsed.urls:
-            if len(found) >= run.max_pages:
-                break
-            if same_domain(url, run.normalized_domain) and (trust_content_urls or looks_like_recipe_url(url)) and path_is_allowed(url, robots):
-                found.append((normalized_url(url), "sitemap"))
-    return found
+            same_site = same_domain(url, run.normalized_domain)
+            if same_site:
+                inventory.total_urls_found += 1
+            allowed = same_site and path_is_allowed(url, robots) and not is_obvious_non_recipe_url(url)
+            likely_candidate = allowed and (trust_content_urls or looks_like_recipe_url(url))
+            if likely_candidate and len(inventory.urls) < run.max_pages:
+                inventory.urls.append((normalized_url(url), "sitemap"))
+            elif same_site and not likely_candidate:
+                inventory.skipped_urls += 1
+    return inventory
 
 
 def sitemap_is_likely_recipe_catalog(sitemap_url: str) -> bool:
@@ -155,6 +183,30 @@ def sitemap_is_likely_recipe_catalog(sitemap_url: str) -> bool:
         or "/recipe-sitemap" in path
         or "/recipes-sitemap" in path
     )
+
+
+def is_obvious_non_recipe_url(url: str) -> bool:
+    path = urlparse(url).path.lower().strip("/")
+    if not path:
+        return True
+    first_segment = path.split("/", 1)[0]
+    blocked_exact = {
+        "about",
+        "blog",
+        "contact",
+        "privacy",
+        "privacy-policy",
+        "terms",
+        "terms-of-use",
+        "shop",
+        "store",
+        "cart",
+        "checkout",
+        "login",
+        "recipe-index",
+    }
+    blocked_prefixes = ("author", "category", "tag", "page", "search", "wp-admin")
+    return first_segment in blocked_exact or first_segment.startswith(blocked_prefixes)
 
 
 def discover_from_shallow_links(run: RecipeSiteImportRun, robots) -> list[tuple[str, str]]:

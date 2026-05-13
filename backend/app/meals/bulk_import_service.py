@@ -63,6 +63,7 @@ def parse_site_import_previews(session: Session, run_id: int, *, limit: int | No
         )
         run.review_item_id = review.id
     run.recipe_urls_found = len(list(session.exec(select(RecipeSiteCandidateUrl).where(RecipeSiteCandidateUrl.import_run_id == run.id, RecipeSiteCandidateUrl.status.in_(["parsed_recipe", "skipped_duplicate_url"]))).all()))
+    run.non_recipe_urls_found = len(list(session.exec(select(RecipeSiteCandidateUrl).where(RecipeSiteCandidateUrl.import_run_id == run.id, RecipeSiteCandidateUrl.status == "not_recipe")).all()))
     run.status = "discovered"
     run.updated_at = utc_now()
     session.add(run)

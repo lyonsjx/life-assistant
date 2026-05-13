@@ -423,6 +423,10 @@ def test_post_sitemap_discovers_plain_recipe_slugs(client: TestClient, monkeypat
     candidates = client.get(f"/meals/site-imports/{run['id']}/candidates").json()
 
     assert response.status_code == 200
+    payload = response.json()
+    assert payload["sitemap_urls_found"] == 3
+    assert payload["sitemap_total_urls_found"] == 4
+    assert payload["sitemap_urls_skipped"] == 3
     assert any(candidate["normalized_url"] == "https://example.com/egg-roll-in-a-bowl" for candidate in candidates)
 
 

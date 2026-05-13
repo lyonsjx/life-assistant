@@ -2227,8 +2227,11 @@ class RecipeSiteImportRunBase(SQLModel):
     robots_checked: bool = False
     robots_allowed: bool = True
     sitemap_urls_found: int = 0
+    sitemap_total_urls_found: int = 0
+    sitemap_urls_skipped: int = 0
     candidate_urls_found: int = 0
     recipe_urls_found: int = 0
+    non_recipe_urls_found: int = 0
     recipes_imported: int = 0
     recipes_skipped_duplicate: int = 0
     recipes_failed: int = 0

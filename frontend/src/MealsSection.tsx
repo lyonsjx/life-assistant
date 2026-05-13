@@ -230,7 +230,9 @@ function summarizeSiteImport(run: RecipeSiteImportRun, candidates: RecipeSiteCan
   const failedItems = items.filter((item) => item.status === "failed");
   const hasFailures = failedCandidates.length > 0 || failedItems.length > 0 || run.status === "failed" || run.status === "needs_review";
 
-  let detail = run.error_message || `${candidates.length} candidate URL${candidates.length === 1 ? "" : "s"} found. ${previewedItems.length} preview${previewedItems.length === 1 ? "" : "s"} ready to import.`;
+  let detail =
+    run.error_message ||
+    `${run.sitemap_total_urls_found || candidates.length} sitemap URL${(run.sitemap_total_urls_found || candidates.length) === 1 ? "" : "s"} found. ${candidates.length} candidate page${candidates.length === 1 ? "" : "s"} queued. ${previewedItems.length} validated recipe preview${previewedItems.length === 1 ? "" : "s"} ready to import.`;
   if (candidates.length === 0) {
     detail = run.error_message || "No candidate recipe URLs were found from the sitemap or submitted page.";
   } else if (previewedItems.length === 0 && blockedCandidates.length > 0) {
@@ -240,7 +242,7 @@ function summarizeSiteImport(run: RecipeSiteImportRun, candidates: RecipeSiteCan
   } else if (previewedItems.length === 0 && notRecipes.length > 0) {
     detail = `${notRecipes.length} candidate page${notRecipes.length === 1 ? "" : "s"} did not contain schema.org Recipe metadata.`;
   } else if (previewedItems.length > 0) {
-    detail = `${previewedItems.length} recipe preview${previewedItems.length === 1 ? "" : "s"} ready. ${duplicateItems.length ? `${duplicateItems.length} duplicate${duplicateItems.length === 1 ? "" : "s"} skipped. ` : ""}${failedCandidates.length || failedItems.length ? `${failedCandidates.length + failedItems.length} item${failedCandidates.length + failedItems.length === 1 ? "" : "s"} need review.` : "Select recipes below to import."}`;
+    detail = `${previewedItems.length} validated recipe preview${previewedItems.length === 1 ? "" : "s"} ready. ${run.non_recipe_urls_found || notRecipes.length ? `${run.non_recipe_urls_found || notRecipes.length} non-recipe page${(run.non_recipe_urls_found || notRecipes.length) === 1 ? "" : "s"} filtered out. ` : ""}${duplicateItems.length ? `${duplicateItems.length} duplicate${duplicateItems.length === 1 ? "" : "s"} skipped. ` : ""}${failedCandidates.length || failedItems.length ? `${failedCandidates.length + failedItems.length} item${failedCandidates.length + failedItems.length === 1 ? "" : "s"} need review.` : "Select recipes below to import."}`;
   }
 
   return {
@@ -2636,12 +2638,17 @@ function SiteImportRunSummary({ run, candidates, items }: { run: RecipeSiteImpor
   const previewedItems = items.filter((item) => item.status === "previewed");
   const duplicateItems = items.filter((item) => item.status === "duplicate");
   const failedItems = items.filter((item) => item.status === "failed");
+  const nonRecipeCount = run.non_recipe_urls_found || candidates.filter((candidate) => candidate.status === "not_recipe").length;
 
   return (
     <div className="mb-4 rounded-md border border-stone-200 bg-stone-50 p-4 text-sm">
       <div className="grid gap-3 sm:grid-cols-4">
         <StatusLine label="Run status" value={run.status} />
-        <StatusLine label="Candidates" value={String(candidates.length)} />
+        <StatusLine label="Sitemap URLs" value={String(run.sitemap_total_urls_found || "unknown")} />
+        <StatusLine label="Candidates queued" value={String(candidates.length)} />
+        <StatusLine label="Validated recipes" value={String(run.recipe_urls_found || previewedItems.length + duplicateItems.length)} />
+        <StatusLine label="Non-recipes filtered" value={String(nonRecipeCount)} />
+        <StatusLine label="Skipped sitemap URLs" value={String(run.sitemap_urls_skipped)} />
         <StatusLine label="Ready previews" value={String(previewedItems.length)} />
         <StatusLine label="Imported" value={String(run.recipes_imported)} />
       </div>
@@ -2650,6 +2657,8 @@ function SiteImportRunSummary({ run, candidates, items }: { run: RecipeSiteImpor
           ? "The source site returned a restricted or blocked response for these pages. That means the app cannot import them with the normal local-first fetcher."
           : failedCandidates.length + failedItems.length > 0
             ? "Some pages failed to preview. The exact reason is shown on each candidate row below."
+            : nonRecipeCount > 0
+              ? "The importer checked candidate pages and filtered out pages without schema.org Recipe metadata."
             : duplicateItems.length > 0
               ? "Some recipes were already in your library and were skipped as duplicates."
               : previewedItems.length > 0

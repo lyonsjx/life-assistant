@@ -2012,8 +2012,11 @@ export type RecipeSiteImportRun = {
   robots_checked: boolean;
   robots_allowed: boolean;
   sitemap_urls_found: number;
+  sitemap_total_urls_found: number;
+  sitemap_urls_skipped: number;
   candidate_urls_found: number;
   recipe_urls_found: number;
+  non_recipe_urls_found: number;
   recipes_imported: number;
   recipes_skipped_duplicate: number;
   recipes_failed: number;
