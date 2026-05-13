@@ -154,6 +154,7 @@ const mealSlots = ["breakfast", "lunch", "dinner", "snack", "meal_prep"];
 const mealTypes = ["breakfast", "lunch", "dinner", "snack", "meal_prep", "dessert", "other"];
 const difficultyOptions = ["easy", "medium", "hard", "unknown"];
 const defaultCategories = ["Produce", "Meat & Seafood", "Dairy & Eggs", "Bakery", "Pantry", "Frozen", "Other"];
+const siteImportMaxPagesLimit = 250;
 
 function localDate(value = new Date()) {
   return new Date(value.getTime() - value.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
@@ -281,6 +282,14 @@ function recipeImportItemSortRank(status: string) {
   if (status === "needs_review") return 2;
   if (status === "failed") return 3;
   return 4;
+}
+
+function estimateRecipeYield(maxPages: number, run: RecipeSiteImportRun | null, items: RecipeBulkImportItem[]) {
+  const validated = run?.recipe_urls_found ?? 0;
+  const checked = items.filter((item) => ["previewed", "duplicate", "failed", "needs_review", "imported"].includes(item.status)).length;
+  if (!run || checked === 0 || validated === 0) return null;
+  const rate = validated / checked;
+  return Math.max(1, Math.round(maxPages * rate));
 }
 
 const initialRecipe: NewRecipe = {
@@ -603,6 +612,10 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       return rankDiff || first.id - second.id;
     });
   }, [bulkItems]);
+  const maxPagesRecommendedPreset = selectedSiteImportRun?.sitemap_total_urls_found
+    ? Math.min(siteImportMaxPagesLimit, Math.max(50, selectedSiteImportRun.sitemap_total_urls_found))
+    : siteImportMaxPagesLimit;
+  const maxPagesPresetValues = useMemo(() => Array.from(new Set([50, 100, maxPagesRecommendedPreset])).sort((first, second) => first - second), [maxPagesRecommendedPreset]);
 
   const filteredRecipes = useMemo(() => {
     return recipes.filter((recipe) => {
@@ -2196,8 +2209,25 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 <input id="recipe-site-url" aria-describedby={fieldDescribedBy("recipe-site-url", "Paste a recipe site, category page, sitemap, or individual recipe URL.")} className={inputClass} placeholder="https://example.com/recipes" value={siteImportForm.source_url} onChange={(event) => setSiteImportForm({ ...siteImportForm, source_url: event.target.value })} />
               </FormField>
               <div className="grid gap-3 sm:grid-cols-2">
-                <NumberInput label="Max pages" helperText="Limits how many pages the importer will check." value={siteImportForm.max_pages} onChange={(value) => setSiteImportForm({ ...siteImportForm, max_pages: value ?? 50 })} />
+                <NumberInput label="Max pages" helperText="Batch size for page validation. Start with 50, use 100 for a normal run, or 250 for a large catalogue batch." value={siteImportForm.max_pages} onChange={(value) => setSiteImportForm({ ...siteImportForm, max_pages: Math.min(siteImportMaxPagesLimit, Math.max(1, value ?? 50)) })} />
                 <NumberInput label="Crawl delay seconds" helperText="Delay between requests so the app does not hammer the site." value={siteImportForm.crawl_delay_seconds} onChange={(value) => setSiteImportForm({ ...siteImportForm, crawl_delay_seconds: value ?? 1.5 })} />
+              </div>
+              <div className="rounded-md border border-stone-200 bg-stone-50 p-3 text-sm text-stone-600">
+                <p className="font-medium text-slate-800">Max pages presets</p>
+                <p className="mt-1">Max pages controls how many candidate pages this run will validate, not how many recipes exist on the site.</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {maxPagesPresetValues.map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={secondaryButtonClass}
+                      onClick={() => setSiteImportForm({ ...siteImportForm, max_pages: value })}
+                    >
+                      {value === 50 ? "Test 50" : value === 100 ? "Normal 100" : `Large ${value}`}
+                    </button>
+                  ))}
+                </div>
+                <MaxPagesGuidance run={selectedSiteImportRun} items={bulkItems} currentMaxPages={siteImportForm.max_pages} />
               </div>
               <Checkbox label="Sitemap only" checked={siteImportForm.sitemap_only} onChange={(checked) => setSiteImportForm({ ...siteImportForm, sitemap_only: checked })} />
               <button type="submit" className={buttonClass} disabled={isSaving}>
@@ -2665,6 +2695,40 @@ function SiteImportRunSummary({ run, candidates, items }: { run: RecipeSiteImpor
                 ? "Select the previews you want to save to your recipe library."
                 : "Parse previews to check whether these candidate pages contain structured Recipe data."}
       </p>
+    </div>
+  );
+}
+
+function MaxPagesGuidance({ run, items, currentMaxPages }: { run: RecipeSiteImportRun | null; items: RecipeBulkImportItem[]; currentMaxPages: number }) {
+  if (!run || run.sitemap_total_urls_found === 0) {
+    return <p className="mt-3 text-xs leading-5">No sitemap inventory yet. Run discovery once with 50 or 100 pages, then this panel will show how large the catalogue is.</p>;
+  }
+
+  const totalUrls = run.sitemap_total_urls_found;
+  const queued = run.candidate_urls_found;
+  const validated = run.recipe_urls_found;
+  const checked = items.filter((item) => ["previewed", "duplicate", "failed", "needs_review", "imported"].includes(item.status)).length;
+  const currentEstimate = estimateRecipeYield(currentMaxPages, run, items);
+  const largeEstimate = estimateRecipeYield(siteImportMaxPagesLimit, run, items);
+  const capHit = queued >= run.max_pages && totalUrls > queued;
+
+  return (
+    <div className="mt-3 rounded-md border border-cyan-100 bg-white p-3 text-xs leading-5 text-stone-600">
+      <p>
+        Last opened run found <strong className="text-slate-800">{totalUrls}</strong> sitemap URL{totalUrls === 1 ? "" : "s"} and queued{" "}
+        <strong className="text-slate-800">{queued}</strong> candidate page{queued === 1 ? "" : "s"}.
+      </p>
+      {checked > 0 ? (
+        <p className="mt-1">
+          Preview validation found <strong className="text-slate-800">{validated}</strong> recipe page{validated === 1 ? "" : "s"} from{" "}
+          <strong className="text-slate-800">{checked}</strong> checked page{checked === 1 ? "" : "s"}.
+          {currentEstimate ? ` At the current ${currentMaxPages}-page batch size, expect about ${currentEstimate} importable recipes.` : ""}
+          {largeEstimate ? ` A ${siteImportMaxPagesLimit}-page batch would estimate about ${largeEstimate}.` : ""}
+        </p>
+      ) : (
+        <p className="mt-1">Parse previews to learn what fraction of queued pages are actual recipes.</p>
+      )}
+      {capHit ? <p className="mt-1 font-medium text-cyan-900">This run hit the Max pages cap. Use 250 for a larger batch from this catalogue.</p> : null}
     </div>
   );
 }
