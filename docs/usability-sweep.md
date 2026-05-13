@@ -539,3 +539,15 @@ Remaining friction:
 Changes applied:
 - Housework supply category and room controls now have visible labels and helper text instead of aria-only labels.
 - Automated no-op/dead-button and vocabulary search did not find obvious inert controls in the main frontend source.
+
+## Follow-Up Sweep Notes - Assistant Console
+
+Changes applied:
+- Assistant conversation deletion now asks for confirmation and explains that only conversation history is removed.
+- Assistant proposals now explicitly say that nothing changes until approval.
+- Approving or rejecting a proposal now shows a clear success notice.
+- Assistant message/proposal failures now use more specific recovery text instead of generic failure wording.
+
+Remaining friction:
+- Assistant proposal action JSON is still technical on desktop, though it remains hidden behind a disclosure on mobile.
+- The assistant would benefit from source links on every summary item in a later pass.

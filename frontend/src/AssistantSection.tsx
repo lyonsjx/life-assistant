@@ -11,7 +11,7 @@ import {
   rejectAssistantProposal,
   sendAssistantMessage,
 } from "./api";
-import { EmptyState, ErrorState, LoadingState, RetryButton } from "./components/ui";
+import { EmptyState, ErrorState, LoadingState, RetryButton, useConfirmDialog } from "./components/ui";
 import type { AssistantConversation, AssistantConversationDetail, AssistantProposal } from "./types";
 
 const suggestedPrompts = [
@@ -40,6 +40,8 @@ export default function AssistantSection() {
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingConversations, setIsLoadingConversations] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const { confirm, confirmationDialog } = useConfirmDialog();
 
   async function loadConversations(selectId?: number) {
     setIsLoadingConversations(true);
@@ -79,6 +81,7 @@ export default function AssistantSection() {
     if (!input.trim()) return;
     setIsLoading(true);
     setError(null);
+    setMessage(null);
     try {
       const conversation = await ensureConversation();
       const response = await sendAssistantMessage(conversation.id, input.trim());
@@ -86,7 +89,7 @@ export default function AssistantSection() {
       setDetail(await getAssistantConversation(response.conversation.id));
       await loadConversations(response.conversation.id);
     } catch (caught) {
-      setError(friendlyErrorMessage(caught, "Assistant message failed"));
+      setError(friendlyErrorMessage(caught, "The assistant could not answer that request"));
     } finally {
       setIsLoading(false);
     }
@@ -97,12 +100,13 @@ export default function AssistantSection() {
     const conversation = await ensureConversation();
     setIsLoading(true);
     setError(null);
+    setMessage(null);
     try {
       const response = await sendAssistantMessage(conversation.id, prompt);
       setDetail(await getAssistantConversation(response.conversation.id));
       await loadConversations(response.conversation.id);
     } catch (caught) {
-      setError(friendlyErrorMessage(caught, "Assistant message failed"));
+      setError(friendlyErrorMessage(caught, "The assistant could not answer that prompt"));
     } finally {
       setIsLoading(false);
     }
@@ -110,29 +114,51 @@ export default function AssistantSection() {
 
   async function handleNewConversation() {
     setError(null);
+    setMessage(null);
     const conversation = await createAssistantConversation();
     await loadConversations(conversation.id);
+    setMessage("New assistant conversation started.");
   }
 
   async function handleDeleteConversation(conversation: AssistantConversation) {
+    const confirmed = await confirm({
+      title: "Delete assistant conversation?",
+      description: (
+        <>
+          This removes the saved assistant messages for <strong>{conversation.title}</strong>. It does not delete app data, proposals that were already applied, or audit logs.
+        </>
+      ),
+      confirmLabel: "Delete conversation",
+      destructive: true,
+    });
+    if (!confirmed) return;
     setError(null);
-    await deleteAssistantConversation(conversation.id);
-    setDetail(null);
-    await loadConversations();
+    setMessage(null);
+    try {
+      await deleteAssistantConversation(conversation.id);
+      setDetail(null);
+      await loadConversations();
+      setMessage("Assistant conversation deleted.");
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "The assistant conversation could not be deleted"));
+    }
   }
 
   async function handleProposal(proposal: AssistantProposal, action: "approve" | "reject") {
     setIsLoading(true);
     setError(null);
+    setMessage(null);
     try {
       if (action === "approve") {
         await approveAssistantProposal(proposal.id);
+        setMessage("Proposal approved. The assistant applied the approved action through app services.");
       } else {
         await rejectAssistantProposal(proposal.id);
+        setMessage("Proposal rejected. No app data was changed.");
       }
       if (detail) setDetail(await getAssistantConversation(detail.id));
     } catch (caught) {
-      setError(friendlyErrorMessage(caught, "Proposal update failed"));
+      setError(friendlyErrorMessage(caught, "The assistant proposal could not be updated"));
     } finally {
       setIsLoading(false);
     }
@@ -140,6 +166,7 @@ export default function AssistantSection() {
 
   return (
     <section className="grid gap-6 lg:grid-cols-[280px_1fr]">
+      {confirmationDialog}
       <aside className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold">Conversations</h2>
@@ -184,6 +211,7 @@ export default function AssistantSection() {
         </div>
 
         {error ? <ErrorState title="Assistant needs attention" message={error} actions={<RetryButton onRetry={() => void loadConversations()} isLoading={isLoadingConversations} />} className="rounded-none border-x-0 border-t-0" /> : null}
+        {message ? <div className="border-b border-emerald-100 bg-emerald-50 px-5 py-3 text-sm font-medium text-emerald-900">{message}</div> : null}
 
         <div className="flex-1 overflow-y-auto px-5 py-4">
           {isLoadingConversations && !detail ? (
@@ -221,6 +249,7 @@ export default function AssistantSection() {
                       </div>
                       <h4 className="font-semibold text-slate-950">{proposal.title}</h4>
                       {proposal.description ? <p className="mt-1 text-sm leading-6 text-stone-700">{proposal.description}</p> : null}
+                      {proposal.status === "proposed" ? <p className="mt-2 text-sm font-medium text-amber-900">Nothing changes until you approve this proposal.</p> : null}
                       <details className="mt-3 md:hidden">
                         <summary className="cursor-pointer text-sm font-semibold text-cyan-800">Show proposed actions</summary>
                         <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-white p-3 text-xs text-stone-700">{JSON.stringify(parseActions(proposal), null, 2)}</pre>
