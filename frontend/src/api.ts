@@ -287,6 +287,7 @@ import type {
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 const ACCESS_TOKEN_KEY = "lifeAssistant.accessToken";
 const REFRESH_TOKEN_KEY = "lifeAssistant.refreshToken";
+type ApiRequestInit = RequestInit & { timeoutMs?: number; timeoutMessage?: string };
 
 export function getStoredAccessToken() {
   return window.localStorage.getItem(ACCESS_TOKEN_KEY);
@@ -336,20 +337,31 @@ async function refreshAccessToken(): Promise<boolean> {
   return true;
 }
 
-async function request<T>(path: string, options?: RequestInit, retry = true): Promise<T> {
+async function request<T>(path: string, options?: ApiRequestInit, retry = true): Promise<T> {
   let response: Response;
+  const { timeoutMs, timeoutMessage, ...fetchOptions } = options ?? {};
+  const timeoutController = timeoutMs && !fetchOptions.signal ? new AbortController() : null;
+  const timeoutId = timeoutController ? window.setTimeout(() => timeoutController.abort(), timeoutMs) : undefined;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
-      ...options,
+      ...fetchOptions,
+      signal: fetchOptions.signal ?? timeoutController?.signal,
       headers: {
-        ...authHeaders(!(options?.body instanceof FormData)),
-        ...options?.headers,
+        ...authHeaders(!(fetchOptions.body instanceof FormData)),
+        ...fetchOptions.headers,
       },
     });
     window.dispatchEvent(new CustomEvent("life-assistant:api-status", { detail: { backendReachable: true } }));
   } catch (caught) {
-    window.dispatchEvent(new CustomEvent("life-assistant:api-status", { detail: { backendReachable: false } }));
-    throw new Error("Life Assistant could not reach the backend for this request. Refresh the app, and check the backend service if it keeps happening.");
+    const timedOut = caught instanceof DOMException && caught.name === "AbortError";
+    window.dispatchEvent(new CustomEvent("life-assistant:api-status", { detail: { backendReachable: timedOut ? true : false } }));
+    throw new Error(
+      timedOut
+        ? timeoutMessage || "This request timed out. The backend may still be working, but the app stopped waiting so the screen does not spin forever."
+        : "Life Assistant could not reach the backend for this request. Refresh the app, and check the backend service if it keeps happening.",
+    );
+  } finally {
+    if (timeoutId) window.clearTimeout(timeoutId);
   }
 
   if (!response.ok) {
@@ -1633,6 +1645,8 @@ export function importRecipeUrl(sourceUrl: string): Promise<RecipeImportRun> {
   return request<RecipeImportRun>("/meals/imports/url", {
     method: "POST",
     body: JSON.stringify({ source_url: sourceUrl }),
+    timeoutMs: 25_000,
+    timeoutMessage: "Recipe URL import timed out after 25 seconds. The source site may be slow or blocking the backend fetch. Try opening the import list in a moment to see whether a run was saved.",
   });
 }
 

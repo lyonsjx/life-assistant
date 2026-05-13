@@ -209,6 +209,10 @@ function readableError(caught: unknown, fallback: string) {
   return rawMessage || fallback;
 }
 
+function isBackendReachabilityMessage(message: string) {
+  return message.includes("could not reach the backend") || message.includes("cannot run until the backend is reachable");
+}
+
 function siteStepProgress(active: "create" | "discover" | "load" | "done" | "failed"): ImportStep[] {
   return [
     { label: "Create import run", status: active === "create" ? "running" : active === "failed" ? "failed" : "done" },
@@ -546,7 +550,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setRecommendations(recommendationList);
     } catch (caught) {
       if (options.showError !== false) {
-        setError(readableError(caught, "Unable to load meals data"));
+        const message = readableError(caught, "Unable to load meals data");
+        setError(isBackendReachabilityMessage(message) ? null : message);
       }
     } finally {
       setIsLoading(false);
@@ -772,11 +777,12 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     if (!importUrl.trim()) return;
     setIsSaving(true);
     setError(null);
+    setView("imports");
     setImportProgress({
       operation: "single-url",
       state: "running",
       title: "Importing recipe URL",
-      detail: "Fetching the page and looking for structured Recipe data.",
+      detail: "Fetching the page and looking for structured Recipe data. This stops waiting after about 25 seconds so the screen cannot spin forever.",
     });
     try {
       const run = await importRecipeUrl(importUrl.trim());
@@ -790,17 +796,16 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       } catch {
         // The run summary is still visible in the import list.
       }
-      await loadMeals(selectedPlanId, selectedGroceryListId, run.recipe_id ?? selectedRecipeId, { showError: false });
       setImportProgress({
         operation: "single-url",
         state: run.status === "failed" ? "error" : "success",
         title: run.status === "failed" ? "Recipe import needs attention" : "Recipe URL import complete",
         detail: run.error_message || `${run.extracted_title ?? "Recipe"} was ${run.recipe_id ? "saved to your recipe library" : "sent to review"}.`,
       });
-      setView("imports");
+      void loadMeals(selectedPlanId, selectedGroceryListId, run.recipe_id ?? selectedRecipeId, { showError: false });
     } catch (caught) {
       const message = readableError(caught, "Unable to import recipe");
-      setError(message);
+      setError(isBackendReachabilityMessage(message) ? null : message);
       setImportProgress({
         operation: "single-url",
         state: "error",
