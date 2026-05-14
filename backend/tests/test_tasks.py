@@ -285,6 +285,33 @@ def test_schedule_week_materializes_default_sleep_blocks(client: TestClient) -> 
     assert sleep_by_date["2026-05-17"]["end_time"].startswith("11:30")
 
 
+def test_schedule_week_read_reconciles_stale_sleep_blocks() -> None:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        seed_default_schedule_data(session)
+        build_schedule_week(session, date(2026, 5, 4))
+        sunday_sleep = session.exec(
+            select(TimeBlock).where(TimeBlock.title == "Sleep", TimeBlock.category == "rest", TimeBlock.date == date(2026, 5, 10))
+        ).one()
+        sunday_sleep.start_time = time(0, 0)
+        sunday_sleep.end_time = time(9, 30)
+        sunday_sleep.estimated_minutes = 570
+        session.add(sunday_sleep)
+        session.commit()
+
+        build_schedule_week(session, date(2026, 5, 4))
+
+        session.refresh(sunday_sleep)
+        assert sunday_sleep.start_time == time(4, 0)
+        assert sunday_sleep.end_time == time(11, 30)
+        assert sunday_sleep.estimated_minutes == 450
+
+
 def test_seed_reconciles_old_default_sleep_templates() -> None:
     test_engine = create_engine(
         "sqlite://",

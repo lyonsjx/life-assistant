@@ -243,8 +243,9 @@ def default_sleep_window_for_day(day_of_week: int) -> tuple[time, time, int, tim
     return time(0, 0), time(9, 30), 570, time(9, 30), time(10, 0)
 
 
-def reconcile_default_sleep_templates(session: Session) -> None:
+def reconcile_default_sleep_templates(session: Session) -> int:
     """Move old default late-sleep templates from Thu-Sat mornings to Fri-Sun mornings."""
+    changed = 0
     sleep_windows = {(time(0, 0), time(9, 30)), (time(4, 0), time(11, 30))}
     routine_windows = {(time(9, 30), time(10, 0)), (time(11, 30), time(12, 0))}
     for day in range(7):
@@ -268,6 +269,7 @@ def reconcile_default_sleep_templates(session: Session) -> None:
             template.recurrence = "weekly"
             template.updated_at = utc_now()
             session.add(template)
+            changed += 1
 
         am_routines = session.exec(
             select(ScheduleTemplate).where(
@@ -288,9 +290,12 @@ def reconcile_default_sleep_templates(session: Session) -> None:
             template.recurrence = "weekly"
             template.updated_at = utc_now()
             session.add(template)
+            changed += 1
+    return changed
 
 
-def reconcile_default_sleep_time_blocks(session: Session) -> None:
+def reconcile_default_sleep_time_blocks(session: Session) -> int:
+    changed = 0
     sleep_windows = {(time(0, 0), time(9, 30)), (time(4, 0), time(11, 30))}
     routine_windows = {(time(9, 30), time(10, 0)), (time(11, 30), time(12, 0))}
     blocks = session.exec(
@@ -308,6 +313,7 @@ def reconcile_default_sleep_time_blocks(session: Session) -> None:
             block.estimated_minutes = sleep_minutes
             block.updated_at = utc_now()
             session.add(block)
+            changed += 1
         if block.title == "AM routine" and block.category == "routine" and (block.start_time, block.end_time) in routine_windows:
             block.day_of_week = block.date.weekday()
             block.start_time = routine_start
@@ -315,9 +321,12 @@ def reconcile_default_sleep_time_blocks(session: Session) -> None:
             block.estimated_minutes = 30
             block.updated_at = utc_now()
             session.add(block)
+            changed += 1
+    return changed
 
 
 def ensure_schedule_template_blocks_for_week(session: Session, requested_week_start: date) -> None:
+    reconciled = reconcile_default_sleep_templates(session) + reconcile_default_sleep_time_blocks(session)
     week_start = week_start_for(requested_week_start)
     week_end = week_start + timedelta(days=6)
     templates = list(session.exec(select(ScheduleTemplate).where(ScheduleTemplate.status == "active")).all())
@@ -391,7 +400,7 @@ def ensure_schedule_template_blocks_for_week(session: Session, requested_week_st
             day_blocks.sort(key=lambda item: item.start_time)
             created = True
 
-    if created:
+    if created or reconciled:
         session.commit()
 
 
