@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 import pytest
@@ -147,6 +147,35 @@ def test_create_action_item_from_review_item(client: TestClient, session: Sessio
     assert saved.source_module == "review_queue"
 
 
+def test_completing_recurring_action_creates_next_instance(client: TestClient, session: Session) -> None:
+    action = ActionItem(
+        title="Water plants",
+        source_module="today",
+        status="suggested",
+        priority="medium",
+        due_date=date(2026, 5, 13),
+        recurrence_rule="weekly",
+    )
+    session.add(action)
+    session.commit()
+    session.refresh(action)
+
+    response = client.post(f"/core/actions/{action.id}/complete")
+
+    assert response.status_code == 200
+    session.refresh(action)
+    assert action.status == "completed"
+    next_action = session.exec(
+        select(ActionItem).where(
+            ActionItem.title == "Water plants",
+            ActionItem.due_date == date(2026, 5, 20),
+            ActionItem.status == "suggested",
+        )
+    ).first()
+    assert next_action is not None
+    assert next_action.recurrence_rule == "weekly"
+
+
 def test_create_schedule_request_from_review_item(client: TestClient, session: Session) -> None:
     item = add_review(session, "Create schedule request", severity="critical")
 
@@ -166,4 +195,3 @@ def test_bulk_action_writes_audit_log(client: TestClient, session: Session) -> N
     assert response.status_code == 200
     audit = session.exec(select(AuditLog).where(AuditLog.action == "bulk_resolved_review_items")).first()
     assert audit is not None
-

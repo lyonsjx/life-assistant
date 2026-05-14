@@ -234,6 +234,7 @@ function AppContent() {
   const [closeoutForm, setCloseoutForm] = useState(initialCloseoutForm);
   const [capture, setCapture] = useState("");
   const [captureType, setCaptureType] = useState("note");
+  const [captureRecurrence, setCaptureRecurrence] = useState("none");
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingTask, setIsSavingTask] = useState(false);
   const [isSavingHabit, setIsSavingHabit] = useState(false);
@@ -541,11 +542,12 @@ function AppContent() {
           estimated_minutes: null,
           due_date: todayKey,
           preferred_time_of_day: null,
-          recurrence_rule: null,
+          recurrence_rule: captureRecurrence === "none" ? null : captureRecurrence,
         });
         setCoreActions((current) => [created, ...current]);
         setCapture("");
-        showNotice("Captured as an action for today.");
+        setCaptureRecurrence("none");
+        showNotice(captureRecurrence === "none" ? "Captured as an action for today." : "Captured as a recurring action. Completing or skipping it will create the next copy.");
         return;
       }
       if (captureType === "schedule") {
@@ -570,6 +572,7 @@ function AppContent() {
           notes: null,
         });
         setCapture("");
+        setCaptureRecurrence("none");
         showNotice("Captured as a schedule request. The Planner can place it when you process requests.");
         return;
       }
@@ -580,6 +583,7 @@ function AppContent() {
       });
       setInboxItems((current) => [created, ...current]);
       setCapture("");
+      setCaptureRecurrence("none");
       showNotice("Captured to the inbox.");
     } catch (caught) {
       setNotice(null);
@@ -1196,7 +1200,7 @@ function AppContent() {
                   </button>
                 </div>
               </div>
-              <form onSubmit={handleCaptureSubmit} className="mt-4 grid gap-3 lg:grid-cols-[1fr_14rem_auto] lg:items-end">
+              <form onSubmit={handleCaptureSubmit} className="mt-4 grid gap-3 lg:grid-cols-[1fr_12rem_12rem_auto] lg:items-end">
                 <label className="grid gap-1 text-sm font-semibold text-slate-700" htmlFor="quick-capture">
                   What do you want to capture?
                   <input
@@ -1214,7 +1218,10 @@ function AppContent() {
                     id="capture-type"
                     className="min-h-11 rounded-md border border-stone-300 px-3 py-2 text-base font-normal text-slate-900 outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
                     value={captureType}
-                    onChange={(event) => setCaptureType(event.target.value)}
+                    onChange={(event) => {
+                      setCaptureType(event.target.value);
+                      if (event.target.value !== "action") setCaptureRecurrence("none");
+                    }}
                   >
                     <option value="note">Note</option>
                     <option value="action">Action</option>
@@ -1224,6 +1231,23 @@ function AppContent() {
                     <option value="link">Link</option>
                   </select>
                   <span className="text-xs font-normal text-stone-500">Schedule requests wait for Planner; actions go to your task list.</span>
+                </label>
+                <label className="grid gap-1 text-sm font-semibold text-slate-700" htmlFor="capture-recurrence">
+                  Repeat
+                  <select
+                    id="capture-recurrence"
+                    className="min-h-11 rounded-md border border-stone-300 px-3 py-2 text-base font-normal text-slate-900 outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100 disabled:bg-stone-100 disabled:text-stone-500"
+                    value={captureRecurrence}
+                    onChange={(event) => setCaptureRecurrence(event.target.value)}
+                    disabled={captureType !== "action"}
+                  >
+                    <option value="none">Does not repeat</option>
+                    <option value="daily">Daily</option>
+                    <option value="weekdays">Weekdays</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="monthly">Monthly</option>
+                  </select>
+                  <span className="text-xs font-normal text-stone-500">Recurring actions create the next copy after completion or skip.</span>
                 </label>
                 <button
                   type="submit"

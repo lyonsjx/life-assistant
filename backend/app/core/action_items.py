@@ -1,11 +1,14 @@
 from __future__ import annotations
 
-from datetime import datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from sqlmodel import Session, select
 
 from ..models import ActionItem, ActionItemCreate, ActionItemUpdate, utc_now
 from .audit_log import record_audit_log
+
+
+ACTIVE_ACTION_STATUSES = ["suggested", "approved", "scheduled"]
 
 
 def create_action_item(session: Session, action: ActionItemCreate, *, actor: str = "user") -> ActionItem:
@@ -84,9 +87,82 @@ def create_action_item_from_module(
     )
 
 
+def _normalized_recurrence_rule(value: str | None) -> str | None:
+    if not value:
+        return None
+    normalized = value.strip().lower()
+    if normalized.startswith("rrule:"):
+        normalized = normalized.removeprefix("rrule:")
+    return normalized or None
+
+
+def _add_month(value: date) -> date:
+    next_month = value.month + 1
+    next_year = value.year
+    if next_month > 12:
+        next_month = 1
+        next_year += 1
+    month_lengths = [31, 29 if next_year % 4 == 0 and (next_year % 100 != 0 or next_year % 400 == 0) else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    return date(next_year, next_month, min(value.day, month_lengths[next_month - 1]))
+
+
+def next_recurring_action_due_date(action_item: ActionItem) -> date | None:
+    rule = _normalized_recurrence_rule(action_item.recurrence_rule)
+    if not rule:
+        return None
+    base = action_item.due_date or utc_now().date()
+    if rule in {"daily", "freq=daily"} or "freq=daily" in rule:
+        return base + timedelta(days=1)
+    if rule in {"weekday", "weekdays", "business_day", "business_days"}:
+        candidate = base + timedelta(days=1)
+        while candidate.weekday() >= 5:
+            candidate += timedelta(days=1)
+        return candidate
+    if rule in {"weekly", "freq=weekly"} or "freq=weekly" in rule:
+        return base + timedelta(days=7)
+    if rule in {"monthly", "freq=monthly"} or "freq=monthly" in rule:
+        return _add_month(base)
+    return None
+
+
+def _spawn_next_recurring_action_item(session: Session, action_item: ActionItem) -> ActionItem | None:
+    next_due = next_recurring_action_due_date(action_item)
+    if next_due is None:
+        return None
+    existing = session.exec(
+        select(ActionItem).where(
+            ActionItem.title == action_item.title,
+            ActionItem.source_module == action_item.source_module,
+            ActionItem.recurrence_rule == action_item.recurrence_rule,
+            ActionItem.due_date == next_due,
+            ActionItem.status.in_(ACTIVE_ACTION_STATUSES),
+        )
+    ).first()
+    if existing is not None:
+        return existing
+    return create_action_item(
+        session,
+        ActionItemCreate(
+            title=action_item.title,
+            description=action_item.description,
+            source_module=action_item.source_module,
+            source_object_type=action_item.source_object_type,
+            source_object_id=action_item.source_object_id,
+            status="suggested",
+            priority=action_item.priority,
+            estimated_minutes=action_item.estimated_minutes,
+            due_date=next_due,
+            preferred_time_of_day=action_item.preferred_time_of_day,
+            recurrence_rule=action_item.recurrence_rule,
+        ),
+        actor="system",
+    )
+
+
 def update_action_item(session: Session, action_item: ActionItem, update: ActionItemUpdate) -> ActionItem:
     before = action_item.model_dump()
-    for key, value in update.model_dump(exclude_unset=True).items():
+    update_data = update.model_dump(exclude_unset=True)
+    for key, value in update_data.items():
         setattr(action_item, key, value)
     action_item.updated_at = utc_now()
     session.add(action_item)
@@ -125,6 +201,8 @@ def update_action_item(session: Session, action_item: ActionItem, update: Action
                 action_url="/today",
                 category=action_item.source_module,
             )
+    if "status" in update_data and action_item.status in {"completed", "skipped"}:
+        _spawn_next_recurring_action_item(session, action_item)
     return action_item
 
 

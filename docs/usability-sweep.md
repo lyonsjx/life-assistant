@@ -800,3 +800,17 @@ Changes applied:
 
 Validation:
 - `backend/.venv/bin/pytest tests/test_calendar_integration.py -q`
+
+## Follow-Up Sweep Notes - Recurring Action Capture
+
+Changes applied:
+- Today Quick Capture now exposes a simple Repeat field for actions: none, daily, weekdays, weekly, or monthly.
+- Completing or skipping a recurring action now creates the next suggested action instance automatically, using the next due date.
+- The recurrence behavior uses the existing `recurrence_rule` field instead of adding new schema.
+
+Validation:
+- `backend/.venv/bin/pytest tests/test_review_queue.py -q`
+- `npm run build` from `frontend/`
+
+Remaining friction:
+- Recurring ScheduleRequests still need a fuller design. For now, this pass only makes recurring ActionItems usable without pretending every Planner request can recur indefinitely.
