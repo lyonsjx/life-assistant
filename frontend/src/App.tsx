@@ -1202,100 +1202,6 @@ function AppContent() {
 
             {error ? <ActionNotice message={error} onDismiss={() => setError(null)} onRefresh={() => void loadData()} isRefreshing={isLoading} compact onOpenPlanner={() => navigate("planner")} /> : null}
 
-            <details className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
-              <summary className="cursor-pointer list-none">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <h2 className="text-lg font-semibold">Quick Capture</h2>
-                    <p className="mt-1 text-sm text-stone-500">Open when you need to drop in a task, note, reminder, or schedule request.</p>
-                  </div>
-                  <span className="w-fit rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700">Open capture</span>
-                </div>
-              </summary>
-              <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div>
-                  <p className="text-sm font-semibold text-slate-800">Drop something here without deciding where it belongs yet.</p>
-                  <p className="mt-1 text-sm text-stone-500">No need to sort it perfectly. You can review it later.</p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-                    onClick={() => setIsCommandPaletteOpen(true)}
-                  >
-                    <Command className="h-4 w-4" aria-hidden="true" />
-                    Search / Commands
-                  </button>
-                  <button
-                    type="button"
-                    className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-                    onClick={() => navigate("assistant")}
-                  >
-                    <Bot className="h-4 w-4" aria-hidden="true" />
-                    Ask Assistant
-                  </button>
-                </div>
-              </div>
-              <form onSubmit={handleCaptureSubmit} className="mt-4 grid gap-3 lg:grid-cols-[1fr_12rem_12rem_auto] lg:items-end">
-                <label className="grid gap-1 text-sm font-semibold text-slate-700" htmlFor="quick-capture">
-                  What do you want to capture?
-                  <input
-                    id="quick-capture"
-                    className="min-h-11 rounded-md border border-stone-300 px-3 py-2 text-base font-normal text-slate-900 outline-none transition placeholder:text-stone-400 focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-                    value={capture}
-                    onChange={(event) => setCapture(event.target.value)}
-                    placeholder="Capture a thought, reminder, link, or decision"
-                  />
-                  <span className="text-xs font-normal text-stone-500">No need to sort it perfectly. You can review it later.</span>
-                </label>
-                <label className="grid gap-1 text-sm font-semibold text-slate-700" htmlFor="capture-type">
-                  Capture as
-                  <select
-                    id="capture-type"
-                    className="min-h-11 rounded-md border border-stone-300 px-3 py-2 text-base font-normal text-slate-900 outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-                    value={captureType}
-                    onChange={(event) => {
-                      setCaptureType(event.target.value);
-                      if (event.target.value !== "action") setCaptureRecurrence("none");
-                    }}
-                  >
-                    <option value="note">Note</option>
-                    <option value="action">Action</option>
-                    <option value="schedule">Schedule request</option>
-                    <option value="task">Task</option>
-                    <option value="idea">Idea</option>
-                    <option value="link">Link</option>
-                  </select>
-                  <span className="text-xs font-normal text-stone-500">Schedule requests wait for Planner; actions go to your task list.</span>
-                </label>
-                <label className="grid gap-1 text-sm font-semibold text-slate-700" htmlFor="capture-recurrence">
-                  Repeat
-                  <select
-                    id="capture-recurrence"
-                    className="min-h-11 rounded-md border border-stone-300 px-3 py-2 text-base font-normal text-slate-900 outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100 disabled:bg-stone-100 disabled:text-stone-500"
-                    value={captureRecurrence}
-                    onChange={(event) => setCaptureRecurrence(event.target.value)}
-                    disabled={captureType !== "action"}
-                  >
-                    <option value="none">Does not repeat</option>
-                    <option value="daily">Daily</option>
-                    <option value="weekdays">Weekdays</option>
-                    <option value="weekly">Weekly</option>
-                    <option value="monthly">Monthly</option>
-                  </select>
-                  <span className="text-xs font-normal text-stone-500">Recurring actions create the next copy after completion or skip.</span>
-                </label>
-                <button
-                  type="submit"
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:cursor-not-allowed disabled:bg-stone-400"
-                  disabled={isCapturing}
-                >
-                  {isCapturing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Send className="h-4 w-4" aria-hidden="true" />}
-                  Capture
-                </button>
-              </form>
-            </details>
-
             <section className="sticky top-2 z-20 rounded-lg border border-cyan-100 bg-white/95 p-3 shadow-sm backdrop-blur md:hidden">
               <div className="grid grid-cols-3 gap-2 text-center text-xs">
                 <div>
@@ -1395,6 +1301,100 @@ function AppContent() {
                 )}
               </section>
             </section>
+
+            <details className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
+              <summary className="cursor-pointer list-none">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h2 className="text-lg font-semibold">Quick Capture</h2>
+                    <p className="mt-1 text-sm text-stone-500">Open when you need to drop in a task, note, reminder, or schedule request.</p>
+                  </div>
+                  <span className="w-fit rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700">Open capture</span>
+                </div>
+              </summary>
+              <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <p className="text-sm font-semibold text-slate-800">Drop something here without deciding where it belongs yet.</p>
+                  <p className="mt-1 text-sm text-stone-500">No need to sort it perfectly. You can review it later.</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
+                    onClick={() => setIsCommandPaletteOpen(true)}
+                  >
+                    <Command className="h-4 w-4" aria-hidden="true" />
+                    Search / Commands
+                  </button>
+                  <button
+                    type="button"
+                    className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
+                    onClick={() => navigate("assistant")}
+                  >
+                    <Bot className="h-4 w-4" aria-hidden="true" />
+                    Ask Assistant
+                  </button>
+                </div>
+              </div>
+              <form onSubmit={handleCaptureSubmit} className="mt-4 grid gap-3 lg:grid-cols-[1fr_12rem_12rem_auto] lg:items-end">
+                <label className="grid gap-1 text-sm font-semibold text-slate-700" htmlFor="quick-capture">
+                  What do you want to capture?
+                  <input
+                    id="quick-capture"
+                    className="min-h-11 rounded-md border border-stone-300 px-3 py-2 text-base font-normal text-slate-900 outline-none transition placeholder:text-stone-400 focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                    value={capture}
+                    onChange={(event) => setCapture(event.target.value)}
+                    placeholder="Capture a thought, reminder, link, or decision"
+                  />
+                  <span className="text-xs font-normal text-stone-500">No need to sort it perfectly. You can review it later.</span>
+                </label>
+                <label className="grid gap-1 text-sm font-semibold text-slate-700" htmlFor="capture-type">
+                  Capture as
+                  <select
+                    id="capture-type"
+                    className="min-h-11 rounded-md border border-stone-300 px-3 py-2 text-base font-normal text-slate-900 outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                    value={captureType}
+                    onChange={(event) => {
+                      setCaptureType(event.target.value);
+                      if (event.target.value !== "action") setCaptureRecurrence("none");
+                    }}
+                  >
+                    <option value="note">Note</option>
+                    <option value="action">Action</option>
+                    <option value="schedule">Schedule request</option>
+                    <option value="task">Task</option>
+                    <option value="idea">Idea</option>
+                    <option value="link">Link</option>
+                  </select>
+                  <span className="text-xs font-normal text-stone-500">Schedule requests wait for Planner; actions go to your task list.</span>
+                </label>
+                <label className="grid gap-1 text-sm font-semibold text-slate-700" htmlFor="capture-recurrence">
+                  Repeat
+                  <select
+                    id="capture-recurrence"
+                    className="min-h-11 rounded-md border border-stone-300 px-3 py-2 text-base font-normal text-slate-900 outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100 disabled:bg-stone-100 disabled:text-stone-500"
+                    value={captureRecurrence}
+                    onChange={(event) => setCaptureRecurrence(event.target.value)}
+                    disabled={captureType !== "action"}
+                  >
+                    <option value="none">Does not repeat</option>
+                    <option value="daily">Daily</option>
+                    <option value="weekdays">Weekdays</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="monthly">Monthly</option>
+                  </select>
+                  <span className="text-xs font-normal text-stone-500">Recurring actions create the next copy after completion or skip.</span>
+                </label>
+                <button
+                  type="submit"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:cursor-not-allowed disabled:bg-stone-400"
+                  disabled={isCapturing}
+                >
+                  {isCapturing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Send className="h-4 w-4" aria-hidden="true" />}
+                  Capture
+                </button>
+              </form>
+            </details>
 
             <section className="grid gap-6 lg:grid-cols-2">
               <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">

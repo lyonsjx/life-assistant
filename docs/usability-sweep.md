@@ -834,6 +834,15 @@ Changes applied:
 Validation:
 - `.venv/bin/pytest tests/test_scheduling.py -q` from `backend/`
 
+## Follow-Up Sweep Notes - Today Landing Order
+
+Changes applied:
+- Quick Capture moved below the Today schedule/check-in area. It remains available, but no longer consumes attention before the user sees what is happening today.
+- This keeps the landing page oriented around the day first, then capture/input utilities.
+
+Validation:
+- `npm run build` from `frontend/`
+
 ## Follow-Up Sweep Notes - Calendar Filter Usability
 
 Changes applied:
