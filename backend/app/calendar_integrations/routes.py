@@ -31,6 +31,7 @@ from ..models import (
 from .google_busy_import import import_google_busy_events
 from .google_client import GoogleCalendarClient
 from .google_event_import import import_all_busy_events_as_time_blocks, import_busy_event_as_time_block
+from .import_filters import retire_unwanted_google_import_blocks
 from .google_oauth import (
     build_authorization_url,
     decrypt_token,
@@ -388,6 +389,28 @@ def delete_google_calendar_import_filter(filter_id: int, session: Session = Depe
         before=before,
     )
     return None
+
+
+@router.post("/cleanup-imported-blocks", response_model=dict[str, int])
+def cleanup_google_calendar_imported_blocks(session: Session = Depends(get_session)) -> dict[str, int]:
+    """Reapply import cleanup rules without pulling Google again.
+
+    This gives the UI a safe "clean up what is already here" action for stale
+    filtered/private placeholders. It never deletes records; it cancels imported
+    Planner blocks that current rules say should be hidden.
+    """
+    summary = retire_unwanted_google_import_blocks(session)
+    session.commit()
+    record_audit_log(
+        session,
+        actor="user",
+        module="calendar",
+        action="google_calendar_import_cleanup",
+        object_type="google_calendar_import_filter",
+        object_id=None,
+        after=summary,
+    )
+    return summary
 
 
 @router.post("/import-busy", response_model=GoogleBusyImportResult)

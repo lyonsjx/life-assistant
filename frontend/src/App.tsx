@@ -431,6 +431,16 @@ function AppContent() {
     [habitLogLookup, habits, todayKey],
   );
 
+  const activeTodayBlocks = useMemo(
+    () => (todayDashboard?.today_time_blocks ?? []).filter((block) => !["completed", "skipped", "cancelled"].includes(block.status.toLowerCase())),
+    [todayDashboard],
+  );
+
+  const nextTodayBlock = activeTodayBlocks[0] ?? null;
+  const criticalSystemIssueCount = todayDashboard?.system_health_summary.open_critical_review_items ?? 0;
+  const importantReviewCount = todayDashboard?.review_queue_summary?.important_open ?? 0;
+  const criticalReviewCount = todayDashboard?.review_queue_summary?.critical_open ?? 0;
+
   const upcomingBlocks = useMemo(() => {
     const blocks = scheduleWeek?.days.flatMap((day) => day.time_blocks) ?? [];
     return blocks
@@ -953,6 +963,19 @@ function AppContent() {
     try {
       const updated = await updateTimeBlock(block.id, { status: nextStatus });
       updateScheduleBlock(updated);
+      setTodayDashboard((current) =>
+        current
+          ? {
+              ...current,
+              today_time_blocks:
+                updated.date === current.date
+                  ? current.today_time_blocks.some((item) => item.id === updated.id)
+                    ? current.today_time_blocks.map((item) => (item.id === updated.id ? updated : item))
+                    : [...current.today_time_blocks, updated].sort((a, b) => a.start_time.localeCompare(b.start_time))
+                  : current.today_time_blocks.filter((item) => item.id !== updated.id),
+            }
+          : current,
+      );
       if (editingBlock?.id === block.id) {
         setEditingBlock(updated);
         setBlockEditForm((current) => ({ ...current, status: updated.status }));
@@ -1148,16 +1171,20 @@ function AppContent() {
               <div className="mt-4 grid gap-3 md:grid-cols-4">
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
                   <p className="text-xs font-semibold uppercase text-stone-500">Next block</p>
-                  <p className="mt-1 font-semibold text-slate-950">{todayDashboard?.today_time_blocks[0]?.title ?? "No scheduled block"}</p>
+                  <p className="mt-1 font-semibold text-slate-950">{nextTodayBlock?.title ?? "No scheduled block"}</p>
                   <p className="mt-1 text-xs text-stone-500">
-                    {todayDashboard?.today_time_blocks[0] ? `${formatTime(todayDashboard.today_time_blocks[0].start_time)}-${formatTime(todayDashboard.today_time_blocks[0].end_time)}` : "Planner is open when you are ready."}
+                    {nextTodayBlock ? `${formatTime(nextTodayBlock.start_time)}-${formatTime(nextTodayBlock.end_time)}` : "Planner is open when you are ready."}
                   </p>
                 </div>
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
                   <p className="text-xs font-semibold uppercase text-stone-500">Needs review</p>
                   <p className="mt-1 font-semibold text-slate-950">{todayDashboard?.open_review_items.length ?? 0} open</p>
                   <p className="mt-1 text-xs text-stone-500">
-                    {todayDashboard?.review_queue_summary ? `${todayDashboard.review_queue_summary.critical_open} critical, ${todayDashboard.review_queue_summary.important_open} important` : "No review summary loaded."}
+                    {todayDashboard?.review_queue_summary
+                      ? criticalReviewCount || importantReviewCount
+                        ? `${criticalReviewCount} critical, ${importantReviewCount} important`
+                        : "No critical or important items."
+                      : "No review summary loaded."}
                   </p>
                 </div>
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
@@ -1263,7 +1290,7 @@ function AppContent() {
             <section className="sticky top-2 z-20 rounded-lg border border-cyan-100 bg-white/95 p-3 shadow-sm backdrop-blur md:hidden">
               <div className="grid grid-cols-3 gap-2 text-center text-xs">
                 <div>
-                  <p className="font-semibold text-slate-950">{todayDashboard?.today_time_blocks[0]?.title ?? "No block"}</p>
+                  <p className="font-semibold text-slate-950">{nextTodayBlock?.title ?? "No block"}</p>
                   <p className="text-stone-500">next</p>
                 </div>
                 <div>
@@ -1318,13 +1345,13 @@ function AppContent() {
                   <h2 className="text-xl font-semibold">Today's Schedule</h2>
                   <span className="text-sm text-stone-500">{todayDashboard?.conflicts_for_today.length ?? 0} conflicts</span>
                 </div>
-                {!todayDashboard?.today_time_blocks.length ? (
+                {!activeTodayBlocks.length ? (
                   <div className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">
                     Nothing scheduled today.
                   </div>
                 ) : (
                   <div className="grid gap-3">
-                    {todayDashboard.today_time_blocks.map((block) => (
+                    {activeTodayBlocks.map((block) => (
                       <article key={block.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
                         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                           <div>
@@ -1507,8 +1534,9 @@ function AppContent() {
                 </p>
               </div>
               <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
-                <p className="text-sm text-stone-500">System Alerts</p>
-                <p className="mt-1 text-2xl font-semibold">{todayDashboard?.system_health_summary.open_critical_review_items ?? 0}</p>
+                <p className="text-sm text-stone-500">System</p>
+                <p className="mt-1 text-2xl font-semibold">{criticalSystemIssueCount}</p>
+                <p className="mt-1 text-xs text-stone-500">{criticalSystemIssueCount ? "critical item" : "no critical items"}</p>
               </div>
             </section>
 
@@ -1550,13 +1578,15 @@ function AppContent() {
               )}
             </section>
 
-            <details className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm" open={Boolean(failedImportOrSyncLogs.length || todayDashboard?.system_health_summary.open_critical_review_items)}>
+            <details className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm" open={criticalSystemIssueCount > 0}>
               <summary className="cursor-pointer list-none">
                 <div>
                   <h2 className="text-xl font-semibold">System Signals</h2>
                   <p className="mt-1 text-sm text-stone-500">
-                    {failedImportOrSyncLogs.length || todayDashboard?.system_health_summary.open_critical_review_items
-                      ? "Open because something may need attention."
+                    {criticalSystemIssueCount
+                      ? "Open because a critical item may need attention."
+                      : failedImportOrSyncLogs.length
+                        ? "Quiet by default. Recent technical failures are tucked in here."
                       : "Quiet by default. Open this when you want diagnostics."}
                   </p>
                 </div>

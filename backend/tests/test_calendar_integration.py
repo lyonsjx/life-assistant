@@ -12,7 +12,7 @@ from app.calendar_integrations.google_busy_import import import_google_busy_even
 from app.calendar_integrations.google_client import GoogleCalendarClient
 from app.calendar_integrations.google_event_import import import_all_busy_events_as_time_blocks, import_busy_event_as_time_block
 from app.calendar_integrations.google_oauth import decrypt_token, encrypt_token, get_google_oauth_config
-from app.calendar_integrations.routes import delete_google_calendar_import_filter
+from app.calendar_integrations.routes import cleanup_google_calendar_imported_blocks, delete_google_calendar_import_filter
 from app.calendar_integrations.google_sync import delete_google_event_for_time_block, sync_selected_time_blocks, sync_time_block_to_google
 from app.calendar_integrations.import_filters import apply_google_calendar_import_filters
 from app.models import CalendarIntegration, CalendarSyncMapping, GoogleBusyEvent, GoogleCalendarImportFilter, ReviewItem, ScheduleConflict, SystemLog, TimeBlock
@@ -519,6 +519,36 @@ def test_existing_private_google_placeholder_block_is_cancelled(session: Session
     session.refresh(busy_event)
     session.refresh(block)
     assert busy_event.status == "filtered"
+    assert block.status == "cancelled"
+    assert block.google_sync_status == "filtered"
+
+
+def test_cleanup_imported_blocks_hides_orphaned_private_placeholder(session: Session) -> None:
+    block = TimeBlock(
+        title="Private event: james.lyons@torontomu.ca",
+        category="calendar",
+        date=date(2026, 5, 11),
+        day_of_week=0,
+        start_time=time(9, 0),
+        end_time=time(10, 0),
+        estimated_minutes=60,
+        priority="medium",
+        rigidity="fixed",
+        recurrence="none",
+        status="scheduled",
+        source_type="google_calendar",
+        source_id=None,
+        google_sync_status="imported",
+        google_calendar_event_id="orphaned-private",
+    )
+    session.add(block)
+    session.commit()
+    session.refresh(block)
+
+    summary = cleanup_google_calendar_imported_blocks(session)
+
+    session.refresh(block)
+    assert summary["blocks_cancelled"] == 1
     assert block.status == "cancelled"
     assert block.google_sync_status == "filtered"
 

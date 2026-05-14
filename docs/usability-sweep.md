@@ -853,3 +853,14 @@ Changes applied:
 Validation:
 - `.venv/bin/pytest tests/test_tasks.py tests/test_calendar_integration.py -q` from `backend/`
 - `.venv/bin/pytest tests/test_scheduling.py -q` from `backend/`
+
+## Follow-Up Sweep Notes - Today Calm Mode and Calendar Cleanup
+
+Changes applied:
+- Today now bases the "next block" and visible schedule list on active blocks only, so completed/skipped/cancelled items stop lingering in the landing page after the user acts on them.
+- The System Signals diagnostics area no longer opens just because there were recent non-critical import/sync logs. It stays collapsed unless there is a critical system item.
+- Calendar Settings now includes a safe "Clean up imported blocks" action that reapplies Google import filters and private-placeholder cleanup without pulling Google again. It cancels imported blocks that current rules say should be hidden; it does not delete user data.
+
+Validation:
+- `.venv/bin/pytest tests/test_calendar_integration.py tests/test_tasks.py -q` from `backend/`
+- `npm run build` from `frontend/`

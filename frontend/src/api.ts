@@ -104,6 +104,7 @@ import type {
   GoogleCalendarConnectUrl,
   GoogleCalendarStatus,
   GoogleCalendarImportFilter,
+  GoogleCalendarImportCleanupResult,
   GoogleCalendarImportFilterCreate,
   GoogleCalendarImportFilterUpdate,
   GoogleCalendarSyncResult,
@@ -1077,6 +1078,12 @@ export function updateGoogleCalendarImportFilter(filterId: number, payload: Goog
 export function deleteGoogleCalendarImportFilter(filterId: number): Promise<void> {
   return request<void>(`/calendar/google/import-filters/${filterId}`, {
     method: "DELETE",
+  });
+}
+
+export function cleanupGoogleCalendarImportedBlocks(): Promise<GoogleCalendarImportCleanupResult> {
+  return request<GoogleCalendarImportCleanupResult>("/calendar/google/cleanup-imported-blocks", {
+    method: "POST",
   });
 }
 

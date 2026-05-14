@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { CalendarCheck, CalendarPlus, CheckCircle2, ExternalLink, Loader2, RefreshCw, Unplug } from "lucide-react";
 
 import {
+  cleanupGoogleCalendarImportedBlocks,
   createGoogleCalendarImportFilter,
   deleteGoogleCalendarImportFilter,
   disconnectGoogleCalendar,
@@ -294,6 +295,26 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
     }
   }
 
+  async function handleCleanupImportedBlocks() {
+    setIsSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await cleanupGoogleCalendarImportedBlocks();
+      await loadCalendar();
+      if (onAfterSync) await onAfterSync();
+      setMessage(
+        result.blocks_cancelled
+          ? `Cleaned up ${result.blocks_cancelled} imported Planner block${result.blocks_cancelled === 1 ? "" : "s"} that current rules say should be hidden.`
+          : "Imported Planner blocks already match the current calendar rules.",
+      );
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to clean up imported Google Calendar blocks"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
   async function handleConnect() {
     setIsSaving(true);
     setError(null);
@@ -367,6 +388,9 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
             </button>
             <button type="button" className={secondaryButtonClass} onClick={handleFixCalendar} disabled={!connected || isSaving}>
               Repair app calendar
+            </button>
+            <button type="button" className={secondaryButtonClass} onClick={() => void handleCleanupImportedBlocks()} disabled={isSaving}>
+              Clean up imported blocks
             </button>
           </div>
         </div>

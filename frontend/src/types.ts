@@ -570,6 +570,12 @@ export type GoogleCalendarImportFilterUpdate = {
   enabled?: boolean | null;
 };
 
+export type GoogleCalendarImportCleanupResult = {
+  events_filtered: number;
+  blocks_cancelled: number;
+  events_restored: number;
+};
+
 export type GooglePlannerImportResult = {
   imported: number;
   updated: number;
