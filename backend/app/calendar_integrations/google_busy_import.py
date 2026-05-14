@@ -56,6 +56,65 @@ def display_summary_for_event(event: dict, calendar_name: str | None) -> str:
     return f"Busy: {calendar_label}"
 
 
+def imported_blocks_for_google_event(session: Session, busy_event: GoogleBusyEvent) -> list[TimeBlock]:
+    blocks: dict[int, TimeBlock] = {}
+    if busy_event.id is not None:
+        for block in session.exec(
+            select(TimeBlock).where(
+                TimeBlock.source_type == "google_calendar",
+                TimeBlock.source_id == busy_event.id,
+            )
+        ).all():
+            if block.id is not None:
+                blocks[block.id] = block
+
+    for block in session.exec(
+        select(TimeBlock).where(
+            TimeBlock.source_type == "google_calendar",
+            TimeBlock.google_calendar_event_id == busy_event.google_event_id,
+        )
+    ).all():
+        if block.id is not None:
+            blocks[block.id] = block
+    return list(blocks.values())
+
+
+def mappings_for_google_event(session: Session, *, calendar_id: str, event_id: str) -> list[CalendarSyncMapping]:
+    return list(
+        session.exec(
+            select(CalendarSyncMapping).where(
+                CalendarSyncMapping.provider == "google",
+                CalendarSyncMapping.google_calendar_id == calendar_id,
+                CalendarSyncMapping.google_event_id == event_id,
+                CalendarSyncMapping.sync_direction == "google_to_app",
+                CalendarSyncMapping.local_object_type == "time_block",
+            )
+        ).all()
+    )
+
+
+def cancel_imported_blocks_for_google_event(
+    session: Session,
+    busy_event: GoogleBusyEvent,
+    *,
+    status: str,
+    message: str,
+    now: datetime,
+) -> None:
+    for block in imported_blocks_for_google_event(session, busy_event):
+        block.status = "cancelled"
+        block.google_sync_status = status
+        block.google_sync_error = message
+        block.updated_at = now
+        session.add(block)
+
+    for mapping in mappings_for_google_event(session, calendar_id=busy_event.google_calendar_id, event_id=busy_event.google_event_id):
+        mapping.status = status
+        mapping.error_message = message
+        mapping.updated_at = now
+        session.add(mapping)
+
+
 def upsert_busy_event(
     session: Session,
     *,
@@ -82,6 +141,13 @@ def upsert_busy_event(
         existing.updated_at = now
         existing.raw_json = json.dumps(event, default=str, sort_keys=True)
         session.add(existing)
+        cancel_imported_blocks_for_google_event(
+            session,
+            existing,
+            status="cancelled",
+            message="Google Calendar event was cancelled",
+            now=now,
+        )
         return existing, "cancelled"
 
     start_time, all_day = parse_google_datetime(event, "start")
@@ -143,40 +209,13 @@ def retire_filtered_google_event(
     existing.raw_json = json.dumps(event, default=str, sort_keys=True)
     session.add(existing)
 
-    block: TimeBlock | None = None
-    if existing.id is not None:
-        block = session.exec(
-            select(TimeBlock).where(
-                TimeBlock.source_type == "google_calendar",
-                TimeBlock.source_id == existing.id,
-            )
-        ).first()
-
-    mapping = session.exec(
-        select(CalendarSyncMapping).where(
-            CalendarSyncMapping.provider == "google",
-            CalendarSyncMapping.google_calendar_id == calendar_id,
-            CalendarSyncMapping.google_event_id == str(event_id),
-            CalendarSyncMapping.sync_direction == "google_to_app",
-            CalendarSyncMapping.local_object_type == "time_block",
-            CalendarSyncMapping.status.in_(["imported", "active", "filtered"]),
-        )
-    ).first()
-    if block is None and mapping is not None:
-        block = session.get(TimeBlock, mapping.local_object_id)
-
-    if block is not None:
-        block.status = "cancelled"
-        block.google_sync_status = "filtered"
-        block.google_sync_error = "Filtered by Google Calendar import filter"
-        block.updated_at = now
-        session.add(block)
-
-    if mapping is not None:
-        mapping.status = "filtered"
-        mapping.error_message = "Filtered by Google Calendar import filter"
-        mapping.updated_at = now
-        session.add(mapping)
+    cancel_imported_blocks_for_google_event(
+        session,
+        existing,
+        status="filtered",
+        message="Filtered by Google Calendar import filter",
+        now=now,
+    )
 
     return True
 

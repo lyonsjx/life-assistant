@@ -88,7 +88,7 @@ export function blockHasConflict(block: TimeBlock, conflicts: ScheduleConflict[]
 }
 
 export function isEarlyGoogleCarryoverBlock(block: TimeBlock) {
-  return block.source_type === "google_calendar" && block.start_time.slice(0, 5) < "06:00" && block.end_time.slice(0, 5) <= "06:00";
+  return block.source_type === "google_calendar" && block.start_time.slice(0, 5) === "00:00" && block.end_time.slice(0, 5) <= "06:00";
 }
 
 export function categoryClass(category: string | null | undefined) {
@@ -98,6 +98,10 @@ export function categoryClass(category: string | null | undefined) {
   if (value === "housework") return "planner-event-housework";
   if (value === "finance") return "planner-event-finance";
   if (value === "admin") return "planner-event-admin";
+  if (value === "planning") return "planner-event-admin";
+  if (value === "rest" || value === "sleep") return "planner-event-sleep";
+  if (value === "routine") return "planner-event-sleep";
+  if (value === "training") return "planner-event-fitness";
   if (value === "work") return "planner-event-work";
   if (value === "school") return "planner-event-school";
   if (value === "reminders" || value === "reminder") return "planner-event-reminders";

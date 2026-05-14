@@ -18,6 +18,16 @@ Latest continuation validation:
 - Static dead-action scan found no remaining native browser prompts, empty click handlers, `href="#"` links, or placeholder TODO/FIXME markers in frontend TSX files.
 - A true live browser visual pass was not possible in this session because the required in-app browser control tool was not exposed. Code-level route/state/planner checks and static UI inspection were used instead.
 
+May 14 continuation validation:
+- Backend: `.venv/bin/pytest -q` from `backend/` passed 288 tests.
+- Frontend checks passed:
+  - `npm run test:planner`
+  - `npm run test:routes`
+  - `npm run test:states`
+  - `npm run test:data`
+  - `npm run test:forms`
+  - `npm run build`
+
 ## Changes Applied In This Pass
 
 - Added shared frontend error translation in `frontend/src/errorHandling.ts`.
@@ -52,6 +62,15 @@ Latest continuation validation:
 - Added Fitness/Garmin completion feedback for plan generation, metric recalculation, workout scheduling, complete/skip actions, manual logs, Garmin connect/sync/disconnect, and saved-login clearing.
 - Extended Housework completion feedback to dashboard chunks, quick jobs, cleaning job approval/complete/skip/split, schedule chunks, and photo-assessment review actions.
 - Tightened a brittle reminder regression test so it verifies the TimeBlock generated from the ScheduleRequest instead of whichever seeded block sorts first.
+- Tightened Planner calendar visibility for real early blocks:
+  - the calendar now opens earlier only when actual non-carryover sleep/calendar blocks require it,
+  - default grid rows are one hour to reduce visual noise,
+  - dragging still snaps to 15-minute increments.
+- Tightened overnight Google carryover rendering so only midnight continuation segments become compact carryover items; normal 1-5 AM calendar events still render in the time grid.
+- Mapped `rest`, `routine`, `planning`, and `training` categories to the expected Planner colors so sleep/routines/training no longer look like generic blocks.
+- Reconciled legacy default Sleep/AM routine blocks even when older records are missing `schedule_template` source metadata.
+- Cancelled all Planner segments for filtered or cancelled Google Calendar events, including overnight events split across midnight.
+- Added clearer overlap details from backend scheduling endpoints, including the conflicting block's time window.
 
 ## Cross-App Findings
 

@@ -141,7 +141,10 @@ def convert_request_to_time_block(
         raise ValueError("Time block end_time must be after start_time")
     overlapping = block_has_overlap(session, target_date, start_time, end_time)
     if overlapping is not None:
-        raise ValueError(f"Requested time overlaps with {overlapping.title}")
+        raise ValueError(
+            f"Requested time overlaps with {overlapping.title} "
+            f"({overlapping.start_time.strftime('%H:%M')}-{overlapping.end_time.strftime('%H:%M')})"
+        )
 
     before = request.model_dump()
     weekly_plan = get_or_create_weekly_plan(session, target_date)

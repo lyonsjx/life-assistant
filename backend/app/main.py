@@ -294,7 +294,6 @@ def reconcile_default_sleep_time_blocks(session: Session) -> None:
     routine_windows = {(time(9, 30), time(10, 0)), (time(11, 30), time(12, 0))}
     blocks = session.exec(
         select(TimeBlock).where(
-            TimeBlock.source_type == "schedule_template",
             TimeBlock.status != "cancelled",
             TimeBlock.title.in_(["Sleep", "AM routine"]),
         )
@@ -1312,7 +1311,13 @@ def update_time_block(
     ]
     overlapping = block_overlaps(sibling_blocks, db_block.start_time, db_block.end_time)
     if overlapping:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Time block overlaps with {overlapping.title}")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Time block overlaps with {overlapping.title} "
+                f"({overlapping.start_time.strftime('%H:%M')}-{overlapping.end_time.strftime('%H:%M')})"
+            ),
+        )
 
     local_sync_fields = {
         "title",

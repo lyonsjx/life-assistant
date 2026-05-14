@@ -109,6 +109,7 @@ export function PlannerSettingsDrawer({
             <label className="grid gap-1 text-sm font-semibold text-slate-700">
               Day start
               <input className={inputClass} type="time" value={dayStart} onChange={(event) => onDayStartChange(event.target.value)} />
+              <span className="text-xs font-normal leading-5 text-stone-500">The grid can open earlier when real sleep or calendar blocks start before this.</span>
             </label>
             <label className="grid gap-1 text-sm font-semibold text-slate-700">
               Day end
@@ -121,6 +122,7 @@ export function PlannerSettingsDrawer({
                 <option value="00:30:00">30 minutes</option>
                 <option value="01:00:00">1 hour</option>
               </select>
+              <span className="text-xs font-normal leading-5 text-stone-500">One-hour rows keep busy weeks readable; dragging still snaps to 15 minutes.</span>
             </label>
           </div>
           <label className="flex items-center gap-3 rounded-md border border-stone-200 bg-white p-3 text-sm font-semibold text-slate-700">

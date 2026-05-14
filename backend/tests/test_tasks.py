@@ -440,6 +440,40 @@ def test_seed_reconciles_existing_default_sleep_time_blocks() -> None:
         assert sunday_sleep.end_time == time(11, 30)
 
 
+def test_seed_reconciles_legacy_sleep_blocks_without_template_source() -> None:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        session.add(
+            TimeBlock(
+                title="Sleep",
+                category="rest",
+                day_of_week=6,
+                date=date(2026, 5, 10),
+                start_time=time(0, 0),
+                end_time=time(9, 30),
+                estimated_minutes=570,
+                priority="high",
+                rigidity="fixed",
+                recurrence="weekly",
+                status="scheduled",
+                source_type=None,
+            )
+        )
+        session.commit()
+
+        seed_default_schedule_data(session)
+
+        sunday_sleep = session.exec(select(TimeBlock).where(TimeBlock.date == date(2026, 5, 10))).one()
+        assert sunday_sleep.start_time == time(4, 0)
+        assert sunday_sleep.end_time == time(11, 30)
+        assert sunday_sleep.estimated_minutes == 450
+
+
 def test_finance_crud_and_dashboard_flow(client: TestClient) -> None:
     account = client.post(
         "/finance/accounts",

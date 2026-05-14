@@ -90,6 +90,18 @@ function initialRequestForm(date = formatDateKey(), time = "09:00"): ScheduleReq
   };
 }
 
+function timeToMinutes(value: string) {
+  const [hours = "0", minutes = "0"] = value.slice(0, 5).split(":");
+  return Number(hours) * 60 + Number(minutes);
+}
+
+function minutesToTime(value: number) {
+  const clamped = Math.max(0, Math.min(24 * 60, value));
+  const hours = Math.floor(clamped / 60);
+  const minutes = clamped % 60;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+}
+
 function rangeEndKey(end: Date | null) {
   if (!end) return formatDateKey();
   const copy = new Date(end);
@@ -148,7 +160,7 @@ export default function PlannerCalendarPage({
   const [defaultView, setDefaultView] = useState<PlannerViewName>(mobileDefaultView);
   const [dayStart, setDayStart] = useState("06:00");
   const [dayEnd, setDayEnd] = useState("23:59");
-  const [slotDuration, setSlotDuration] = useState("00:30:00");
+  const [slotDuration, setSlotDuration] = useState("01:00:00");
   const [showWeekends, setShowWeekends] = useState(true);
 
   useEffect(() => {
@@ -160,6 +172,17 @@ export default function PlannerCalendarPage({
   const allBlocks = useMemo(() => scheduleWeekToBlocks(visibleWeeks), [visibleWeeks]);
   const calendarEvents = useMemo<EventInput[]>(() => allBlocks.map((block) => blockToEvent(block, conflicts)), [allBlocks, conflicts]);
   const hasOvernightCarryovers = useMemo(() => allBlocks.some(isEarlyGoogleCarryoverBlock), [allBlocks]);
+  const effectiveDayStart = useMemo(() => {
+    const configured = timeToMinutes(dayStart);
+    const earliestVisibleBlock = allBlocks
+      .filter((block) => !["cancelled", "skipped"].includes(block.status) && !isEarlyGoogleCarryoverBlock(block))
+      .reduce<number | null>((earliest, block) => {
+        const start = timeToMinutes(block.start_time);
+        return earliest === null ? start : Math.min(earliest, start);
+      }, null);
+    if (earliestVisibleBlock === null || earliestVisibleBlock >= configured) return dayStart;
+    return minutesToTime(Math.floor(earliestVisibleBlock / 60) * 60);
+  }, [allBlocks, dayStart]);
   const openConflicts = useMemo(() => conflicts.filter((conflict) => conflict.status === "open"), [conflicts]);
   const pendingRequestCount = requests.filter((request) => request.status === "pending").length;
   const currentWeekStart = startOfWeekKey(rangeStart ?? new Date(`${weekDays[0]?.key ?? formatDateKey()}T00:00:00`));
@@ -478,7 +501,7 @@ export default function PlannerCalendarPage({
           calendarRef={calendarRef}
           events={calendarEvents}
           initialView={defaultView}
-          dayStart={dayStart}
+          dayStart={effectiveDayStart}
           dayEnd={dayEnd}
           slotDuration={slotDuration}
           showWeekends={showWeekends}

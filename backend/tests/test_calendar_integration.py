@@ -806,6 +806,91 @@ def test_overnight_google_event_imports_as_two_planner_segments(session: Session
     assert len(persisted_blocks) == 2
 
 
+def test_filtered_overnight_google_event_cancels_all_planner_segments(session: Session) -> None:
+    calendars = [
+        {"id": "city-pool", "summary": "City Pool Schedule"},
+        {"id": "life-calendar", "summary": "Life Assistant"},
+    ]
+    payload = {
+        "items": [
+            {
+                "id": "corey-overnight",
+                "summary": "Corey",
+                "status": "confirmed",
+                "start": {"dateTime": "2026-05-15T22:00:00-04:00"},
+                "end": {"dateTime": "2026-05-16T03:30:00-04:00"},
+            }
+        ],
+        "nextSyncToken": "sync-next",
+    }
+    import_google_busy_events(session, start=date(2026, 5, 15), end=date(2026, 5, 16), client=FakeGoogleCalendarClient(calendars=calendars, events_payload=payload))
+    import_all_busy_events_as_time_blocks(session)
+    assert len(session.exec(select(TimeBlock).where(TimeBlock.google_calendar_event_id == "corey-overnight")).all()) == 2
+
+    session.add(GoogleCalendarImportFilter(calendar_name="City Pool Schedule", title_contains="Lumps"))
+    session.commit()
+    import_google_busy_events(session, start=date(2026, 5, 15), end=date(2026, 5, 16), client=FakeGoogleCalendarClient(calendars=calendars, events_payload=payload))
+
+    blocks = session.exec(select(TimeBlock).where(TimeBlock.google_calendar_event_id == "corey-overnight")).all()
+    assert len(blocks) == 2
+    assert all(block.status == "cancelled" for block in blocks)
+    assert all(block.google_sync_status == "filtered" for block in blocks)
+
+
+def test_cancelled_overnight_google_event_cancels_all_planner_segments(session: Session) -> None:
+    calendars = [
+        {"id": "city-pool", "summary": "City Pool Schedule"},
+        {"id": "life-calendar", "summary": "Life Assistant"},
+    ]
+    import_google_busy_events(
+        session,
+        start=date(2026, 5, 15),
+        end=date(2026, 5, 16),
+        client=FakeGoogleCalendarClient(
+            calendars=calendars,
+            events_payload={
+                "items": [
+                    {
+                        "id": "cancelled-overnight",
+                        "summary": "Lumps",
+                        "status": "confirmed",
+                        "start": {"dateTime": "2026-05-15T22:00:00-04:00"},
+                        "end": {"dateTime": "2026-05-16T03:30:00-04:00"},
+                    }
+                ],
+                "nextSyncToken": "sync-next",
+            },
+        ),
+    )
+    import_all_busy_events_as_time_blocks(session)
+
+    result = import_google_busy_events(
+        session,
+        start=date(2026, 5, 15),
+        end=date(2026, 5, 16),
+        client=FakeGoogleCalendarClient(
+            calendars=calendars,
+            events_payload={
+                "items": [
+                    {
+                        "id": "cancelled-overnight",
+                        "status": "cancelled",
+                        "start": {"dateTime": "2026-05-15T22:00:00-04:00"},
+                        "end": {"dateTime": "2026-05-16T03:30:00-04:00"},
+                    }
+                ],
+                "nextSyncToken": "sync-next",
+            },
+        ),
+    )
+
+    blocks = session.exec(select(TimeBlock).where(TimeBlock.google_calendar_event_id == "cancelled-overnight")).all()
+    assert result.cancelled == 1
+    assert len(blocks) == 2
+    assert all(block.status == "cancelled" for block in blocks)
+    assert all(block.google_sync_status == "cancelled" for block in blocks)
+
+
 def test_busy_event_import_to_time_block_is_idempotent(session: Session) -> None:
     fake_client = FakeGoogleCalendarClient(events_payload=google_event_payload())
     import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
