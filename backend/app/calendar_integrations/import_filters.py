@@ -142,9 +142,27 @@ def retire_busy_event_for_filter(session: Session, busy_event: GoogleBusyEvent) 
 def restore_busy_event_after_filter_change(session: Session, busy_event: GoogleBusyEvent) -> None:
     if busy_event.status != "filtered":
         return
+    now = utc_now()
     busy_event.status = _raw_google_status(busy_event)
-    busy_event.updated_at = utc_now()
+    busy_event.updated_at = now
     session.add(busy_event)
+
+    for block in _imported_blocks_for_busy_event(session, busy_event):
+        if block.google_sync_status != "filtered":
+            continue
+        block.status = "scheduled"
+        block.google_sync_status = "imported"
+        block.google_sync_error = None
+        block.updated_at = now
+        session.add(block)
+
+    for mapping in _mappings_for_busy_event(session, busy_event):
+        if mapping.status != "filtered":
+            continue
+        mapping.status = "imported"
+        mapping.error_message = None
+        mapping.updated_at = now
+        session.add(mapping)
 
 
 def apply_google_calendar_import_filters(session: Session) -> dict[str, int]:

@@ -13,6 +13,7 @@ from app.calendar_integrations.google_client import GoogleCalendarClient
 from app.calendar_integrations.google_event_import import import_all_busy_events_as_time_blocks, import_busy_event_as_time_block
 from app.calendar_integrations.google_oauth import decrypt_token, encrypt_token, get_google_oauth_config
 from app.calendar_integrations.google_sync import delete_google_event_for_time_block, sync_selected_time_blocks, sync_time_block_to_google
+from app.calendar_integrations.import_filters import apply_google_calendar_import_filters
 from app.models import CalendarIntegration, CalendarSyncMapping, GoogleBusyEvent, GoogleCalendarImportFilter, ReviewItem, ScheduleConflict, SystemLog, TimeBlock
 from app.scheduling.conflict_detection import detect_schedule_conflicts
 
@@ -693,6 +694,47 @@ def test_calendar_import_filter_retires_existing_non_matching_planner_blocks(ses
     assert corey_block.google_sync_status == "filtered"
     assert second_planner_import.updated == 1
     assert all(block.title != "Corey lane swim" for block in second_planner_import.time_blocks)
+
+
+def test_disabling_calendar_import_filter_restores_filtered_planner_blocks(session: Session) -> None:
+    payload = {
+        "items": [
+            {
+                "id": "corey-restored",
+                "summary": "Corey lane swim",
+                "status": "confirmed",
+                "start": {"dateTime": "2026-05-11T07:00:00-04:00"},
+                "end": {"dateTime": "2026-05-11T08:00:00-04:00"},
+            },
+        ],
+        "nextSyncToken": "sync-next",
+    }
+    calendars = [
+        {"id": "city-pool", "summary": "City Pool Schedule"},
+        {"id": "life-calendar", "summary": "Life Assistant"},
+    ]
+    import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=FakeGoogleCalendarClient(calendars=calendars, events_payload=payload))
+    import_all_busy_events_as_time_blocks(session)
+
+    import_filter = GoogleCalendarImportFilter(calendar_name="City Pool Schedule", title_contains="Lumps")
+    session.add(import_filter)
+    session.commit()
+    apply_google_calendar_import_filters(session)
+    filtered_block = session.exec(select(TimeBlock).where(TimeBlock.google_calendar_event_id == "corey-restored")).one()
+    assert filtered_block.status == "cancelled"
+    assert filtered_block.google_sync_status == "filtered"
+
+    import_filter.enabled = False
+    session.add(import_filter)
+    session.commit()
+    apply_google_calendar_import_filters(session)
+
+    restored_event = session.exec(select(GoogleBusyEvent).where(GoogleBusyEvent.google_event_id == "corey-restored")).one()
+    restored_block = session.exec(select(TimeBlock).where(TimeBlock.google_calendar_event_id == "corey-restored")).one()
+    assert restored_event.status == "confirmed"
+    assert restored_block.status == "scheduled"
+    assert restored_block.google_sync_status == "imported"
+    assert restored_block.google_sync_error is None
 
 
 def test_calendar_import_filter_cleans_stored_events_not_returned_by_latest_pull(session: Session) -> None:

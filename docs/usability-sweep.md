@@ -70,6 +70,8 @@ May 14 continuation validation:
 - Mapped `rest`, `routine`, `planning`, and `training` categories to the expected Planner colors so sleep/routines/training no longer look like generic blocks.
 - Reconciled legacy default Sleep/AM routine blocks even when older records are missing `schedule_template` source metadata.
 - Cancelled all Planner segments for filtered or cancelled Google Calendar events, including overnight events split across midnight.
+- Restored previously filtered Planner blocks when a Google Calendar import filter is disabled again.
+- Corrected Calendar Settings copy so it no longer claims filters only affect future pulls.
 - Added clearer overlap details from backend scheduling endpoints, including the conflicting block's time window.
 
 ## Cross-App Findings

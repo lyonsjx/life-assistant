@@ -230,7 +230,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       setFilterCalendarName("");
       setFilterTitleContains("");
       await loadCalendar();
-      setMessage("Import filter saved. It will apply to future Google event pulls.");
+      setMessage("Import filter saved. Existing non-matching imported Planner blocks were hidden, and future pulls will use this filter.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to create Google Calendar import filter"));
     } finally {
@@ -245,7 +245,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
     try {
       await updateGoogleCalendarImportFilter(importFilter.id, { enabled: !importFilter.enabled });
       await loadCalendar();
-      setMessage(`Import filter ${importFilter.enabled ? "disabled" : "enabled"}. Future pulls will use the updated filter list.`);
+      setMessage(`Import filter ${importFilter.enabled ? "disabled" : "enabled"}. Existing imported Planner blocks were rechecked against the updated filter list.`);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to update Google Calendar import filter"));
     } finally {
@@ -624,7 +624,7 @@ function CalendarActionGuide({ connected, filterCount }: { connected: boolean; f
           <p className="font-semibold">Reduce noisy calendars</p>
           <p className="mt-1 leading-5">
             {filterCount
-              ? `${filterCount} import filter${filterCount === 1 ? " is" : "s are"} active. Filters affect future pulls, not blocks already imported.`
+              ? `${filterCount} import filter${filterCount === 1 ? " is" : "s are"} active. Filters also recheck existing imported Planner blocks.`
               : "Add an import filter below when a shared calendar should only bring in specific event titles."}
           </p>
         </div>
