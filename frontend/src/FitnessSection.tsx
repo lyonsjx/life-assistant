@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { friendlyErrorMessage } from "./errorHandling";
 import type { ReactNode } from "react";
-import { Activity, CalendarPlus, CheckCircle2, RefreshCw, SkipForward } from "lucide-react";
+import { Activity, AlertTriangle, CalendarPlus, CheckCircle2, RefreshCw, SkipForward } from "lucide-react";
 
 import {
   clearGarminSession,
@@ -203,12 +203,14 @@ export default function FitnessSection() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const weekStart = useMemo(() => weekStartKey(), []);
 
   async function loadFitness() {
     setIsLoading(true);
     setError(null);
+    setWarning(null);
     try {
       const [dashboardData, planData, runData, liftData, templateData, runLogData, liftLogData] = await Promise.all([
         getFitnessDashboard(weekStart),
@@ -245,7 +247,7 @@ export default function FitnessSection() {
       setGarminSleep(settledValue(sleepData, []));
 
       if ([garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData].some((result) => result.status === "rejected")) {
-        setError("Some Garmin data could not load. Core fitness data is still available; refresh or sync Garmin again in a minute.");
+        setWarning("Some optional Garmin panels could not load. Workouts, logs, and saved Garmin data that did load are still usable.");
       }
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to load fitness data"));
@@ -261,6 +263,7 @@ export default function FitnessSection() {
   async function runAction(action: () => Promise<unknown>, successMessage = "Fitness action completed.") {
     setIsSaving(true);
     setError(null);
+    setWarning(null);
     setMessage(null);
     try {
       await action();
@@ -356,6 +359,13 @@ export default function FitnessSection() {
     <section className="grid gap-6">
       {confirmationDialog}
       {error ? <ErrorState title="Fitness needs attention" message={error} actions={<RetryButton onRetry={() => void loadFitness()} isLoading={isLoading} />} /> : null}
+      {warning && !error ? (
+        <div className="flex w-fit max-w-3xl items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" role="status" aria-live="polite">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{warning}</span>
+          <button type="button" className="ml-2 font-semibold underline underline-offset-2" onClick={() => setWarning(null)}>Dismiss</button>
+        </div>
+      ) : null}
       {message && !error ? (
         <div className="inline-flex w-fit items-center gap-2 rounded-md border border-emerald-100 bg-emerald-50 px-3 py-2 text-sm text-emerald-900" role="status" aria-live="polite">
           <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
@@ -478,7 +488,7 @@ export default function FitnessSection() {
             title="Planned Runs"
             workouts={runs}
             type="run"
-            onSchedule={(id) => runAction(() => requestRunningWorkoutSchedule(id), "Run schedule request created. Process requests in Planner to place it.")}
+            onSchedule={(id) => runAction(() => requestRunningWorkoutSchedule(id), "Run schedule request created. Open Planner and run Process Pending when you want it placed on the calendar.")}
             onComplete={(id) => runAction(() => completeRunningWorkout(id), "Run marked complete.")}
             onSkip={(id) => runAction(() => skipRunningWorkout(id), "Run skipped.")}
           />
@@ -519,7 +529,7 @@ export default function FitnessSection() {
             title="Planned Lifts"
             workouts={lifts}
             type="lift"
-            onSchedule={(id) => runAction(() => requestLiftingWorkoutSchedule(id), "Lift schedule request created. Process requests in Planner to place it.")}
+            onSchedule={(id) => runAction(() => requestLiftingWorkoutSchedule(id), "Lift schedule request created. Open Planner and run Process Pending when you want it placed on the calendar.")}
             onComplete={(id) => runAction(() => completeLiftingWorkout(id), "Lift marked complete.")}
             onSkip={(id) => runAction(() => skipLiftingWorkout(id), "Lift skipped.")}
           />
@@ -658,7 +668,7 @@ export default function FitnessSection() {
                 <FormField id="garmin-password" label="Garmin password" optional helperText="Used only to connect or refresh the encrypted Garmin session. Never shown after saving.">
                   <input id="garmin-password" aria-describedby={fieldDescribedBy("garmin-password", "Used only to connect or refresh the encrypted Garmin session. Never shown after saving.")} className={inputClass} type="password" value={garminPassword} onChange={(event) => setGarminPassword(event.target.value)} placeholder="Password" />
                 </FormField>
-                <button type="button" className={buttonClass} disabled={isSaving || !garminStatus?.feature_enabled} onClick={() => void runAction(() => connectGarmin({ email: garminEmail || null, password: garminPassword || null, store_session: true }), "Garmin connected and login saved.")}>Save & Connect</button>
+                <button type="button" className={buttonClass} disabled={isSaving || !garminStatus?.feature_enabled} onClick={() => void runAction(() => connectGarmin({ email: garminEmail || null, password: garminPassword || null, store_session: true }), "Garmin connected and login saved.")}>Save Garmin Login</button>
                 <button type="button" className={buttonClass} disabled={isSaving || !garminStatus?.feature_enabled} onClick={() => void runAction(() => syncGarminAll({ email: garminEmail || null, password: garminPassword || null }), "Garmin sync finished. Latest steps, VO2 max, sleep, and activities refreshed where available.")}>Sync Garmin</button>
                 <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void handleDisconnectGarmin()}>Disconnect</button>
                 <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void handleClearGarminSession()}>Clear Saved Login</button>
@@ -817,7 +827,7 @@ function WorkoutList({ title, workouts, type, onSchedule, onComplete, onSkip }: 
                 <div className="flex flex-wrap gap-2">
                   <button type="button" className={secondaryButtonClass} onClick={() => void onSchedule(workout.id)}>
                     <CalendarPlus className="h-4 w-4" aria-hidden="true" />
-                    Schedule
+                    Request Planner Time
                   </button>
                   <button type="button" className={secondaryButtonClass} onClick={() => void onComplete(workout.id)}>
                     <CheckCircle2 className="h-4 w-4" aria-hidden="true" />

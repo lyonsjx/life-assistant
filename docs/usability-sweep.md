@@ -218,6 +218,26 @@ Reviewed surfaces:
 - snooze/dismiss/complete
 
 Findings:
+
+### Fitness / Garmin Follow-Up
+
+Reviewed surfaces:
+- Fitness dashboard cards
+- Running and lifting schedule request actions
+- Garmin connection controls
+- Garmin sync history
+- imported Garmin activity list
+
+Findings:
+- Optional Garmin endpoint failures were surfacing as a red page-level Fitness error even when the core Fitness data loaded.
+- Changed partial Garmin load failures into a compact amber warning with dismiss support.
+- Renamed workout list `Schedule` buttons to `Request Planner Time` so the action is clearer: Fitness creates a ScheduleRequest, then Planner places it when `Process Pending` runs.
+- Tightened success copy for run/lift scheduling so it explicitly points the user to Planner and `Process Pending`.
+- Renamed `Save & Connect` to `Save Garmin Login` to make it clearer why the Garmin email/password fields can stay blank after a saved login.
+
+Recommended next fixes:
+- Add a small Garmin connection explainer that distinguishes `Save Garmin Login`, `Sync Garmin`, `Disconnect`, and `Clear Saved Login`.
+- Add a `last imported day` tooltip on steps/VO2 cards so stale Garmin data is obvious without feeling like an error.
 - Core actions are clear.
 - Rules/settings are dense and not always connected to what the user sees today.
 - `Trigger due reminders` sounds operational rather than user-facing.
