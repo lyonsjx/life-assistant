@@ -15,6 +15,7 @@ import {
   disconnectGarmin,
   generateDefaultHybridFitnessPlan,
   getFitnessDashboard,
+  getFitnessPlacementSmoke,
   getFitnessPlans,
   getGarminActivities,
   getGarminDailySteps,
@@ -31,6 +32,7 @@ import {
   recalculateFitnessMetrics,
   requestLiftingWorkoutSchedule,
   requestRunningWorkoutSchedule,
+  runFitnessPlacementSmoke,
   seedLiftingTemplates,
   skipLiftingWorkout,
   skipRunningWorkout,
@@ -42,6 +44,7 @@ import { EmptyState, ErrorState, LoadingState, RetryButton, StatusBadge, useConf
 import ModuleInsightsPanel from "./ModuleInsightsPanel";
 import type {
   FitnessDashboardSummary,
+  FitnessPlacementSmokeResult,
   FitnessPlan,
   GarminActivityImport,
   GarminDailyStepMetric,
@@ -190,6 +193,7 @@ export default function FitnessSection() {
   const [garminSteps, setGarminSteps] = useState<GarminDailyStepMetric[]>([]);
   const [garminVo2, setGarminVo2] = useState<GarminVO2MaxMetric[]>([]);
   const [garminSleep, setGarminSleep] = useState<GarminSleepMetric[]>([]);
+  const [placementSmoke, setPlacementSmoke] = useState<FitnessPlacementSmokeResult | null>(null);
   const [garminEmail, setGarminEmail] = useState("");
   const [garminPassword, setGarminPassword] = useState("");
   const [garminActivityQuery, setGarminActivityQuery] = useState("");
@@ -229,7 +233,7 @@ export default function FitnessSection() {
       setRunLogs(runLogData);
       setLiftingLogs(liftLogData);
 
-      const [garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData] = await Promise.allSettled([
+      const [garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData, placementData] = await Promise.allSettled([
         getGarminStatus(),
         getGarminSummary(),
         getGarminSyncRuns(),
@@ -237,6 +241,7 @@ export default function FitnessSection() {
         getGarminDailySteps(),
         getGarminVo2Max(),
         getGarminSleep(),
+        getFitnessPlacementSmoke(),
       ]);
       setGarminStatus(settledValue(garminStatusData, null));
       setGarminSummary(settledValue(garminSummaryData, null));
@@ -245,9 +250,10 @@ export default function FitnessSection() {
       setGarminSteps(settledValue(stepsData, []));
       setGarminVo2(settledValue(vo2Data, []));
       setGarminSleep(settledValue(sleepData, []));
+      setPlacementSmoke(settledValue(placementData, null));
 
-      if ([garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData].some((result) => result.status === "rejected")) {
-        setWarning("Some optional Garmin panels could not load. Workouts, logs, and saved Garmin data that did load are still usable.");
+      if ([garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData, placementData].some((result) => result.status === "rejected")) {
+        setWarning("Some optional Garmin or placement panels could not load. Workouts, logs, and saved data that did load are still usable.");
       }
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to load fitness data"));
@@ -275,6 +281,12 @@ export default function FitnessSection() {
     } finally {
       setIsSaving(false);
     }
+  }
+
+  async function handleRunPlacementSmoke() {
+    await runAction(async () => {
+      setPlacementSmoke(await runFitnessPlacementSmoke());
+    }, "Fitness placement check finished. Open Planner if any workout still needs a spot.");
   }
 
   async function handleDisconnectGarmin() {
@@ -407,6 +419,35 @@ export default function FitnessSection() {
             <MetricCard label="Latest steps" value={latestGarminSteps ? `${latestGarminSteps.steps}` : "No data"} detail={latestGarminStepsDetail} />
             <MetricCard label="7-day avg steps" value={effectiveGarminSummary?.seven_day_average_steps ? `${effectiveGarminSummary.seven_day_average_steps}` : "No data"} />
             <MetricCard label="Garmin sync" value={garminStatus?.integration?.last_successful_sync_at ? formatDateTime(garminStatus.integration.last_successful_sync_at) : garminStatus?.integration?.status ?? "Disabled"} />
+          </section>
+
+          <section className="rounded-lg border border-cyan-100 bg-cyan-50 p-5 shadow-sm">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div>
+                <h2 className="text-lg font-semibold text-cyan-950">Fitness placement status</h2>
+                <p className="mt-1 text-sm leading-6 text-cyan-900">
+                  Checks whether planned workouts have moved through the expected chain: workout, ScheduleRequest, then Planner block.
+                </p>
+              </div>
+              <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void handleRunPlacementSmoke()}>
+                Run placement check
+              </button>
+            </div>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <MetricCard label="Status" value={placementSmoke?.status ?? "Not checked"} />
+              <MetricCard label="Planned workouts" value={`${placementSmoke?.planned_workouts_count ?? 0}`} />
+              <MetricCard label="Schedule requests" value={`${placementSmoke?.schedule_requests_count ?? 0}`} />
+              <MetricCard label="Planner blocks" value={`${placementSmoke?.time_blocks_count ?? 0}`} />
+            </div>
+            {placementSmoke?.failures.length || placementSmoke?.warnings.length ? (
+              <div className="mt-4 grid gap-2">
+                {[...(placementSmoke?.failures ?? []), ...(placementSmoke?.warnings ?? [])].slice(0, 4).map((item) => (
+                  <p key={item} className="rounded-md border border-amber-200 bg-white px-3 py-2 text-sm text-amber-950">{item}</p>
+                ))}
+              </div>
+            ) : placementSmoke ? (
+              <p className="mt-3 rounded-md border border-emerald-100 bg-white px-3 py-2 text-sm text-emerald-900">Workout placement chain looks healthy.</p>
+            ) : null}
           </section>
 
           <ModuleInsightsPanel sourceModules={["fitness", "garmin"]} title="Fitness Insights" />

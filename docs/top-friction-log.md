@@ -4,21 +4,21 @@ Date: 2026-05-14
 
 ## 1. Today feels like an alarm panel
 
-Status: fixed in this pass.
+Status: fixed further in this pass.
 
-The landing page was surfacing technical ReviewItems, stale sync/import warnings, and large reminder backlogs too prominently. Today now shows only a small human-facing reminder set and parks review/system noise behind a calmer section.
+The landing page was surfacing technical ReviewItems, stale sync/import warnings, and large reminder backlogs too prominently. Today now includes Daily Autopilot, shows personal review items by default, limits visible reminders, and parks app maintenance in quiet system details.
 
 ## 2. Reminder counts feel punishing
 
-Status: partially fixed.
+Status: fixed for the main flow, monitor production data.
 
-Today no longer prints the full scheduled/overdue/snoozed counts in its helper text. Remaining work: add reminder hygiene tools for old generated reminders.
+Today no longer prints the full scheduled/overdue/snoozed counts in its helper text. Reminder Hygiene now archives stale generated reminders, snoozes old reminders, completes reminders linked to resolved ReviewItems, dedupes duplicates, and suppresses technical reminders from Today.
 
 ## 3. Review Queue appears like a failure list
 
-Status: partially fixed.
+Status: fixed for triage.
 
-Today no longer lists critical production/auth/import items as first-page tasks. Remaining work: Review Queue itself should separate “personal triage” from “system maintenance”.
+Today no longer lists critical production/auth/import items as first-page tasks. Review Queue now has Personal Today, Personal This Week, System Maintenance, All Open, and Snoozed/Parked presets. System Maintenance is explicitly described as app upkeep, not personal failure.
 
 ## 4. Planner requests require too many manual steps
 
@@ -34,15 +34,15 @@ Overlap copy now says what happened in plain language and points the user to Pla
 
 ## 6. Old imported calendar blocks can be hard to dismiss
 
-Status: partially fixed.
+Status: fixed for stale private placeholders.
 
-Status-only skip/cancel/complete now works even on old overnight-shaped blocks. Remaining work: add a direct cleanup tool for stale private/imported Google events.
+Status-only skip/cancel/complete works even on old overnight-shaped blocks. Calendar Cleanup now archives stale private/imported Google placeholders locally, hides their Planner blocks, and does not delete anything from Google Calendar.
 
 ## 7. Fitness scheduling feels untrustworthy
 
-Status: deferred.
+Status: improved.
 
-Backend support for auto-placing workouts exists and tests pass, but production data needs a smoke check that confirms workouts land on the Planner calendar after generation/import.
+Fitness Placement Smoke Check now verifies the production chain from planned workout to ScheduleRequest to Planner TimeBlock. It reports missing requests or missing Planner blocks without creating duplicate production workouts.
 
 ## 8. Backend/CORS warnings are too visible
 
@@ -58,7 +58,6 @@ The current CSS uses stronger category colors and the legend is below the calend
 
 ## 10. The app still asks the user to manage too much
 
-Status: ongoing.
+Status: improved, still the main product direction.
 
-The product direction should keep moving toward “set and forget”: automatic placement, quiet maintenance queues, clear next action, fewer dashboards competing for attention.
-
+Daily Autopilot, reminder hygiene, system maintenance separation, and fitness placement checks all move toward “set and forget.” Remaining work should keep reducing manual daily management: one clear plan, automatic placement, quiet maintenance, and fewer competing dashboards.

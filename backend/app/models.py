@@ -1351,6 +1351,7 @@ class LocalNetworkSettingsUpdate(SQLModel):
 
 class TodayDashboardSummary(SQLModel):
     date: Date
+    daily_autopilot: dict | None = None
     top_insights: list[InsightRead] = Field(default_factory=list)
     today_time_blocks: list[TimeBlockRead] = Field(default_factory=list)
     top_priority_action_items: list[ActionItemRead] = Field(default_factory=list)
@@ -4353,15 +4354,21 @@ class ReviewQueueSummary(SQLModel):
     total_open: int = 0
     critical_open: int = 0
     important_open: int = 0
+    personal_open: int = 0
+    system_open: int = 0
+    admin_open: int = 0
+    technical_open: int = 0
     snoozed_count: int = 0
     pinned_count: int = 0
     by_source_module: dict[str, int] = Field(default_factory=dict)
     by_severity: dict[str, int] = Field(default_factory=dict)
+    by_review_domain: dict[str, int] = Field(default_factory=dict)
     oldest_open_item: ReviewItemRead | None = None
     suggested_next_item: ReviewItemRead | None = None
     resolved_this_week: int = 0
     dismissed_this_week: int = 0
     stale_open_count: int = 0
+    preset: str | None = None
 
 
 class ReviewQueueGrouped(SQLModel):

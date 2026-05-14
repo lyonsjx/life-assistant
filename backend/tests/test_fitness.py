@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,12 +11,14 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from app.database import get_session
 from app.fitness.metrics import recalculate_weekly_metrics
 from app.fitness.seed import seed_default_fitness_data
+from app.fitness.smoke import run_fitness_placement_smoke
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
 from app.meals.seed import seed_default_meals_data
 from app.housework.seed import seed_default_housework_data
-from app.models import LiftingWorkout, RunningWorkout, ScheduleConflict, TimeBlock
+from app.models import LiftingWorkout, ReviewItem, RunningWorkout, ScheduleConflict, ScheduleRequest, TimeBlock
 from app.scheduling.conflict_detection import detect_schedule_conflicts
 from app.scheduling.seed import seed_default_scheduling_data
+from app.scheduling.time_utils import week_start_for
 
 
 @pytest.fixture
@@ -79,6 +81,99 @@ def test_generating_default_hybrid_plan(client: TestClient) -> None:
     assert len([lift for lift in lifts if lift["fitness_plan_id"] == plan["id"]]) == 4
     assert planner_workouts
     assert all(workout["schedule_request_id"] is not None for workout in runs + lifts if workout["fitness_plan_id"] == plan["id"])
+
+
+def test_fitness_placement_smoke_valid_chain_returns_ok() -> None:
+    test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(test_engine)
+    start = week_start_for(date.today())
+    with Session(test_engine) as session:
+        block = TimeBlock(
+            title="Smoke Run",
+            category="fitness",
+            date=start,
+            day_of_week=start.weekday(),
+            start_time=time(6, 0),
+            end_time=time(6, 40),
+            estimated_minutes=40,
+            priority="medium",
+            rigidity="flexible",
+            recurrence="none",
+            status="scheduled",
+        )
+        session.add(block)
+        session.commit()
+        session.refresh(block)
+        request = ScheduleRequest(
+            title="Smoke Run",
+            source_module="fitness",
+            source_object_type="RunningWorkout",
+            source_object_id=1,
+            requested_category="fitness",
+            estimated_minutes=40,
+            status="scheduled",
+            generated_time_block_id=block.id,
+        )
+        workout = RunningWorkout(
+            id=1,
+            title="Smoke Run",
+            workout_type="easy",
+            planned_date=start,
+            planned_duration_minutes=40,
+            planned_intensity="easy",
+            status="scheduled",
+            schedule_request_id=None,
+            planner_time_block_id=block.id,
+        )
+        session.add(request)
+        session.add(workout)
+        session.commit()
+        request.source_object_id = workout.id
+        workout.schedule_request_id = request.id
+        session.add(request)
+        session.add(workout)
+        session.commit()
+
+        result = run_fitness_placement_smoke(session)
+
+        assert result.status == "ok"
+        assert result.planned_workouts_count == 1
+        assert result.schedule_requests_count == 1
+        assert result.time_blocks_count == 1
+
+
+def test_fitness_placement_smoke_warns_for_missing_schedule_request() -> None:
+    test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(test_engine)
+    start = week_start_for(date.today())
+    with Session(test_engine) as session:
+        session.add(
+            RunningWorkout(
+                title="Unschedule Me",
+                workout_type="easy",
+                planned_date=start,
+                planned_duration_minutes=40,
+                planned_intensity="easy",
+                status="planned",
+            )
+        )
+        session.commit()
+
+        result = run_fitness_placement_smoke(session, create_reviews=True)
+
+        assert result.status == "warning"
+        assert "no ScheduleRequest" in result.warnings[0]
+        assert session.exec(select(ReviewItem).where(ReviewItem.source_object_type == "fitness_placement_smoke")).first() is not None
+
+
+def test_fitness_placement_smoke_endpoint_does_not_create_duplicate_workouts(client: TestClient) -> None:
+    before = len(client.get("/fitness/running/workouts").json()) + len(client.get("/fitness/lifting/workouts").json())
+
+    response = client.post("/fitness/smoke/placement/run")
+    after = len(client.get("/fitness/running/workouts").json()) + len(client.get("/fitness/lifting/workouts").json())
+
+    assert response.status_code == 200
+    assert after == before
 
 
 def test_creating_running_workout(client: TestClient) -> None:

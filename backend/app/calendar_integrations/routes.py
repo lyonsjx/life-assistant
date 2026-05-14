@@ -29,6 +29,15 @@ from ..models import (
     utc_now,
 )
 from .google_busy_import import import_google_busy_events
+from .google_cleanup import (
+    GoogleCalendarCleanupResult,
+    GoogleCalendarCleanupSummary,
+    archive_stale_private_events,
+    get_google_cleanup_summary,
+    ignore_google_busy_event,
+    run_google_cleanup,
+    unignore_google_busy_event,
+)
 from .google_client import GoogleCalendarClient
 from .google_event_import import import_all_busy_events_as_time_blocks, import_busy_event_as_time_block
 from .import_filters import retire_unwanted_google_import_blocks
@@ -413,6 +422,37 @@ def cleanup_google_calendar_imported_blocks(session: Session = Depends(get_sessi
     return summary
 
 
+@router.get("/cleanup/summary", response_model=GoogleCalendarCleanupSummary)
+def google_calendar_cleanup_summary(session: Session = Depends(get_session)) -> GoogleCalendarCleanupSummary:
+    return get_google_cleanup_summary(session)
+
+
+@router.post("/cleanup/archive-stale-private", response_model=GoogleCalendarCleanupResult)
+def google_calendar_archive_stale_private(session: Session = Depends(get_session)) -> GoogleCalendarCleanupResult:
+    return archive_stale_private_events(session)
+
+
+@router.post("/cleanup/ignore-event/{event_id}", response_model=GoogleCalendarCleanupResult)
+def google_calendar_ignore_event(event_id: int, session: Session = Depends(get_session)) -> GoogleCalendarCleanupResult:
+    try:
+        return ignore_google_busy_event(session, event_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/cleanup/unignore-event/{event_id}", response_model=GoogleCalendarCleanupResult)
+def google_calendar_unignore_event(event_id: int, session: Session = Depends(get_session)) -> GoogleCalendarCleanupResult:
+    try:
+        return unignore_google_busy_event(session, event_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/cleanup/run", response_model=GoogleCalendarCleanupResult)
+def google_calendar_run_cleanup(session: Session = Depends(get_session)) -> GoogleCalendarCleanupResult:
+    return run_google_cleanup(session)
+
+
 @router.post("/import-busy", response_model=GoogleBusyImportResult)
 def import_google_busy(session: Session = Depends(get_session)) -> GoogleBusyImportResult:
     return import_google_busy_events(session)
@@ -441,7 +481,7 @@ def list_google_busy_events(session: Session = Depends(get_session)) -> list[Goo
     return list(
         session.exec(
             select(GoogleBusyEvent)
-            .where(GoogleBusyEvent.status.notin_(["cancelled", "filtered"]))
+            .where(GoogleBusyEvent.status.notin_(["cancelled", "filtered", "ignored", "archived"]))
             .order_by(GoogleBusyEvent.start_time.desc())
             .limit(200)
         ).all()

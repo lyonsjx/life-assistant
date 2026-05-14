@@ -19,6 +19,7 @@ from ..models import (
     TimeBlock,
     utc_now,
 )
+from .hygiene import should_show_on_today
 from .rules import matching_rules
 
 
@@ -339,7 +340,7 @@ def get_today_reminders(session: Session, target_date: date | None = None) -> li
     target_date = target_date or date.today()
     start = datetime.combine(target_date, time.min, tzinfo=timezone.utc)
     end = datetime.combine(target_date, time.max, tzinfo=timezone.utc)
-    return list(
+    rows = list(
         session.exec(
             select(Reminder)
             .where(
@@ -351,6 +352,7 @@ def get_today_reminders(session: Session, target_date: date | None = None) -> li
             .order_by(Reminder.trigger_at, Reminder.due_at, Reminder.priority.desc())
         ).all()
     )
+    return [reminder for reminder in rows if should_show_on_today(reminder)]
 
 
 def get_overdue_reminders(session: Session, now: datetime | None = None) -> list[Reminder]:

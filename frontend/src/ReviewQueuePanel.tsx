@@ -37,6 +37,13 @@ const SORTS = [
   { value: "severity", label: "Severity" },
   { value: "source_module", label: "Source module" },
 ];
+const PRESETS = [
+  { value: "personal_today", label: "Personal Today", description: "The small set of life items that actually need a decision today." },
+  { value: "personal_this_week", label: "Personal This Week", description: "Non-urgent personal planning items worth clearing during the week." },
+  { value: "system_maintenance", label: "System Maintenance", description: "App maintenance items, not personal tasks." },
+  { value: "all_open", label: "All Open", description: "Everything active in one place." },
+  { value: "snoozed_parked", label: "Snoozed / Parked", description: "Items deliberately moved out of the way." },
+];
 
 function formatAge(value: string) {
   const created = new Date(value).getTime();
@@ -101,6 +108,7 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
   const [sourceModule, setSourceModule] = useState("");
   const [severity, setSeverity] = useState("");
   const [status, setStatus] = useState("open");
+  const [preset, setPreset] = useState("personal_today");
   const [groupBy, setGroupBy] = useState("source_module");
   const [sortBy, setSortBy] = useState("priority_score");
   const [textSearch, setTextSearch] = useState("");
@@ -117,17 +125,18 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
     setError(null);
     try {
       const [nextSummary, nextGrouped] = await Promise.all([
-        getReviewQueueSummary(),
+        getReviewQueueSummary(preset),
         getGroupedReviewItems({
           group_by: groupBy,
           status_filter: status || undefined,
           source_module: sourceModule || undefined,
           severity: severity || undefined,
           pinned: pinnedOnly ? true : undefined,
-          snoozed: showSnoozed ? undefined : false,
+          snoozed: preset === "snoozed_parked" || showSnoozed ? undefined : false,
           has_action_url: hasActionUrl ? true : undefined,
           q: textSearch || undefined,
           sort_by: sortBy,
+          preset,
         }),
       ]);
       setSummary(nextSummary);
@@ -144,7 +153,7 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
     const timeout = window.setTimeout(() => void load(), 150);
     return () => window.clearTimeout(timeout);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [groupBy, sortBy, sourceModule, severity, status, pinnedOnly, showSnoozed, hasActionUrl, textSearch]);
+  }, [groupBy, sortBy, sourceModule, severity, status, preset, pinnedOnly, showSnoozed, hasActionUrl, textSearch]);
 
   const groups = grouped?.groups ?? {};
   const visibleItems = useMemo(() => Object.values(groups).flat(), [groups]);
@@ -199,6 +208,7 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
     setSourceModule("");
     setSeverity("");
     setStatus("open");
+    setPreset("personal_today");
     setGroupBy("source_module");
     setSortBy("priority_score");
     setTextSearch("");
@@ -277,6 +287,24 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
           {busyLabel}
         </div>
       ) : null}
+
+      <div className="rounded-lg border border-cyan-100 bg-cyan-50 p-3">
+        <div className="flex flex-wrap gap-2">
+          {PRESETS.map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              className={`rounded-md px-3 py-2 text-sm font-semibold transition ${
+                preset === item.value ? "bg-cyan-800 text-white shadow-sm" : "border border-cyan-200 bg-white text-cyan-950 hover:border-cyan-700"
+              }`}
+              onClick={() => setPreset(item.value)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <p className="mt-2 text-sm leading-5 text-cyan-950">{PRESETS.find((item) => item.value === preset)?.description}</p>
+      </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
         <SummaryCard label="Needs attention" value={summary?.critical_open ?? 0} tone="rose" />

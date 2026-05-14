@@ -576,6 +576,22 @@ export type GoogleCalendarImportCleanupResult = {
   events_restored: number;
 };
 
+export type GoogleCalendarCleanupSummary = {
+  stale_private_events_count: number;
+  ignored_events_count: number;
+  old_busy_events_count: number;
+  visible_busy_events_count: number;
+  last_checked_at: string;
+};
+
+export type GoogleCalendarCleanupResult = {
+  status: string;
+  archived_private_events: number;
+  ignored_events: number;
+  unignored_events: number;
+  summary: GoogleCalendarCleanupSummary;
+};
+
 export type GooglePlannerImportResult = {
   imported: number;
   updated: number;
@@ -828,8 +844,17 @@ export type TrendMetric = {
   updated_at: string | null;
 };
 
+export type DailyAutopilotSummary = {
+  handled_today: string[];
+  queued_or_pending: string[];
+  needs_user_action: string[];
+  quiet_system_items: string[];
+  last_updated_at: string;
+};
+
 export type TodayDashboardSummary = {
   date: string;
+  daily_autopilot: DailyAutopilotSummary | null;
   today_time_blocks: TimeBlock[];
   top_priority_action_items: ActionItem[];
   open_review_items: ReviewItem[];
@@ -1157,15 +1182,21 @@ export type ReviewQueueSummary = {
   total_open: number;
   critical_open: number;
   important_open: number;
+  personal_open: number;
+  system_open: number;
+  admin_open: number;
+  technical_open: number;
   snoozed_count: number;
   pinned_count: number;
   by_source_module: Record<string, number>;
   by_severity: Record<string, number>;
+  by_review_domain: Record<string, number>;
   oldest_open_item: ReviewItem | null;
   suggested_next_item: ReviewItem | null;
   resolved_this_week: number;
   dismissed_this_week: number;
   stale_open_count: number;
+  preset: string | null;
 };
 
 export type ReviewQueueGrouped = {
@@ -1607,6 +1638,25 @@ export type ReminderSettingsUpdate = Partial<
     | "weekly_digest_time"
   >
 >;
+
+export type ReminderHygieneSummary = {
+  stale_generated_count: number;
+  duplicate_count: number;
+  resolved_source_count: number;
+  technical_suppressed_from_today_count: number;
+  parked_count: number;
+  active_personal_today_count: number;
+  last_checked_at: string;
+};
+
+export type ReminderHygieneResult = {
+  status: string;
+  archived: number;
+  snoozed: number;
+  completed: number;
+  deduped: number;
+  summary: ReminderHygieneSummary;
+};
 
 export type ReminderDigest = {
   date: string | null;
@@ -2939,4 +2989,15 @@ export type FitnessDashboardSummary = {
   review_items: ReviewItem[];
   schedule_requests: ScheduleRequest[];
   schedule_conflicts: ScheduleConflict[];
+};
+
+export type FitnessPlacementSmokeResult = {
+  status: string;
+  active_plan_exists: boolean;
+  planned_workouts_count: number;
+  schedule_requests_count: number;
+  time_blocks_count: number;
+  failures: string[];
+  warnings: string[];
+  checked_at: string;
 };

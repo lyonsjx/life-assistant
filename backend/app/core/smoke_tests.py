@@ -24,6 +24,7 @@ from ..config import (
     scheduler_enabled,
 )
 from ..dashboard.today_service import get_today_dashboard
+from ..fitness.smoke import run_fitness_placement_smoke
 from ..models import (
     ActionItem,
     BackupRun,
@@ -274,6 +275,17 @@ def run_smoke_checks(session: Session) -> SmokeCheckResult:
         return _check("garmin", "Garmin config status", "ok" if configured or integration else "warning", f"status: {status}", "/fitness/garmin")
 
     checks.append(_safe_call("garmin", "Garmin config status", garmin_check))
+
+    def fitness_placement_check() -> SmokeCheck:
+        result = run_fitness_placement_smoke(session, create_reviews=False)
+        details = (
+            f"{result.planned_workouts_count} planned workouts, "
+            f"{result.schedule_requests_count} schedule requests, "
+            f"{result.time_blocks_count} Planner blocks"
+        )
+        return _check("fitness_placement", "Fitness placement chain", result.status, details, "/fitness")
+
+    checks.append(_safe_call("fitness_placement", "Fitness placement chain", fitness_placement_check))
 
     record_system_log(
         session,

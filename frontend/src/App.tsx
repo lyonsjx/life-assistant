@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState, type ReactNode } from "react";
 import { friendlyErrorMessage } from "./errorHandling";
 import { AlertTriangle, Bell, Bot, CalendarCheck, CalendarDays, CheckCircle2, Circle, Command, DollarSign, Dumbbell, FileText, Home, Inbox, Lightbulb, ListTodo, Loader2, LockKeyhole, Plus, Search, Send, Settings, ShieldCheck, Utensils, X } from "lucide-react";
 
@@ -57,6 +57,7 @@ import SystemSection from "./SystemSection";
 import type {
   ActionItem,
   DashboardWeeklyReviewSummary,
+  DailyAutopilotSummary,
   Habit,
   HabitLog,
   InboxItem,
@@ -85,6 +86,7 @@ import {
   breadcrumbsForPath,
   isModuleRouteEnabled,
   pathForView as registryPathForView,
+  ROUTES,
   routeForPath,
   routeForView,
   routesByGroup,
@@ -212,6 +214,62 @@ function summaryValue(summary: Record<string, unknown> | null | undefined, key: 
   return value === null || value === undefined || value === "" ? fallback : String(value);
 }
 
+function textValue(value: unknown, fallback = "Not set") {
+  if (value === null || value === undefined || value === "") return fallback;
+  return String(value);
+}
+
+function numberValue(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function moneyValue(value: unknown) {
+  const amount = numberValue(value);
+  return amount === null
+    ? null
+    : new Intl.NumberFormat(undefined, { style: "currency", currency: "CAD", maximumFractionDigits: 0 }).format(amount);
+}
+
+function financeNudgeTitle(item: Record<string, unknown>) {
+  const type = textValue(item.type, "finance");
+  if (type === "upcoming_bill") return `${textValue(item.name, "Bill")} is coming up`;
+  if (type === "failed_import") return `${textValue(item.name, "Finance import")} needs a retry`;
+  if (type === "latest_import") return `${textValue(item.account, "Finance")} was updated`;
+  if (type === "transactions_needing_review") return `${textValue(item.count, "Some")} transaction${Number(item.count ?? 0) === 1 ? "" : "s"} need review`;
+  if (type === "amex_due_date") return "Amex due date is on deck";
+  return type.replace(/_/g, " ");
+}
+
+function financeNudgeDetail(item: Record<string, unknown>) {
+  const type = textValue(item.type, "finance");
+  if (type === "upcoming_bill") {
+    const amount = moneyValue(item.amount);
+    return [amount, item.due_date ? `due ${formatDate(String(item.due_date))}` : null, item.autopay ? "autopay" : null].filter(Boolean).join(" · ") || "Upcoming bill";
+  }
+  if (type === "failed_import") return textValue(item.error, "Upload/import needs a look");
+  if (type === "latest_import") return item.finished_at ? `Imported ${formatDateTime(String(item.finished_at))}` : "Latest successful import";
+  if (type === "transactions_needing_review") return "Open Finance when you have review time.";
+  if (type === "amex_due_date") {
+    const balance = moneyValue(item.balance);
+    return [balance, item.due_date ? `due ${formatDate(String(item.due_date))}` : null].filter(Boolean).join(" · ") || "Statement reminder";
+  }
+  return "Finance nudge";
+}
+
+function workoutTitle(item: Record<string, unknown>) {
+  return textValue(item.title, "Workout");
+}
+
+function workoutDetail(item: Record<string, unknown>) {
+  const type = textValue(item.type, "workout");
+  const status = textValue(item.status, "planned");
+  const distance = item.planned_distance ? `${textValue(item.planned_distance)} ${textValue(item.planned_distance_unit, "")}`.trim() : null;
+  const duration = item.planned_duration_minutes ? `${textValue(item.planned_duration_minutes)} min` : null;
+  const intensity = item.planned_intensity ? textValue(item.planned_intensity) : null;
+  const focus = item.focus ? textValue(item.focus) : null;
+  return [type, distance ?? duration ?? focus, intensity, status].filter(Boolean).join(" · ");
+}
+
 function formatDateKey(value = new Date()) {
   const localDate = new Date(value.getTime() - value.getTimezoneOffset() * 60_000);
   return localDate.toISOString().slice(0, 10);
@@ -296,7 +354,16 @@ function AppContent() {
   const weekDays = useMemo(() => getWeekDays(), []);
   const [plannerWeekStart, setPlannerWeekStart] = useState(() => getWeekDays()[0].key);
   const plannerWeekDays = useMemo(() => getWeekDays(new Date(`${plannerWeekStart}T00:00:00`)), [plannerWeekStart]);
-  const enabledModuleKeys = useMemo(() => new Set(moduleSettings.filter((module) => module.enabled).map((module) => module.module_key)), [moduleSettings]);
+  const enabledModuleKeys = useMemo(() => {
+    const configuredKeys = new Set(moduleSettings.map((module) => module.module_key));
+    const enabledKeys = new Set(moduleSettings.filter((module) => module.enabled).map((module) => module.module_key));
+    for (const route of ROUTES) {
+      if (route.moduleKey && !configuredKeys.has(route.moduleKey)) {
+        enabledKeys.add(route.moduleKey);
+      }
+    }
+    return enabledKeys;
+  }, [moduleSettings]);
   const activeRoute = routeForPath(window.location.pathname) ?? routeForView(activeView, mealsInitialView);
   const activeBreadcrumbs = breadcrumbsForPath(window.location.pathname);
   const desktopNavGroups = useMemo(
@@ -512,6 +579,11 @@ function AppContent() {
       : "No workout on deck";
   const latestStepsRecord = todayDashboard?.garmin_summary?.latest_steps as Record<string, unknown> | null | undefined;
   const latestStepsText = typeof latestStepsRecord?.steps === "number" ? `${latestStepsRecord.steps.toLocaleString()} steps latest` : "Steps appear after Garmin sync";
+  const latestVo2Record = todayDashboard?.garmin_summary?.latest_vo2_max as Record<string, unknown> | null | undefined;
+  const latestVo2Text = typeof latestVo2Record?.vo2_max === "number" ? `${latestVo2Record.vo2_max} VO2 max` : "VO2 max appears when Garmin has it";
+  const latestSleepRecord = todayDashboard?.garmin_summary?.latest_sleep as Record<string, unknown> | null | undefined;
+  const sleepSeconds = numberValue(latestSleepRecord?.duration_seconds);
+  const latestSleepText = sleepSeconds ? `${Math.round(sleepSeconds / 360) / 10}h sleep latest` : "Sleep appears after Garmin sync";
 
   const upcomingBlocks = useMemo(() => {
     const blocks = scheduleWeek?.days.flatMap((day) => day.time_blocks) ?? [];
@@ -1268,9 +1340,18 @@ function AppContent() {
               </div>
             </section>
 
-            {error ? <ActionNotice message={error} onDismiss={() => setError(null)} onRefresh={() => void loadData()} isRefreshing={isLoading} compact onOpenPlanner={() => navigate("planner")} /> : null}
+	            {error ? <ActionNotice message={error} onDismiss={() => setError(null)} onRefresh={() => void loadData()} isRefreshing={isLoading} compact onOpenPlanner={() => navigate("planner")} /> : null}
 
-            <section className="sticky top-2 z-20 rounded-lg border border-cyan-100 bg-white/95 p-3 shadow-sm backdrop-blur md:hidden">
+	            {todayDashboard?.daily_autopilot ? (
+	              <DailyAutopilotCard
+	                autopilot={todayDashboard.daily_autopilot}
+	                onOpenPlanner={() => navigate("planner")}
+	                onOpenReview={() => navigate("review")}
+	                onOpenSystem={() => navigate("system")}
+	              />
+	            ) : null}
+
+	            <section className="sticky top-2 z-20 rounded-lg border border-cyan-100 bg-white/95 p-3 shadow-sm backdrop-blur md:hidden">
               <div className="grid grid-cols-3 gap-2 text-center text-xs">
                 <div>
                   <p className="font-semibold text-slate-950">{nextTodayBlock?.title ?? "Open space"}</p>
@@ -1374,6 +1455,86 @@ function AppContent() {
                     })}
                   </div>
                 )}
+              </section>
+            </section>
+
+            <section className="grid gap-6 lg:grid-cols-2">
+              <section className="rounded-lg border border-emerald-100 bg-white p-5 shadow-sm">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">Fitness</p>
+                    <h2 className="mt-1 text-xl font-semibold text-slate-950">Body plan</h2>
+                    <p className="mt-1 text-sm leading-6 text-stone-600">Workout placement, Garmin signals, and today’s movement live here instead of being tucked away.</p>
+                  </div>
+                  <button type="button" className="w-fit rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900 hover:border-emerald-400" onClick={() => navigate("fitness")}>
+                    Open Fitness
+                  </button>
+                </div>
+
+                <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                    <p className="text-xs font-semibold uppercase text-stone-500">Next workout</p>
+                    <p className="mt-1 line-clamp-2 font-semibold text-slate-950">{nextFitnessText}</p>
+                  </div>
+                  <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                    <p className="text-xs font-semibold uppercase text-stone-500">Steps</p>
+                    <p className="mt-1 font-semibold text-slate-950">{latestStepsText}</p>
+                  </div>
+                  <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                    <p className="text-xs font-semibold uppercase text-stone-500">Recovery</p>
+                    <p className="mt-1 font-semibold text-slate-950">{latestSleepText}</p>
+                    <p className="mt-1 text-xs text-stone-500">{latestVo2Text}</p>
+                  </div>
+                </div>
+
+                {(todayDashboard?.fitness_today.length ?? 0) > 0 ? (
+                  <div className="mt-4 grid gap-2">
+                    {todayDashboard?.fitness_today.slice(0, 4).map((workout, index) => (
+                      <article key={`${workoutTitle(workout)}-${index}`} className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2">
+                        <p className="font-semibold text-slate-950">{workoutTitle(workout)}</p>
+                        <p className="mt-1 text-sm text-stone-600">{workoutDetail(workout)}</p>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="mt-4 rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-5 text-sm text-stone-600">
+                    No workout is listed for today. If one should be there, open Fitness and run the placement check.
+                  </div>
+                )}
+              </section>
+
+              <section className="rounded-lg border border-sky-100 bg-white p-5 shadow-sm">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-sky-700">Finance</p>
+                    <h2 className="mt-1 text-xl font-semibold text-slate-950">Money notes</h2>
+                    <p className="mt-1 text-sm leading-6 text-stone-600">Only the useful finance nudges show here. Import errors and maintenance details stay in System.</p>
+                  </div>
+                  <button type="button" className="w-fit rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-900 hover:border-sky-400" onClick={() => navigate("finances")}>
+                    Open Finance
+                  </button>
+                </div>
+
+                {(todayDashboard?.finance_reminders.length ?? 0) > 0 ? (
+                  <div className="mt-4 grid gap-2">
+                    {todayDashboard?.finance_reminders.slice(0, 4).map((item, index) => (
+                      <article key={`${financeNudgeTitle(item)}-${index}`} className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2">
+                        <p className="font-semibold text-slate-950">{financeNudgeTitle(item)}</p>
+                        <p className="mt-1 text-sm text-stone-600">{financeNudgeDetail(item)}</p>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="mt-4 rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-5 text-sm text-stone-600">
+                    No money item is asking for attention today.
+                  </div>
+                )}
+
+                {(todayDashboard?.finance_schedule_requests.length ?? 0) > 0 ? (
+                  <p className="mt-4 rounded-lg border border-sky-100 bg-sky-50 px-3 py-2 text-sm text-sky-950">
+                    {todayDashboard?.finance_schedule_requests.length} finance request{todayDashboard?.finance_schedule_requests.length === 1 ? "" : "s"} waiting for Planner placement.
+                  </p>
+                ) : null}
               </section>
             </section>
 
@@ -2784,6 +2945,121 @@ function NotFoundPage({ onNavigate }: { onNavigate: (view: string) => void }) {
       }
       className="bg-white"
     />
+  );
+}
+
+function DailyAutopilotCard({
+  autopilot,
+  onOpenPlanner,
+  onOpenReview,
+  onOpenSystem,
+}: {
+  autopilot: DailyAutopilotSummary;
+  onOpenPlanner: () => void;
+  onOpenReview: () => void;
+  onOpenSystem: () => void;
+}) {
+  const hasMainItems = autopilot.handled_today.length || autopilot.queued_or_pending.length || autopilot.needs_user_action.length;
+
+  return (
+    <section className="rounded-xl border border-cyan-100 bg-gradient-to-br from-white to-cyan-50/70 p-5 shadow-sm">
+      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-cyan-700">Daily Autopilot</p>
+          <h2 className="mt-1 text-xl font-semibold text-slate-950">The routine pieces are being handled.</h2>
+          <p className="mt-1 max-w-3xl text-sm leading-6 text-stone-600">
+            A calm snapshot of what Life Assistant already handled, what is queued, and what actually needs you.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="rounded-md border border-cyan-200 bg-white px-3 py-2 text-sm font-semibold text-cyan-900 hover:border-cyan-700" onClick={onOpenPlanner}>
+            Open Planner
+          </button>
+          <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700" onClick={onOpenReview}>
+            Review Queue
+          </button>
+        </div>
+      </div>
+
+      {!hasMainItems ? (
+        <div className="mt-4 rounded-lg border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900">
+          Nothing urgent. The app is keeping the routine pieces parked.
+        </div>
+      ) : (
+        <div className="mt-5 grid gap-4 lg:grid-cols-3">
+          <AutopilotList title="Already handled" items={autopilot.handled_today} empty="Nothing new yet today." tone="emerald" />
+          <AutopilotList title="Queued up" items={autopilot.queued_or_pending} empty="No queued routine work." tone="cyan" />
+          <AutopilotList
+            title="Needs you"
+            items={autopilot.needs_user_action}
+            empty="No decisions needed right now."
+            tone="amber"
+            action={
+              autopilot.needs_user_action.length ? (
+                <button type="button" className="mt-3 text-sm font-semibold text-amber-900 underline underline-offset-2" onClick={onOpenReview}>
+                  Triage personal items
+                </button>
+              ) : null
+            }
+          />
+        </div>
+      )}
+
+      {autopilot.quiet_system_items.length ? (
+        <details className="mt-4 rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm text-stone-700">
+          <summary className="cursor-pointer font-semibold text-slate-800">System quiet items ({autopilot.quiet_system_items.length})</summary>
+          <ul className="mt-3 grid gap-2">
+            {autopilot.quiet_system_items.slice(0, 6).map((item) => (
+              <li key={item} className="rounded-md bg-stone-50 px-3 py-2">{item}</li>
+            ))}
+          </ul>
+          <button type="button" className="mt-3 text-sm font-semibold text-cyan-800 underline underline-offset-2" onClick={onOpenSystem}>
+            Open System Maintenance
+          </button>
+        </details>
+      ) : null}
+      <p className="mt-3 text-xs text-stone-500">Updated {new Date(autopilot.last_updated_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</p>
+    </section>
+  );
+}
+
+function AutopilotList({
+  title,
+  items,
+  empty,
+  tone,
+  action,
+}: {
+  title: string;
+  items: string[];
+  empty: string;
+  tone: "emerald" | "cyan" | "amber";
+  action?: ReactNode;
+}) {
+  const toneClass =
+    tone === "emerald"
+      ? "border-emerald-100 bg-emerald-50 text-emerald-950"
+      : tone === "amber"
+        ? "border-amber-100 bg-amber-50 text-amber-950"
+        : "border-cyan-100 bg-cyan-50 text-cyan-950";
+
+  return (
+    <div className={`rounded-lg border p-4 ${toneClass}`}>
+      <h3 className="font-semibold">{title}</h3>
+      {items.length ? (
+        <>
+          <ul className="mt-3 grid gap-2 text-sm leading-5">
+            {items.slice(0, 3).map((item) => (
+              <li key={item} className="rounded-md bg-white/70 px-3 py-2">{item}</li>
+            ))}
+          </ul>
+          {items.length > 3 ? <p className="mt-2 text-xs opacity-80">{items.length - 3} more tucked into the details.</p> : null}
+        </>
+      ) : (
+        <p className="mt-3 text-sm leading-5 opacity-80">{empty}</p>
+      )}
+      {action}
+    </div>
   );
 }
 

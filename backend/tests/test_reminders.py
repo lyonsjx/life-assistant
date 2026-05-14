@@ -6,11 +6,12 @@ from datetime import date, datetime, time, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
-from app.models import Reminder
+from app.models import Reminder, ReviewItem
+from app.reminders.hygiene import archive_stale_generated, complete_resolved_source_reminders, dedupe_reminders, get_hygiene_summary
 from app.reminders.rules import seed_default_reminder_rules
 from app.reminders.service import get_reminder_settings, get_today_reminders
 from app.scheduling.seed import seed_default_scheduling_data
@@ -123,6 +124,94 @@ def test_today_reminders_does_not_include_old_triggered_reminders() -> None:
         reminders = get_today_reminders(session, target)
 
         assert [reminder.title for reminder in reminders] == ["Today triggered reminder"]
+
+
+def test_today_reminders_suppress_technical_reminders() -> None:
+    test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(test_engine)
+    target = date(2026, 5, 14)
+    with Session(test_engine) as session:
+        session.add_all(
+            [
+                Reminder(
+                    title="Take vitamins",
+                    source_module="core",
+                    source_object_type="manual",
+                    trigger_at=datetime(2026, 5, 14, 9, 0, tzinfo=timezone.utc),
+                    status="pending",
+                ),
+                Reminder(
+                    title="Backend sync failed",
+                    source_module="system",
+                    source_object_type="system_check",
+                    trigger_at=datetime(2026, 5, 14, 9, 0, tzinfo=timezone.utc),
+                    status="pending",
+                ),
+            ]
+        )
+        session.commit()
+
+        reminders = get_today_reminders(session, target)
+        summary = get_hygiene_summary(session)
+
+        assert [reminder.title for reminder in reminders] == ["Take vitamins"]
+        assert summary.technical_suppressed_from_today_count == 1
+
+
+def test_hygiene_archives_stale_generated_reminders() -> None:
+    test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        old = Reminder(
+            title="Old generated sync reminder",
+            source_module="calendar",
+            source_object_type="GoogleSync",
+            trigger_at=datetime.now(timezone.utc) - timedelta(days=20),
+            status="pending",
+        )
+        old.created_at = datetime.now(timezone.utc) - timedelta(days=20)
+        session.add(old)
+        session.commit()
+
+        result = archive_stale_generated(session)
+
+        session.refresh(old)
+        assert result.archived == 1
+        assert old.status == "archived"
+
+
+def test_hygiene_completes_resolved_source_reminders_and_dedupes() -> None:
+    test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        review = ReviewItem(source_module="fitness", title="Workout review", status="resolved", severity="warning")
+        session.add(review)
+        session.commit()
+        session.refresh(review)
+        session.add(
+            Reminder(
+                title="Review workout",
+                source_module="fitness",
+                source_object_type="ReviewItem",
+                source_object_id=review.id,
+                status="pending",
+            )
+        )
+        session.add_all(
+            [
+                Reminder(title="Duplicate nudge", source_module="core", source_object_type="manual", source_object_id=10, status="pending"),
+                Reminder(title="Duplicate nudge", source_module="core", source_object_type="manual", source_object_id=10, status="pending"),
+            ]
+        )
+        session.commit()
+
+        completed = complete_resolved_source_reminders(session)
+        deduped = dedupe_reminders(session)
+
+        assert completed.completed == 1
+        assert deduped.deduped == 1
+        rows = session.exec(select(Reminder).where(Reminder.title == "Duplicate nudge")).all()
+        assert len([row for row in rows if row.status == "archived"]) == 1
 
 
 def test_snoozing_dismissing_and_completing_reminder(client: TestClient) -> None:

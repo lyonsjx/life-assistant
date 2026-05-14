@@ -86,7 +86,7 @@ def test_today_dashboard_returns_time_blocks_and_review_items(client: TestClient
     session.add(
         ReviewItem(
             source_module="finance",
-            title="Import needs review",
+            title="Finance transaction needs review",
             severity="warning",
             status="open",
         )
@@ -100,7 +100,9 @@ def test_today_dashboard_returns_time_blocks_and_review_items(client: TestClient
     assert payload["date"] == "2026-05-11"
     assert payload["today_time_blocks"][0]["title"] == "Morning planning"
     assert all(block["title"] != "Already hidden" for block in payload["today_time_blocks"])
-    assert payload["open_review_items"][0]["title"] == "Import needs review"
+    assert payload["open_review_items"][0]["title"] == "Finance transaction needs review"
+    assert payload["daily_autopilot"]["needs_user_action"]
+    assert "quiet_system_items" in payload["daily_autopilot"]
 
 
 def test_daily_check_in_create_and_update(client: TestClient) -> None:

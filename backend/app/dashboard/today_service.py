@@ -6,7 +6,7 @@ from datetime import date, datetime, time, timedelta
 from sqlmodel import Session, select
 
 from ..calendar_integrations.import_filters import retire_unwanted_google_import_blocks
-from ..core.review_queue import get_review_summary, is_snoozed
+from ..core.review_queue import get_review_summary, is_snoozed, review_preset_matches
 from ..reminders.scheduler import run_reminder_trigger_check
 from ..reminders.service import get_overdue_reminders, get_today_reminders
 from ..settings.setup_checks import run_setup_checks
@@ -39,6 +39,7 @@ from ..models import (
     TodayDashboardSummary,
 )
 from .health_summary import get_system_health_summary
+from .daily_autopilot import build_daily_autopilot
 
 
 PRIORITY_WEIGHT = {"high": 0, "medium": 1, "low": 2}
@@ -81,11 +82,11 @@ def get_today_dashboard(session: Session, target_date: date) -> TodayDashboardSu
         for item in actions
         if item.due_date is not None and item.due_date < target_date and item.status not in {"completed", "skipped", "archived"}
     ]
-    review_summary = get_review_summary(session)
+    review_summary = get_review_summary(session, preset="personal_today")
     review_items = [
         item
         for item in session.exec(select(ReviewItem).where(ReviewItem.status == "open").order_by(ReviewItem.priority_score.desc(), ReviewItem.created_at.desc()).limit(16)).all()
-        if not is_snoozed(item)
+        if not is_snoozed(item) and review_preset_matches(item, "personal_today")
     ][:8]
     conflicts = list(
         session.exec(
@@ -286,7 +287,7 @@ def get_today_dashboard(session: Session, target_date: date) -> TodayDashboardSu
             list(
                 session.exec(
                     select(GoogleBusyEvent).where(
-                        GoogleBusyEvent.status.notin_(["cancelled", "filtered"]),
+                        GoogleBusyEvent.status.notin_(["cancelled", "filtered", "ignored", "archived"]),
                         GoogleBusyEvent.transparency != "transparent",
                         GoogleBusyEvent.start_time <= datetime.combine(target_date, time.max),
                         GoogleBusyEvent.end_time >= datetime.combine(target_date, time.min),
@@ -313,6 +314,7 @@ def get_today_dashboard(session: Session, target_date: date) -> TodayDashboardSu
 
     return TodayDashboardSummary(
         date=target_date,
+        daily_autopilot=build_daily_autopilot(session, target_date).model_dump(mode="json"),
         top_insights=active_insights(session, limit=5),
         today_time_blocks=blocks,
         top_priority_action_items=actions[:5],

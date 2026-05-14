@@ -11,6 +11,7 @@ from app.calendar_integrations.event_mapping import time_block_to_google_event
 from app.calendar_integrations.google_busy_import import import_google_busy_events, parse_google_datetime
 from app.calendar_integrations.google_client import GoogleCalendarClient
 from app.calendar_integrations.google_event_import import import_all_busy_events_as_time_blocks, import_busy_event_as_time_block
+from app.calendar_integrations.google_cleanup import archive_stale_private_events, get_google_cleanup_summary
 from app.calendar_integrations.google_oauth import decrypt_token, encrypt_token, get_google_oauth_config
 from app.calendar_integrations.routes import cleanup_google_calendar_imported_blocks, delete_google_calendar_import_filter
 from app.calendar_integrations.google_sync import delete_google_event_for_time_block, sync_selected_time_blocks, sync_time_block_to_google
@@ -1211,6 +1212,52 @@ def test_hidden_google_calendar_block_is_not_reimported(session: Session) -> Non
     assert second.errors == []
     assert block.status == "cancelled"
     assert block.google_sync_status == "hidden"
+
+
+def test_calendar_cleanup_archives_stale_private_events_locally(session: Session) -> None:
+    busy_event = GoogleBusyEvent(
+        google_calendar_id="school-calendar",
+        google_event_id="private-leftover",
+        calendar_name="School",
+        summary="Private Event",
+        start_time=datetime(2026, 5, 11, 9, 0, tzinfo=timezone.utc),
+        end_time=datetime(2026, 5, 11, 10, 0, tzinfo=timezone.utc),
+        status="confirmed",
+        raw_json='{"visibility":"private"}',
+    )
+    session.add(busy_event)
+    session.commit()
+    session.refresh(busy_event)
+    block = TimeBlock(
+        title="Private Event",
+        category="calendar",
+        date=date(2026, 5, 11),
+        day_of_week=0,
+        start_time=time(9, 0),
+        end_time=time(10, 0),
+        estimated_minutes=60,
+        priority="medium",
+        rigidity="fixed",
+        recurrence="none",
+        status="scheduled",
+        source_type="google_calendar",
+        source_id=busy_event.id,
+        google_sync_status="imported",
+        google_calendar_event_id=busy_event.google_event_id,
+    )
+    session.add(block)
+    session.commit()
+
+    summary = get_google_cleanup_summary(session)
+    result = archive_stale_private_events(session)
+
+    session.refresh(busy_event)
+    session.refresh(block)
+    assert summary.stale_private_events_count == 1
+    assert result.archived_private_events == 1
+    assert busy_event.status == "archived"
+    assert block.status == "cancelled"
+    assert block.google_sync_status == "archived"
 
 
 def test_life_assistant_google_calendar_event_cannot_import_back_to_planner(session: Session) -> None:

@@ -3,6 +3,7 @@ import { friendlyErrorMessage } from "./errorHandling";
 import { AlertTriangle, Archive, CheckCircle2, EyeOff, Loader2, RotateCw, ToggleLeft, ToggleRight } from "lucide-react";
 
 import {
+  archiveStalePrivateGoogleEvents,
   cleanupBackups,
   clearDemoData,
   createJsonExport,
@@ -14,19 +15,25 @@ import {
   getAssistantActionLogs,
   getAssistantProposals,
   getBackups,
+  getFitnessPlacementSmoke,
+  getGoogleCalendarCleanupSummary,
   getCoreHealth,
   getCoreDevHealth,
   getProductionHealth,
   getCoreReviewItems,
+  getReviewQueueSummary,
   getExports,
   getFeatureFlags,
   getMigrationRuns,
   getMigrationStatus,
   getNotificationEvents,
   getOverdueReminders,
+  getReminderHygieneSummary,
   getRestores,
   getSystemLog,
   resolveCoreReviewItem,
+  runFitnessPlacementSmoke,
+  runReminderHygiene,
   runDatabaseBackup,
   runFilesBackup,
   runFullBackup,
@@ -53,13 +60,17 @@ import type {
   FeatureFlag,
   DevHealthSummary,
   GoogleCalendarStatus,
+  GoogleCalendarCleanupSummary,
+  FitnessPlacementSmokeResult,
   MigrationRun,
   MigrationStatus,
   NotificationEvent,
   ProductionHealthSummary,
   Reminder,
+  ReminderHygieneSummary,
   RestoreRun,
   ReviewItem,
+  ReviewQueueSummary,
   SmokeCheckResult,
   SystemHealthDetail,
   SystemLog,
@@ -94,6 +105,16 @@ function formatBytes(value: number | null | undefined) {
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
   if (value < 1024 * 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
   return `${(value / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+function MaintenanceMetric({ label, value, helper }: { label: string; value: string | number; helper: string }) {
+  return (
+    <div className="rounded-lg border border-cyan-100 bg-white/80 p-3">
+      <p className="text-sm text-cyan-700">{label}</p>
+      <p className="mt-1 text-2xl font-semibold text-cyan-950">{value}</p>
+      <p className="mt-1 text-xs leading-5 text-cyan-800">{helper}</p>
+    </div>
+  );
 }
 
 function formatCalendarSystemError(value: string) {
@@ -137,6 +158,10 @@ export default function SystemSection() {
   const [smokeResult, setSmokeResult] = useState<SmokeCheckResult | null>(null);
   const [demoResult, setDemoResult] = useState<DemoDataResult | null>(null);
   const [calendarStatus, setCalendarStatus] = useState<GoogleCalendarStatus | null>(null);
+  const [calendarCleanup, setCalendarCleanup] = useState<GoogleCalendarCleanupSummary | null>(null);
+  const [reminderHygiene, setReminderHygiene] = useState<ReminderHygieneSummary | null>(null);
+  const [fitnessPlacement, setFitnessPlacement] = useState<FitnessPlacementSmokeResult | null>(null);
+  const [systemReviewSummary, setSystemReviewSummary] = useState<ReviewQueueSummary | null>(null);
   const [overdueReminders, setOverdueReminders] = useState<Reminder[]>([]);
   const [notificationEvents, setNotificationEvents] = useState<NotificationEvent[]>([]);
   const [assistantProposals, setAssistantProposals] = useState<AssistantProposal[]>([]);
@@ -212,6 +237,10 @@ export default function SystemSection() {
         devHealthSummary,
         productionSummary,
         calendar,
+        calendarCleanupSummary,
+        reminderHygieneSummary,
+        fitnessPlacementSummary,
+        systemMaintenanceSummary,
         reminders,
         events,
         proposals,
@@ -231,6 +260,10 @@ export default function SystemSection() {
         getCoreDevHealth().catch(() => null),
         getProductionHealth().catch(() => null),
         getGoogleCalendarStatus(),
+        getGoogleCalendarCleanupSummary().catch(() => null),
+        getReminderHygieneSummary().catch(() => null),
+        getFitnessPlacementSmoke().catch(() => null),
+        getReviewQueueSummary("system_maintenance").catch(() => null),
         getOverdueReminders(),
         getNotificationEvents(),
         getAssistantProposals(),
@@ -250,6 +283,10 @@ export default function SystemSection() {
       setDevHealth(devHealthSummary);
       setProductionHealth(productionSummary);
       setCalendarStatus(calendar);
+      setCalendarCleanup(calendarCleanupSummary);
+      setReminderHygiene(reminderHygieneSummary);
+      setFitnessPlacement(fitnessPlacementSummary);
+      setSystemReviewSummary(systemMaintenanceSummary);
       setOverdueReminders(reminders);
       setNotificationEvents(events);
       setAssistantProposals(proposals);
@@ -432,6 +469,53 @@ export default function SystemSection() {
       setMessage("Due reminder check finished. Any due in-app reminders are now reflected in Reminders and Review.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to check due reminders"));
+    }
+  }
+
+  async function handleRunReminderHygiene() {
+    setActiveJob("reminder-hygiene");
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await runReminderHygiene();
+      setReminderHygiene(result.summary);
+      await loadSystem();
+      setMessage("Reminder hygiene finished. Technical and stale generated nudges stay out of Today.");
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to run reminder hygiene"));
+    } finally {
+      setActiveJob(null);
+    }
+  }
+
+  async function handleArchiveStalePrivateCalendarEvents() {
+    setActiveJob("calendar-cleanup");
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await archiveStalePrivateGoogleEvents();
+      setCalendarCleanup(result.summary);
+      await loadSystem();
+      setMessage(`Archived ${result.archived_private_events} stale private Google event${result.archived_private_events === 1 ? "" : "s"} locally.`);
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to clean up stale private Google events"));
+    } finally {
+      setActiveJob(null);
+    }
+  }
+
+  async function handleRunFitnessPlacementCheck() {
+    setActiveJob("fitness-placement");
+    setError(null);
+    setMessage(null);
+    try {
+      setFitnessPlacement(await runFitnessPlacementSmoke());
+      await loadSystem();
+      setMessage("Fitness placement check finished.");
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to run fitness placement check"));
+    } finally {
+      setActiveJob(null);
     }
   }
 
@@ -631,6 +715,38 @@ export default function SystemSection() {
             </div>
           ) : null}
         </div>
+      </section>
+
+      <section className="rounded-lg border border-cyan-100 bg-cyan-50 p-5 shadow-sm">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <h2 className="text-xl font-semibold text-cyan-950">Maintenance Overview</h2>
+            <p className="mt-1 max-w-3xl text-sm leading-6 text-cyan-900">
+              Backstage upkeep lives here so Today can stay focused on your actual day.
+            </p>
+          </div>
+          <StatusBadge status={`${systemReviewSummary?.total_open ?? 0} system items`} />
+        </div>
+        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <MaintenanceMetric label="System review items" value={systemReviewSummary?.total_open ?? 0} helper="App maintenance, not personal tasks." />
+          <MaintenanceMetric label="Stale reminders" value={reminderHygiene?.stale_generated_count ?? 0} helper={`${reminderHygiene?.technical_suppressed_from_today_count ?? 0} technical hidden from Today.`} />
+          <MaintenanceMetric label="Stale private events" value={calendarCleanup?.stale_private_events_count ?? 0} helper={`${calendarCleanup?.ignored_events_count ?? 0} ignored locally.`} />
+          <MaintenanceMetric label="Fitness placement" value={fitnessPlacement?.status ?? "not checked"} helper={`${fitnessPlacement?.planned_workouts_count ?? 0} planned / ${fitnessPlacement?.time_blocks_count ?? 0} placed.`} />
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button onClick={() => void handleRunReminderHygiene()} disabled={activeJob !== null} icon={activeJob === "reminder-hygiene" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RotateCw className="h-4 w-4" aria-hidden="true" />}>
+            Run Reminder Hygiene
+          </Button>
+          <Button variant="secondary" onClick={() => void handleArchiveStalePrivateCalendarEvents()} disabled={activeJob !== null} icon={activeJob === "calendar-cleanup" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Archive className="h-4 w-4" aria-hidden="true" />}>
+            Archive Stale Private Events
+          </Button>
+          <Button variant="secondary" onClick={() => void handleRunFitnessPlacementCheck()} disabled={activeJob !== null} icon={activeJob === "fitness-placement" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}>
+            Run Fitness Placement Check
+          </Button>
+        </div>
+        <p className="mt-3 text-sm text-cyan-900">
+          These checks are local and non-destructive. Calendar cleanup only hides stale imported placeholders inside Life Assistant.
+        </p>
       </section>
 
       <section className="grid gap-6 lg:grid-cols-2">

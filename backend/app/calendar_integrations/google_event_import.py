@@ -332,7 +332,7 @@ def import_all_busy_events_as_time_blocks(session: Session) -> GooglePlannerImpo
     result = GooglePlannerImportResult()
     busy_events = session.exec(
         select(GoogleBusyEvent)
-        .where(GoogleBusyEvent.status.notin_(["cancelled", "filtered"]))
+        .where(GoogleBusyEvent.status.notin_(["cancelled", "filtered", "ignored", "archived"]))
         .order_by(GoogleBusyEvent.start_time.asc(), GoogleBusyEvent.created_at.asc())
     ).all()
 

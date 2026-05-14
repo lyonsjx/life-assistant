@@ -25,6 +25,16 @@ from ..models import (
     ReminderUpdate,
 )
 from .digest import build_daily_digest, build_weekly_digest
+from .hygiene import (
+    ReminderHygieneResult,
+    ReminderHygieneSummary,
+    archive_stale_generated,
+    complete_resolved_source_reminders,
+    dedupe_reminders,
+    get_hygiene_summary,
+    run_reminder_hygiene,
+    snooze_old_reminders,
+)
 from .rules import seed_default_reminder_rules, update_reminder_rule
 from .scheduler import run_reminder_trigger_check
 from .service import (
@@ -169,6 +179,36 @@ def daily_digest(target_date: date | None = Query(default=None, alias="date"), s
 def weekly_digest(week_start: date | None = None, session: Session = Depends(get_session)) -> ReminderDigest:
     target = week_start or date.today()
     return build_weekly_digest(session, week_start_for(target))
+
+
+@router.get("/hygiene/summary", response_model=ReminderHygieneSummary)
+def hygiene_summary(session: Session = Depends(get_session)) -> ReminderHygieneSummary:
+    return get_hygiene_summary(session)
+
+
+@router.post("/hygiene/archive-stale-generated", response_model=ReminderHygieneResult)
+def hygiene_archive_stale_generated(session: Session = Depends(get_session)) -> ReminderHygieneResult:
+    return archive_stale_generated(session)
+
+
+@router.post("/hygiene/snooze-old", response_model=ReminderHygieneResult)
+def hygiene_snooze_old(session: Session = Depends(get_session)) -> ReminderHygieneResult:
+    return snooze_old_reminders(session)
+
+
+@router.post("/hygiene/complete-resolved-source", response_model=ReminderHygieneResult)
+def hygiene_complete_resolved_source(session: Session = Depends(get_session)) -> ReminderHygieneResult:
+    return complete_resolved_source_reminders(session)
+
+
+@router.post("/hygiene/dedupe", response_model=ReminderHygieneResult)
+def hygiene_dedupe(session: Session = Depends(get_session)) -> ReminderHygieneResult:
+    return dedupe_reminders(session)
+
+
+@router.post("/hygiene/run", response_model=ReminderHygieneResult)
+def hygiene_run(session: Session = Depends(get_session)) -> ReminderHygieneResult:
+    return run_reminder_hygiene(session)
 
 
 @router.get("/{reminder_id}", response_model=ReminderRead)

@@ -43,6 +43,56 @@ SEVERITY_WEIGHT = {
 IMPORTANT_SEVERITIES = {"important", "high", "warning", "medium"}
 CRITICAL_SEVERITIES = {"critical", "error"}
 
+PERSONAL_MODULES = {
+    "fitness",
+    "housework",
+    "meals",
+    "meal",
+    "planner",
+    "scheduling",
+    "schedule",
+    "reminders",
+    "actions",
+    "tasks",
+    "finance",
+    "finances",
+}
+SYSTEM_MODULES = {
+    "system",
+    "core",
+    "backup",
+    "backups",
+    "deployment",
+    "calendar",
+    "google_calendar",
+    "garmin",
+    "settings",
+    "auth",
+    "security",
+    "assistant",
+}
+TECHNICAL_KEYWORDS = {
+    "auth",
+    "backend",
+    "cors",
+    "database",
+    "deployment",
+    "google busy event import failed",
+    "oauth",
+    "parser",
+    "production",
+    "railway",
+    "scheduler",
+    "smoke",
+    "storage",
+    "sync failed",
+    "token",
+    "watcher",
+}
+PERSONAL_FINANCE_KEYWORDS = {"bill", "budget", "category", "payment", "transaction", "uncategorized"}
+PERSONAL_URGENCY_KEYWORDS = {"conflict", "due", "missed", "overdue", "today", "workout", "meal", "grocery", "housework", "transaction", "bill"}
+REVIEW_PRESETS = {"personal_today", "personal_this_week", "system_maintenance", "all_open", "snoozed_parked"}
+
 
 def aware_now() -> datetime:
     return datetime.now(timezone.utc)
@@ -70,6 +120,62 @@ def is_snoozed(item: ReviewItem, now: datetime | None = None) -> bool:
 
 def is_active_review(item: ReviewItem, now: datetime | None = None) -> bool:
     return item.status == "open" and not is_snoozed(item, now)
+
+
+def classify_review_item(item: ReviewItem) -> tuple[str, str]:
+    """Classify review work without requiring a schema migration.
+
+    Domain keeps "what I need to do in life" apart from app maintenance noise.
+    Priority is user-facing and intentionally calmer than technical severity.
+    """
+    source = (item.source_module or "").lower()
+    text = f"{item.title} {item.description or ''} {item.source_object_type or ''}".lower()
+    severity = (item.severity or "info").lower()
+
+    if source in SYSTEM_MODULES or any(keyword in text for keyword in TECHNICAL_KEYWORDS):
+        if source in {"settings", "auth", "security", "deployment"} or "production" in text:
+            domain = "admin"
+        elif "parser" in text or "smoke" in text or "watcher" in text or "scheduler" in text:
+            domain = "technical"
+        else:
+            domain = "system"
+    elif source in {"finance", "finances"} and not any(keyword in text for keyword in PERSONAL_FINANCE_KEYWORDS):
+        domain = "admin"
+    elif source in PERSONAL_MODULES:
+        domain = "personal"
+    else:
+        domain = "personal" if item.action_url and not any(keyword in text for keyword in TECHNICAL_KEYWORDS) else "system"
+
+    if domain != "personal":
+        priority = "system_only"
+    elif severity in CRITICAL_SEVERITIES or any(keyword in text for keyword in PERSONAL_URGENCY_KEYWORDS):
+        priority = "today"
+    elif severity in IMPORTANT_SEVERITIES:
+        priority = "this_week"
+    else:
+        priority = "later"
+    return domain, priority
+
+
+def review_preset_matches(item: ReviewItem, preset: str | None, now: datetime | None = None) -> bool:
+    preset = preset or "all_open"
+    if preset not in REVIEW_PRESETS:
+        preset = "all_open"
+    snoozed = is_snoozed(item, now)
+    domain, user_priority = classify_review_item(item)
+    if preset == "all_open":
+        return item.status == "open" and not snoozed
+    if preset == "snoozed_parked":
+        return item.status == "open" and snoozed
+    if item.status != "open" or snoozed:
+        return False
+    if preset == "system_maintenance":
+        return domain in {"system", "admin", "technical"}
+    if preset == "personal_today":
+        return domain == "personal" and user_priority == "today"
+    if preset == "personal_this_week":
+        return domain == "personal" and user_priority in {"today", "this_week"}
+    return True
 
 
 def calculate_priority_score(item: ReviewItem, now: datetime | None = None) -> int:
@@ -236,7 +342,10 @@ def list_review_items_for_triage(
     has_action_url: bool | None = None,
     q: str | None = None,
     sort_by: str = "priority_score",
+    preset: str | None = None,
 ) -> list[ReviewItem]:
+    if preset == "snoozed_parked":
+        snoozed = None
     statement = select(ReviewItem)
     if status_filter:
         statement = statement.where(ReviewItem.status == status_filter)
@@ -266,6 +375,8 @@ def list_review_items_for_triage(
             or normalized in item.source_module.lower()
             or normalized in item.severity.lower()
         ]
+    if preset:
+        items = [item for item in items if review_preset_matches(item, preset, now)]
     for item in items:
         score = calculate_priority_score(item, now)
         if item.priority_score != score:
@@ -283,11 +394,12 @@ def list_review_items_for_triage(
     return sorted(items, key=lambda item: (item.pinned, item.priority_score, item.created_at), reverse=True)
 
 
-def get_review_summary(session: Session) -> ReviewQueueSummary:
+def get_review_summary(session: Session, preset: str | None = None) -> ReviewQueueSummary:
     now = aware_now()
     week_start = now - timedelta(days=7)
     open_items = list(session.exec(select(ReviewItem).where(ReviewItem.status == "open")).all())
-    active_items = [item for item in open_items if not is_snoozed(item, now)]
+    all_active_items = [item for item in open_items if not is_snoozed(item, now)]
+    active_items = [item for item in all_active_items if review_preset_matches(item, preset, now)] if preset else all_active_items
     for item in open_items:
         score = calculate_priority_score(item, now)
         if item.priority_score != score:
@@ -319,6 +431,7 @@ def get_review_summary(session: Session) -> ReviewQueueSummary:
         )
     )
     stale_cutoff = now - timedelta(days=14)
+    domain_counts = Counter(classify_review_item(item)[0] for item in all_active_items)
     return ReviewQueueSummary(
         total_open=len(active_items),
         critical_open=len([item for item in active_items if item.severity.lower() in CRITICAL_SEVERITIES]),
@@ -327,11 +440,17 @@ def get_review_summary(session: Session) -> ReviewQueueSummary:
         pinned_count=len([item for item in open_items if item.pinned]),
         by_source_module=dict(Counter(item.source_module for item in active_items)),
         by_severity=dict(Counter(item.severity for item in active_items)),
+        by_review_domain=dict(domain_counts),
+        personal_open=domain_counts.get("personal", 0),
+        system_open=domain_counts.get("system", 0),
+        admin_open=domain_counts.get("admin", 0),
+        technical_open=domain_counts.get("technical", 0),
         oldest_open_item=oldest,
         suggested_next_item=active_items[0] if active_items else None,
         resolved_this_week=resolved_this_week,
         dismissed_this_week=dismissed_this_week,
         stale_open_count=len([item for item in active_items if (normalize_datetime(item.created_at) or now) < stale_cutoff]),
+        preset=preset,
     )
 
 
@@ -347,6 +466,7 @@ def get_grouped_review_items(
     has_action_url: bool | None = None,
     q: str | None = None,
     sort_by: str = "priority_score",
+    preset: str | None = None,
 ) -> ReviewQueueGrouped:
     items = list_review_items_for_triage(
         session,
@@ -358,6 +478,7 @@ def get_grouped_review_items(
         has_action_url=has_action_url,
         q=q,
         sort_by=sort_by,
+        preset=preset,
     )
     groups: dict[str, list[ReviewItem]] = {}
     for item in items:

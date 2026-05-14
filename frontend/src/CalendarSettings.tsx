@@ -4,12 +4,14 @@ import type { ReactNode } from "react";
 import { CalendarCheck, CalendarPlus, CheckCircle2, ExternalLink, Loader2, RefreshCw, Unplug } from "lucide-react";
 
 import {
+  archiveStalePrivateGoogleEvents,
   cleanupGoogleCalendarImportedBlocks,
   createGoogleCalendarImportFilter,
   deleteGoogleCalendarImportFilter,
   disconnectGoogleCalendar,
   fixGoogleLifeAssistantCalendar,
   getGoogleBusyEvents,
+  getGoogleCalendarCleanupSummary,
   getGoogleCalendarImportFilters,
   getGoogleCalendarConnectUrl,
   getGoogleCalendarStatus,
@@ -17,6 +19,7 @@ import {
   importGoogleBusyEventAsTimeBlock,
   importGoogleBusyEvents,
   importGoogleExternalEventsToPlanner,
+  runGoogleCalendarCleanup,
   syncGoogleCalendar,
   updateGoogleCalendarImportFilter,
 } from "./api";
@@ -24,6 +27,7 @@ import { EmptyState, ErrorState, LoadingState, RetryButton, useConfirmDialog } f
 import type {
   CalendarSyncMapping,
   GoogleBusyEvent,
+  GoogleCalendarCleanupSummary,
   GoogleBusyImportResult,
   GoogleCalendarImportFilter,
   GoogleCalendarStatus,
@@ -91,6 +95,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
   const [status, setStatus] = useState<GoogleCalendarStatus | null>(null);
   const [syncLog, setSyncLog] = useState<CalendarSyncMapping[]>([]);
   const [busyEvents, setBusyEvents] = useState<GoogleBusyEvent[]>([]);
+  const [cleanupSummary, setCleanupSummary] = useState<GoogleCalendarCleanupSummary | null>(null);
   const [importFilters, setImportFilters] = useState<GoogleCalendarImportFilter[]>([]);
   const [syncResult, setSyncResult] = useState<GoogleCalendarSyncResult | null>(null);
   const [busyImportResult, setBusyImportResult] = useState<GoogleBusyImportResult | null>(null);
@@ -106,16 +111,18 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
     setIsLoading(true);
     setError(null);
     try {
-      const [statusResult, logResult, busyResult, filterResult] = await Promise.all([
+      const [statusResult, logResult, busyResult, filterResult, cleanupResult] = await Promise.all([
         getGoogleCalendarStatus(),
         getGoogleCalendarSyncLog(),
         getGoogleBusyEvents(),
         getGoogleCalendarImportFilters(),
+        getGoogleCalendarCleanupSummary(),
       ]);
       setStatus(statusResult);
       setSyncLog(logResult);
       setBusyEvents(busyResult);
       setImportFilters(filterResult);
+      setCleanupSummary(cleanupResult);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to load calendar settings"));
     } finally {
@@ -310,6 +317,46 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       );
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to clean up imported Google Calendar blocks"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function handleArchiveStalePrivateEvents() {
+    const confirmed = await confirm({
+      title: "Hide stale private Google events?",
+      description: "This only hides stale imported Google busy events inside Life Assistant. It does not delete anything from Google Calendar.",
+      confirmLabel: "Hide stale private events",
+    });
+    if (!confirmed) return;
+    setIsSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await archiveStalePrivateGoogleEvents();
+      setCleanupSummary(result.summary);
+      await loadCalendar();
+      await onAfterSync?.();
+      setMessage(`Archived ${result.archived_private_events} stale private event${result.archived_private_events === 1 ? "" : "s"} locally.`);
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to hide stale private Google events"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function handleRunCalendarCleanup() {
+    setIsSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await runGoogleCalendarCleanup();
+      setCleanupSummary(result.summary);
+      await loadCalendar();
+      await onAfterSync?.();
+      setMessage(`Calendar cleanup finished. ${result.archived_private_events} stale private event${result.archived_private_events === 1 ? "" : "s"} archived locally.`);
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to run calendar cleanup"));
     } finally {
       setIsSaving(false);
     }
@@ -526,6 +573,34 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
             className="mt-4 py-5"
           />
         )}
+      </section>
+
+      <section className="rounded-lg border border-cyan-100 bg-cyan-50 p-5 shadow-sm">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <h3 className="text-lg font-semibold text-cyan-950">Calendar Cleanup</h3>
+            <p className="mt-1 max-w-3xl text-sm leading-6 text-cyan-900">
+              Hide stale imported private Google placeholders inside Life Assistant without touching Google Calendar.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={secondaryButtonClass} onClick={() => void handleArchiveStalePrivateEvents()} disabled={isSaving}>
+              Archive stale private events
+            </button>
+            <button type="button" className={secondaryButtonClass} onClick={() => void handleRunCalendarCleanup()} disabled={isSaving}>
+              Run cleanup
+            </button>
+          </div>
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Metric label="Stale private" value={String(cleanupSummary?.stale_private_events_count ?? 0)} />
+          <Metric label="Ignored locally" value={String(cleanupSummary?.ignored_events_count ?? 0)} />
+          <Metric label="Old busy events" value={String(cleanupSummary?.old_busy_events_count ?? 0)} />
+          <Metric label="Visible busy events" value={String(cleanupSummary?.visible_busy_events_count ?? busyEvents.length)} />
+        </div>
+        <p className="mt-3 text-sm text-cyan-900">
+          Cleanup is local-only: it marks stale imported busy events as ignored/archived, excludes them from Planner warnings, and leaves remote calendars alone.
+        </p>
       </section>
 
       {integration?.last_error ? (

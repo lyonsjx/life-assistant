@@ -63,6 +63,7 @@ from .scheduling_hooks import (
     create_running_schedule_request,
 )
 from .seed import seed_default_fitness_data
+from .smoke import FitnessPlacementSmokeResult, run_fitness_placement_smoke
 
 
 router = APIRouter(prefix="/fitness", tags=["fitness"])
@@ -197,6 +198,16 @@ def get_fitness_dashboard(week_start: date | None = None, session: Session = Dep
         schedule_requests=list(session.exec(select(ScheduleRequest).where(ScheduleRequest.source_module == "fitness", ScheduleRequest.status.in_(["pending", "scheduled"])).order_by(ScheduleRequest.created_at.desc()).limit(8)).all()),
         schedule_conflicts=list(session.exec(select(ScheduleConflict).where(ScheduleConflict.source_module == "fitness", ScheduleConflict.status == "open").order_by(ScheduleConflict.created_at.desc()).limit(8)).all()),
     )
+
+
+@router.get("/smoke/placement", response_model=FitnessPlacementSmokeResult)
+def fitness_placement_smoke(session: Session = Depends(get_session)) -> FitnessPlacementSmokeResult:
+    return run_fitness_placement_smoke(session, create_reviews=False)
+
+
+@router.post("/smoke/placement/run", response_model=FitnessPlacementSmokeResult)
+def run_fitness_placement_smoke_endpoint(session: Session = Depends(get_session)) -> FitnessPlacementSmokeResult:
+    return run_fitness_placement_smoke(session, create_reviews=True)
 
 
 @router.get("/plans", response_model=list[FitnessPlanRead])

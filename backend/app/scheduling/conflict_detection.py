@@ -361,7 +361,7 @@ def detect_schedule_conflicts(
             )
 
     busy_statement = select(GoogleBusyEvent).where(
-        GoogleBusyEvent.status.notin_(["cancelled", "filtered"]),
+        GoogleBusyEvent.status.notin_(["cancelled", "filtered", "ignored", "archived"]),
         GoogleBusyEvent.transparency != "transparent",
     )
     if start_date is not None:

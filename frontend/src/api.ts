@@ -59,6 +59,7 @@ import type {
   FinancialAccountUpdate,
   FinancialStatement,
   FitnessDashboardSummary,
+  FitnessPlacementSmokeResult,
   GarminActivityImport,
   GarminBodyBatteryMetric,
   GarminBodyMetric,
@@ -105,6 +106,8 @@ import type {
   GoogleCalendarStatus,
   GoogleCalendarImportFilter,
   GoogleCalendarImportCleanupResult,
+  GoogleCalendarCleanupResult,
+  GoogleCalendarCleanupSummary,
   GoogleCalendarImportFilterCreate,
   GoogleCalendarImportFilterUpdate,
   GoogleCalendarSyncResult,
@@ -236,6 +239,8 @@ import type {
   ReminderRuleUpdate,
   ReminderSettings,
   ReminderSettingsUpdate,
+  ReminderHygieneResult,
+  ReminderHygieneSummary,
   ReminderSnoozeRequest,
   ReminderUpdate,
   RestoreRun,
@@ -1086,6 +1091,22 @@ export function deleteGoogleCalendarImportFilter(filterId: number): Promise<void
 
 export function cleanupGoogleCalendarImportedBlocks(): Promise<GoogleCalendarImportCleanupResult> {
   return request<GoogleCalendarImportCleanupResult>("/calendar/google/cleanup-imported-blocks", {
+    method: "POST",
+  });
+}
+
+export function getGoogleCalendarCleanupSummary(): Promise<GoogleCalendarCleanupSummary> {
+  return request<GoogleCalendarCleanupSummary>("/calendar/google/cleanup/summary");
+}
+
+export function archiveStalePrivateGoogleEvents(): Promise<GoogleCalendarCleanupResult> {
+  return request<GoogleCalendarCleanupResult>("/calendar/google/cleanup/archive-stale-private", {
+    method: "POST",
+  });
+}
+
+export function runGoogleCalendarCleanup(): Promise<GoogleCalendarCleanupResult> {
+  return request<GoogleCalendarCleanupResult>("/calendar/google/cleanup/run", {
     method: "POST",
   });
 }
@@ -2252,8 +2273,9 @@ export function getCoreReviewItems(params?: { status_filter?: string; source_mod
   return request<ReviewItem[]>(`/core/review${query.size ? `?${query}` : ""}`);
 }
 
-export function getReviewQueueSummary(): Promise<ReviewQueueSummary> {
-  return request<ReviewQueueSummary>("/core/review/summary");
+export function getReviewQueueSummary(preset?: string): Promise<ReviewQueueSummary> {
+  const query = preset ? `?preset=${encodeURIComponent(preset)}` : "";
+  return request<ReviewQueueSummary>(`/core/review/summary${query}`);
 }
 
 export function getGroupedReviewItems(params?: {
@@ -2266,6 +2288,7 @@ export function getGroupedReviewItems(params?: {
   has_action_url?: boolean;
   q?: string;
   sort_by?: string;
+  preset?: string;
 }): Promise<ReviewQueueGrouped> {
   const query = new URLSearchParams();
   if (params?.group_by) query.set("group_by", params.group_by);
@@ -2277,6 +2300,7 @@ export function getGroupedReviewItems(params?: {
   if (params?.has_action_url !== undefined) query.set("has_action_url", String(params.has_action_url));
   if (params?.q) query.set("q", params.q);
   if (params?.sort_by) query.set("sort_by", params.sort_by);
+  if (params?.preset) query.set("preset", params.preset);
   return request<ReviewQueueGrouped>(`/core/review/grouped?${query}`);
 }
 
@@ -2679,6 +2703,30 @@ export function triggerDueReminders(): Promise<Reminder[]> {
   return request<Reminder[]>("/reminders/trigger-due", { method: "POST" });
 }
 
+export function getReminderHygieneSummary(): Promise<ReminderHygieneSummary> {
+  return request<ReminderHygieneSummary>("/reminders/hygiene/summary");
+}
+
+export function runReminderHygiene(): Promise<ReminderHygieneResult> {
+  return request<ReminderHygieneResult>("/reminders/hygiene/run", { method: "POST" });
+}
+
+export function archiveStaleGeneratedReminders(): Promise<ReminderHygieneResult> {
+  return request<ReminderHygieneResult>("/reminders/hygiene/archive-stale-generated", { method: "POST" });
+}
+
+export function snoozeOldReminders(): Promise<ReminderHygieneResult> {
+  return request<ReminderHygieneResult>("/reminders/hygiene/snooze-old", { method: "POST" });
+}
+
+export function completeResolvedSourceReminders(): Promise<ReminderHygieneResult> {
+  return request<ReminderHygieneResult>("/reminders/hygiene/complete-resolved-source", { method: "POST" });
+}
+
+export function dedupeReminders(): Promise<ReminderHygieneResult> {
+  return request<ReminderHygieneResult>("/reminders/hygiene/dedupe", { method: "POST" });
+}
+
 export function getDailyReminderDigest(date?: string): Promise<ReminderDigest> {
   return request<ReminderDigest>(`/reminders/daily-digest${date ? `?date=${date}` : ""}`);
 }
@@ -2689,6 +2737,14 @@ export function getWeeklyReminderDigest(weekStart?: string): Promise<ReminderDig
 
 export function getFitnessDashboard(weekStart?: string): Promise<FitnessDashboardSummary> {
   return request<FitnessDashboardSummary>(`/fitness/dashboard${weekStart ? `?week_start=${weekStart}` : ""}`);
+}
+
+export function getFitnessPlacementSmoke(): Promise<FitnessPlacementSmokeResult> {
+  return request<FitnessPlacementSmokeResult>("/fitness/smoke/placement");
+}
+
+export function runFitnessPlacementSmoke(): Promise<FitnessPlacementSmokeResult> {
+  return request<FitnessPlacementSmokeResult>("/fitness/smoke/placement/run", { method: "POST" });
 }
 
 export function getFitnessPlans(): Promise<FitnessPlan[]> {

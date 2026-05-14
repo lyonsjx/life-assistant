@@ -168,13 +168,17 @@ def list_review_items(
 
 
 @router.get("/review/summary", response_model=ReviewQueueSummary)
-def review_summary(session: Session = Depends(get_session)) -> ReviewQueueSummary:
-    return get_review_summary(session)
+def review_summary(
+    preset: str | None = Query(default=None, pattern="^(personal_today|personal_this_week|system_maintenance|all_open|snoozed_parked)$"),
+    session: Session = Depends(get_session),
+) -> ReviewQueueSummary:
+    return get_review_summary(session, preset=preset)
 
 
 @router.get("/review/grouped", response_model=ReviewQueueGrouped)
 def grouped_review_items(
     group_by: str = Query(default="source_module", pattern="^(source_module|severity|date|none)$"),
+    preset: str | None = Query(default=None, pattern="^(personal_today|personal_this_week|system_maintenance|all_open|snoozed_parked)$"),
     status_filter: str | None = "open",
     source_module: str | None = None,
     severity: str | None = None,
@@ -196,6 +200,7 @@ def grouped_review_items(
         has_action_url=has_action_url,
         q=q,
         sort_by=sort_by,
+        preset=preset,
     )
 
 

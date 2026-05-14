@@ -4,9 +4,13 @@ import { Bell, CheckCircle2, Clock3, EyeOff, Loader2, Moon, Plus, RotateCw, Sett
 
 import {
   completeReminder,
+  archiveStaleGeneratedReminders,
   createReminder,
   createReminderRule,
+  completeResolvedSourceReminders,
+  dedupeReminders,
   dismissReminder,
+  getReminderHygieneSummary,
   getNotificationEvents,
   getOverdueReminders,
   getReminderRules,
@@ -15,6 +19,8 @@ import {
   getTodayReminders,
   getUpcomingReminders,
   seedReminderRules,
+  runReminderHygiene,
+  snoozeOldReminders,
   snoozeReminder,
   triggerDueReminders,
   updateReminderRule,
@@ -23,7 +29,7 @@ import {
 import { DataCardList, DataToolbar, PaginationControls, paginate } from "./components/data";
 import { FormField, fieldDescribedBy } from "./components/forms";
 import { EmptyState, ErrorState, LoadingState, RetryButton, StatusBadge } from "./components/ui";
-import type { NewReminder, NewReminderRule, NotificationEvent, Reminder, ReminderRule, ReminderSettings } from "./types";
+import type { NewReminder, NewReminderRule, NotificationEvent, Reminder, ReminderHygieneSummary, ReminderRule, ReminderSettings } from "./types";
 
 const emptyReminder: NewReminder = {
   title: "",
@@ -119,6 +125,15 @@ function ReminderCard({ reminder, onAction }: { reminder: Reminder; onAction: (r
   );
 }
 
+function HygieneMetric({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-lg border border-cyan-100 bg-white/80 px-3 py-2">
+      <p className="text-xs font-semibold uppercase tracking-wide text-cyan-700">{label}</p>
+      <p className="mt-1 text-2xl font-semibold text-cyan-950">{value}</p>
+    </div>
+  );
+}
+
 export default function RemindersSection() {
   const [today, setToday] = useState<Reminder[]>([]);
   const [upcoming, setUpcoming] = useState<Reminder[]>([]);
@@ -126,6 +141,7 @@ export default function RemindersSection() {
   const [allReminders, setAllReminders] = useState<Reminder[]>([]);
   const [rules, setRules] = useState<ReminderRule[]>([]);
   const [settings, setSettings] = useState<ReminderSettings | null>(null);
+  const [hygiene, setHygiene] = useState<ReminderHygieneSummary | null>(null);
   const [events, setEvents] = useState<NotificationEvent[]>([]);
   const [reminderForm, setReminderForm] = useState<NewReminder>(emptyReminder);
   const [ruleForm, setRuleForm] = useState<NewReminderRule>(emptyRule);
@@ -171,7 +187,7 @@ export default function RemindersSection() {
     setIsLoading(true);
     setError(null);
     try {
-      const [todayRows, upcomingRows, overdueRows, reminders, ruleRows, settingsRow, eventRows] = await Promise.all([
+      const [todayRows, upcomingRows, overdueRows, reminders, ruleRows, settingsRow, eventRows, hygieneSummary] = await Promise.all([
         getTodayReminders(),
         getUpcomingReminders(),
         getOverdueReminders(),
@@ -179,6 +195,7 @@ export default function RemindersSection() {
         getReminderRules(),
         getReminderSettings(),
         getNotificationEvents(),
+        getReminderHygieneSummary(),
       ]);
       setToday(todayRows);
       setUpcoming(upcomingRows);
@@ -187,6 +204,7 @@ export default function RemindersSection() {
       setRules(ruleRows);
       setSettings(settingsRow);
       setEvents(eventRows);
+      setHygiene(hygieneSummary);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to load reminders"));
     } finally {
@@ -207,6 +225,18 @@ export default function RemindersSection() {
       setMessage("Reminder check finished. Anything ready now is available here and on Today.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to check due reminders"));
+    }
+  }
+
+  async function handleHygieneAction(label: string, action: () => Promise<unknown>) {
+    setError(null);
+    setMessage(null);
+    try {
+      await action();
+      await loadReminders();
+      setMessage(`${label} finished. Today will stay focused on personal nudges.`);
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, `${label} failed`));
     }
   }
 
@@ -333,6 +363,44 @@ export default function RemindersSection() {
       </section>
 
       {isLoading ? <LoadingState label="Loading reminders" /> : null}
+
+      {hygiene ? (
+        <section className="rounded-lg border border-cyan-100 bg-cyan-50 p-5 shadow-sm">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+            <div>
+              <h2 className="text-lg font-semibold text-cyan-950">Reminder Hygiene</h2>
+              <p className="mt-1 max-w-3xl text-sm leading-6 text-cyan-900">
+                Keeps old generated nudges, duplicates, and technical reminders from turning Today into a wall of red boxes.
+              </p>
+            </div>
+            <button type="button" className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => void handleHygieneAction("Reminder hygiene", runReminderHygiene)}>
+              <RotateCw className="h-4 w-4" aria-hidden="true" />
+              Run Hygiene
+            </button>
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <HygieneMetric label="Stale generated" value={hygiene.stale_generated_count} />
+            <HygieneMetric label="Duplicates" value={hygiene.duplicate_count} />
+            <HygieneMetric label="Resolved-source" value={hygiene.resolved_source_count} />
+            <HygieneMetric label="Technical hidden" value={hygiene.technical_suppressed_from_today_count} />
+            <HygieneMetric label="Parked" value={hygiene.parked_count} />
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="button" className="rounded-md border border-cyan-200 bg-white px-3 py-2 text-sm font-semibold text-cyan-900" onClick={() => void handleHygieneAction("Archive stale generated reminders", archiveStaleGeneratedReminders)}>
+              Archive stale generated
+            </button>
+            <button type="button" className="rounded-md border border-cyan-200 bg-white px-3 py-2 text-sm font-semibold text-cyan-900" onClick={() => void handleHygieneAction("Snooze old reminders", snoozeOldReminders)}>
+              Snooze old
+            </button>
+            <button type="button" className="rounded-md border border-cyan-200 bg-white px-3 py-2 text-sm font-semibold text-cyan-900" onClick={() => void handleHygieneAction("Complete resolved-source reminders", completeResolvedSourceReminders)}>
+              Complete resolved-source
+            </button>
+            <button type="button" className="rounded-md border border-cyan-200 bg-white px-3 py-2 text-sm font-semibold text-cyan-900" onClick={() => void handleHygieneAction("Dedupe reminders", dedupeReminders)}>
+              Dedupe
+            </button>
+          </div>
+        </section>
+      ) : null}
 
       <section className="grid gap-6 lg:grid-cols-[1fr_24rem]">
         <div className="grid gap-6">

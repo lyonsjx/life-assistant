@@ -71,6 +71,21 @@ def test_grouped_review_returns_by_module(client: TestClient, session: Session) 
     assert "finance" in payload["groups"]
 
 
+def test_review_presets_separate_personal_and_system_items(client: TestClient, session: Session) -> None:
+    add_review(session, "Uncategorized transaction needs review", source_module="finance", severity="warning")
+    add_review(session, "Production authentication is not configured", source_module="deployment", severity="critical")
+
+    personal = client.get("/core/review/summary", params={"preset": "personal_today"})
+    system = client.get("/core/review/grouped", params={"preset": "system_maintenance", "group_by": "source_module"})
+
+    assert personal.status_code == 200
+    assert personal.json()["total_open"] == 1
+    assert personal.json()["personal_open"] == 1
+    assert system.status_code == 200
+    assert "deployment" in system.json()["groups"]
+    assert system.json()["groups"]["deployment"][0]["title"] == "Production authentication is not configured"
+
+
 def test_priority_score_ranks_critical_above_info(session: Session) -> None:
     critical = ReviewItem(source_module="system", title="Critical", severity="critical")
     info = ReviewItem(source_module="system", title="Info", severity="info")

@@ -590,6 +590,11 @@ Today and Weekly Review:
 - Today shows today's run or lift, the next fitness block, fitness conflicts, and quick links to log or skip workouts.
 - Weekly Review includes planned runs, completed runs, total mileage, mileage target, planned lifts, completed lifts, skipped workouts, hard workout count, and lifting volume.
 - `setup-next-week` creates schedule requests for next week's planned fitness work, then lets the shared scheduling engine process them.
+- Fitness placement smoke checks verify the chain `planned workout -> ScheduleRequest -> Planner TimeBlock`:
+  - `GET /fitness/smoke/placement`
+  - `POST /fitness/smoke/placement/run`
+  - System smoke checks include this status.
+  - Production checks are non-duplicating; they report gaps and can create a Review Queue item when run with review creation enabled.
 
 Google Calendar:
 
@@ -710,6 +715,17 @@ How reminder actions work:
 - **Complete** marks the reminder completed. Completing a linked source item, such as a TimeBlock or ActionItem, also completes related reminders.
 - Overdue reminders are reminders with `due_at` in the past that are still pending, triggered, or snoozed.
 
+Reminder Hygiene keeps old/generated/system reminders from becoming an intimidating backlog:
+
+- `GET /reminders/hygiene/summary`
+- `POST /reminders/hygiene/run`
+- `POST /reminders/hygiene/archive-stale-generated`
+- `POST /reminders/hygiene/snooze-old`
+- `POST /reminders/hygiene/complete-resolved-source`
+- `POST /reminders/hygiene/dedupe`
+
+Generated or technical reminders older than the configured threshold can be archived or snoozed locally. Technical reminders are suppressed from Today unless they are critical; they remain visible through Reminders/System maintenance. Hygiene does not delete reminders by default.
+
 Reminder rules:
 
 - Rules live in **Reminders > Reminder Rules**.
@@ -796,6 +812,16 @@ Busy-event conflict detection:
 - Transparent Google events are treated as available/reference and do not create busy conflicts.
 - If an imported busy event overlaps a local TimeBlock, conflict detection creates a `ScheduleConflict`; fixed or anchored overlaps are critical.
 - Deleted or cancelled remote busy events are marked cancelled locally. They do not delete Planner blocks.
+
+Calendar Cleanup hides stale private or placeholder Google events that were imported before filters were corrected:
+
+- `GET /calendar/google/cleanup/summary`
+- `POST /calendar/google/cleanup/archive-stale-private`
+- `POST /calendar/google/cleanup/ignore-event/{event_id}`
+- `POST /calendar/google/cleanup/unignore-event/{event_id}`
+- `POST /calendar/google/cleanup/run`
+
+Cleanup is local-only. It marks stale imported busy events as ignored or archived, excludes them from Planner/conflict views, and cancels matching local imported blocks. It never deletes remote Google Calendar events.
 
 Common Google Calendar errors:
 
@@ -984,9 +1010,24 @@ Modules feed Today and Weekly Review through shared infrastructure rather than c
 
 System health summaries include failed imports, open important review items, calendar sync errors, latest backup status, stale pending schedule requests, and open critical schedule conflicts.
 
+### Daily Autopilot
+
+Today includes a **Daily Autopilot** card so the landing page explains what the app is doing for you instead of listing every technical chore.
+
+The autopilot summary is deterministic and local. It groups items into:
+
+- **Already handled**: schedule requests placed today, recent sync/import/check runs, backups, and other routine work that already landed.
+- **Queued up**: schedule requests, housework chunks, meal/fitness planning work, and review routines waiting for the Planner or Weekly Review.
+- **Needs you**: the small set of personal decisions that should not be hidden.
+- **System quiet items**: backend, deployment, sync, parser, storage, and other maintenance notes tucked behind details.
+
+Technical items only rise into the main Today flow when they are critical enough to block normal use. Otherwise they live in System Maintenance.
+
 ## Review Queue
 
 `ReviewItem` records are decision points. They are different from `Reminder` records, which are time-based nudges; `Insight` records, which explain deterministic patterns; and `ScheduleConflict` records, which describe planner constraints. A Review Queue item means something needs triage, confirmation, follow-up, or dismissal.
+
+The Review Queue separates personal life triage from app maintenance. The default view is **Personal Today**. Other presets include **Personal This Week**, **System Maintenance**, **All Open**, and **Snoozed / Parked**. System Maintenance is for things like CORS, OAuth, backup, parser, sync, scheduler, and deployment warnings; those are app upkeep items, not personal tasks.
 
 The Review Queue supports grouping by source module, severity, date, or no grouping. Filters include source module, severity, status, pinned items, snoozed items, action-link availability, and text search. Sorting can use priority score, newest, oldest, severity, or source module.
 
@@ -1002,7 +1043,7 @@ Bulk actions are available for selected visible items:
 
 Resolving and dismissing can store an optional reason. The queue also supports pin/unpin, opening the source link, creating an ActionItem, and creating a ScheduleRequest when an item needs time on the Planner. Review Queue actions are logged through AuditLog, and item-level action history is stored in `ReviewItemAction`.
 
-Today shows a compact Review Queue summary with critical, important, and snoozed counts plus the top review items. Weekly Review includes resolved/dismissed counts, stale open item counts, module breakdown, and a link back to the full Review Queue.
+Today shows personal review items by default and keeps technical maintenance as a compact system status. Weekly Review separates personal review from system maintenance.
 
 ## Shared Scheduling
 
@@ -1593,9 +1634,9 @@ GET /core/smoke
 POST /core/smoke/run
 ```
 
-The smoke run checks database reachability, production auth status, writable storage and backup folders, core tables, feature flags, Today Dashboard, Planner week data, Review Queue, reminder status, Google/Garmin configuration status, and finance/housework storage paths. It returns safe status details only and does not include secrets.
+The smoke run checks database reachability, production auth status, writable storage and backup folders, core tables, feature flags, Today Dashboard, Planner week data, Review Queue, reminder status, Google/Garmin configuration status, finance/housework storage paths, and the fitness placement chain. It returns safe status details only and does not include secrets.
 
-The System page has a **Smoke Tests** card with a Run Smoke Test button and links back to related app pages for warnings.
+The System page has a **Maintenance Overview** plus a **Smoke Tests** card. Maintenance Overview shows system review items, reminder hygiene, calendar cleanup, and fitness placement status so these checks do not clutter Today.
 
 Optional demo data tools are available for testing screens with fake records:
 
