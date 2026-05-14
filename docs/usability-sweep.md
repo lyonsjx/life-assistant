@@ -4,6 +4,20 @@ Date: 2026-05-13
 
 Scope: app-wide route, tab, drawer, modal, list, form, notice, and action review. This is a granular working audit focused on confusing behavior, noisy UI, dead-end actions, overly technical language, and places where the user has to guess what the app is doing.
 
+## Validation Notes
+
+Latest continuation validation:
+- Backend: `.venv/bin/pytest` from `backend/` passed 285 tests.
+- Frontend: `npm run build` passed.
+- Frontend checks passed:
+  - `npm run test:forms`
+  - `npm run test:routes`
+  - `npm run test:states`
+  - `npm run test:data`
+  - `npm run test:planner`
+- Static dead-action scan found no remaining native browser prompts, empty click handlers, `href="#"` links, or placeholder TODO/FIXME markers in frontend TSX files.
+- A true live browser visual pass was not possible in this session because the required in-app browser control tool was not exposed. Code-level route/state/planner checks and static UI inspection were used instead.
+
 ## Changes Applied In This Pass
 
 - Added shared frontend error translation in `frontend/src/errorHandling.ts`.
