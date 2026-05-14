@@ -146,7 +146,11 @@ def dismiss_conflict(session: Session, conflict: ScheduleConflict) -> ScheduleCo
 
 
 def blocks_in_range(session: Session, start_date: date | None, end_date: date | None) -> list[TimeBlock]:
-    statement = select(TimeBlock).where(TimeBlock.status != "cancelled").order_by(TimeBlock.date, TimeBlock.start_time)
+    statement = (
+        select(TimeBlock)
+        .where(TimeBlock.status.notin_(["cancelled", "skipped", "completed", "archived"]))
+        .order_by(TimeBlock.date, TimeBlock.start_time)
+    )
     if start_date is not None:
         statement = statement.where(TimeBlock.date >= start_date)
     if end_date is not None:

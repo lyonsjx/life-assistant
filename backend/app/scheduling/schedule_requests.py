@@ -114,7 +114,7 @@ def day_blocks(session: Session, target_date: date) -> list[TimeBlock]:
     return list(
         session.exec(
             select(TimeBlock)
-            .where(TimeBlock.date == target_date, TimeBlock.status != "cancelled")
+            .where(TimeBlock.date == target_date, TimeBlock.status.notin_(["cancelled", "skipped", "completed", "archived"]))
             .order_by(TimeBlock.start_time, TimeBlock.end_time)
         ).all()
     )

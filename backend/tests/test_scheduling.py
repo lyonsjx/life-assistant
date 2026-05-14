@@ -37,6 +37,7 @@ def add_block(
     end_time: time = time(14, 0),
     category: str = "admin",
     rigidity: str = "fixed",
+    status: str = "scheduled",
 ) -> TimeBlock:
     block = TimeBlock(
         title=title,
@@ -49,7 +50,7 @@ def add_block(
         priority="medium",
         rigidity=rigidity,
         recurrence="none",
-        status="scheduled",
+        status=status,
     )
     session.add(block)
     session.commit()
@@ -113,6 +114,30 @@ def test_planner_engine_avoids_overlap(session: Session) -> None:
     assert block.start_time >= time(14, 0)
 
 
+def test_planner_engine_ignores_inactive_time_blocks_when_scheduling(session: Session) -> None:
+    target = date(2026, 5, 11)
+    add_block(session, title="Skipped private calendar block", target_date=target, start_time=time(13, 0), end_time=time(14, 0), category="calendar", status="skipped")
+    request = create_schedule_request(
+        session,
+        ScheduleRequestCreate(
+            title="Study algorithms",
+            source_module="planner",
+            requested_category="coding",
+            estimated_minutes=60,
+            priority="high",
+            earliest_date=target,
+            latest_date=target,
+        ),
+    )
+
+    process_pending_requests(session, start_date=target, end_date=target)
+
+    session.refresh(request)
+    block = session.get(TimeBlock, request.generated_time_block_id)
+    assert block is not None
+    assert block.start_time == time(13, 0)
+
+
 def test_detecting_overlapping_time_blocks(session: Session) -> None:
     target = date(2026, 5, 11)
     add_block(session, title="Block one", target_date=target, start_time=time(10, 0), end_time=time(11, 0))
@@ -121,6 +146,16 @@ def test_detecting_overlapping_time_blocks(session: Session) -> None:
     conflicts = detect_schedule_conflicts(session, start_date=target, end_date=target)
 
     assert any(conflict.conflict_type == "overlap" for conflict in conflicts)
+
+
+def test_conflict_detection_ignores_inactive_time_blocks(session: Session) -> None:
+    target = date(2026, 5, 11)
+    add_block(session, title="Hidden private calendar block", target_date=target, start_time=time(10, 0), end_time=time(11, 0), status="skipped")
+    add_block(session, title="Actual work block", target_date=target, start_time=time(10, 30), end_time=time(11, 30))
+
+    conflicts = detect_schedule_conflicts(session, start_date=target, end_date=target)
+
+    assert not any(conflict.conflict_type == "overlap" for conflict in conflicts)
 
 
 def test_detecting_overbooked_day(session: Session) -> None:

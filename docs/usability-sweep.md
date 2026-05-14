@@ -890,3 +890,12 @@ Changes applied:
 Validation:
 - `.venv/bin/pytest tests/test_tasks.py tests/test_calendar_integration.py -q` from `backend/`
 - `npm run test:states && npm run test:planner` from `frontend/`
+
+## Follow-Up Sweep Notes - Inactive Blocks Stop Blocking Time
+
+Changes applied:
+- Schedule placement and conflict detection now ignore inactive TimeBlocks with statuses `cancelled`, `skipped`, `completed`, or `archived`.
+- This prevents old hidden/skipped calendar blocks from still occupying time and causing confusing "already taken" errors later.
+
+Validation:
+- `.venv/bin/pytest tests/test_scheduling.py -q` from `backend/`
