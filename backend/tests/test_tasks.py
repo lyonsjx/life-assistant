@@ -8,7 +8,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
 from app.main import app, build_schedule_week, generate_week_schedule, seed_default_schedule_data, update_time_block
-from app.models import ReviewItem, ScheduleConflict, ScheduleTemplate, TimeBlock, TimeBlockUpdate
+from app.models import LiftingWorkout, ReviewItem, ScheduleConflict, ScheduleRequest, ScheduleTemplate, TimeBlock, TimeBlockUpdate
 
 
 @pytest.fixture
@@ -307,6 +307,40 @@ def test_schedule_week_read_reconciles_stale_sleep_blocks() -> None:
         build_schedule_week(session, date(2026, 5, 4))
 
         session.refresh(sunday_sleep)
+        assert sunday_sleep.start_time == time(4, 0)
+        assert sunday_sleep.end_time == time(11, 30)
+        assert sunday_sleep.estimated_minutes == 450
+
+
+def test_schedule_week_read_reconciles_anchor_generated_sleep_blocks() -> None:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        session.add(
+            TimeBlock(
+                title="Sleep",
+                category="sleep",
+                day_of_week=6,
+                date=date(2026, 5, 10),
+                start_time=time(0, 0),
+                end_time=time(9, 30),
+                estimated_minutes=570,
+                priority="high",
+                rigidity="fixed",
+                recurrence="weekly",
+                status="scheduled",
+                source_type="schedule_template",
+            )
+        )
+        session.commit()
+
+        build_schedule_week(session, date(2026, 5, 4))
+
+        sunday_sleep = session.exec(select(TimeBlock).where(TimeBlock.title == "Sleep", TimeBlock.category == "sleep")).one()
         assert sunday_sleep.start_time == time(4, 0)
         assert sunday_sleep.end_time == time(11, 30)
         assert sunday_sleep.estimated_minutes == 450
@@ -749,6 +783,43 @@ def test_seed_reconciles_legacy_sleep_blocks_without_template_source() -> None:
         assert sunday_sleep.start_time == time(4, 0)
         assert sunday_sleep.end_time == time(11, 30)
         assert sunday_sleep.estimated_minutes == 450
+
+
+def test_generate_week_preserves_and_schedules_fitness_workouts() -> None:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        seed_default_schedule_data(session)
+        session.add(
+            LiftingWorkout(
+                title="Upper B",
+                planned_date=date(2026, 5, 15),
+                planned_duration_minutes=60,
+                focus="upper",
+                status="planned",
+            )
+        )
+        session.commit()
+
+        generate_week_schedule(session, date(2026, 5, 11))
+
+        request = session.exec(select(ScheduleRequest).where(ScheduleRequest.source_module == "fitness", ScheduleRequest.title == "Upper B")).one()
+        assert request.status == "scheduled"
+        assert request.generated_time_block_id is not None
+        block = session.get(TimeBlock, request.generated_time_block_id)
+        assert block is not None
+        assert block.category == "fitness"
+        assert block.date == date(2026, 5, 15)
+
+        generate_week_schedule(session, date(2026, 5, 11))
+
+        preserved = session.get(TimeBlock, request.generated_time_block_id)
+        assert preserved is not None
+        assert preserved.status == "scheduled"
 
 
 def test_finance_crud_and_dashboard_flow(client: TestClient) -> None:

@@ -10,8 +10,9 @@ from sqlmodel import Session, SQLModel, create_engine
 
 from app.database import get_session
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
+from app.models import Reminder
 from app.reminders.rules import seed_default_reminder_rules
-from app.reminders.service import get_reminder_settings
+from app.reminders.service import get_reminder_settings, get_today_reminders
 from app.scheduling.seed import seed_default_scheduling_data
 
 
@@ -86,6 +87,42 @@ def test_triggering_due_reminder_and_no_duplicate_events(client: TestClient) -> 
     assert second.status_code == 200
     assert any(item["id"] == reminder["id"] and item["status"] == "triggered" for item in first.json())
     assert len([event for event in events if event["reminder_id"] == reminder["id"] and event["event_type"] == "triggered"]) == 1
+
+
+def test_today_reminders_does_not_include_old_triggered_reminders() -> None:
+    test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(test_engine)
+    target = date(2026, 5, 14)
+    with Session(test_engine) as session:
+        session.add_all(
+            [
+                Reminder(
+                    title="Old triggered reminder",
+                    source_module="core",
+                    source_object_type="manual",
+                    source_object_id=1,
+                    trigger_at=datetime(2026, 5, 12, 10, 0, tzinfo=timezone.utc),
+                    due_at=datetime(2026, 5, 12, 12, 0, tzinfo=timezone.utc),
+                    status="triggered",
+                    triggered_at=datetime(2026, 5, 12, 10, 0, tzinfo=timezone.utc),
+                ),
+                Reminder(
+                    title="Today triggered reminder",
+                    source_module="core",
+                    source_object_type="manual",
+                    source_object_id=2,
+                    trigger_at=datetime(2026, 5, 14, 9, 0, tzinfo=timezone.utc),
+                    due_at=datetime(2026, 5, 14, 12, 0, tzinfo=timezone.utc),
+                    status="triggered",
+                    triggered_at=datetime(2026, 5, 14, 9, 0, tzinfo=timezone.utc),
+                ),
+            ]
+        )
+        session.commit()
+
+        reminders = get_today_reminders(session, target)
+
+        assert [reminder.title for reminder in reminders] == ["Today triggered reminder"]
 
 
 def test_snoozing_dismissing_and_completing_reminder(client: TestClient) -> None:

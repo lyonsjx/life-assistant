@@ -238,6 +238,7 @@ def conflicts_from_json(value: str) -> list[str]:
 
 NORMAL_SLEEP_DAYS = {0, 1, 2, 3}  # Monday-Thursday mornings.
 LATE_SLEEP_DAYS = {4, 5, 6}  # Friday-Sunday mornings after work nights.
+SLEEP_CATEGORIES = {"rest", "sleep"}
 
 
 def default_sleep_window_for_day(day_of_week: int) -> tuple[time, time, int, time, time]:
@@ -256,7 +257,7 @@ def reconcile_default_sleep_templates(session: Session) -> int:
         sleep_templates = session.exec(
             select(ScheduleTemplate).where(
                 ScheduleTemplate.title == "Sleep",
-                ScheduleTemplate.category == "rest",
+                ScheduleTemplate.category.in_(SLEEP_CATEGORIES),
                 ScheduleTemplate.day_of_week == day,
                 ScheduleTemplate.status == "active",
             )
@@ -309,7 +310,7 @@ def reconcile_default_sleep_time_blocks(session: Session) -> int:
     ).all()
     for block in blocks:
         sleep_start, sleep_end, sleep_minutes, routine_start, routine_end = default_sleep_window_for_day(block.date.weekday())
-        if block.title == "Sleep" and block.category == "rest" and (block.start_time, block.end_time) in sleep_windows:
+        if block.title == "Sleep" and block.category in SLEEP_CATEGORIES and (block.start_time, block.end_time) in sleep_windows:
             block.day_of_week = block.date.weekday()
             block.start_time = sleep_start
             block.end_time = sleep_end
@@ -985,7 +986,7 @@ def generate_week_schedule(session: Session, requested_week_start: date) -> Sche
                 TimeBlock.date >= week_start,
                 TimeBlock.date <= week_end,
                 TimeBlock.status.notin_(INACTIVE_TIME_BLOCK_STATUSES),
-                TimeBlock.source_type == "google_calendar",
+                (TimeBlock.source_type == "google_calendar") | (TimeBlock.source_schedule_request_id != None),  # noqa: E711
             )
         ).all()
     )
@@ -996,7 +997,7 @@ def generate_week_schedule(session: Session, requested_week_start: date) -> Sche
     session.flush()
 
     for block in session.exec(select(TimeBlock).where(TimeBlock.date >= week_start, TimeBlock.date <= week_end)).all():
-        if block.source_type == "google_calendar":
+        if block.source_type == "google_calendar" or block.source_schedule_request_id is not None:
             continue
         session.delete(block)
     for daily_plan in session.exec(select(DailyPlan).where(DailyPlan.date >= week_start, DailyPlan.date <= week_end)).all():
@@ -1199,6 +1200,21 @@ def generate_week_schedule(session: Session, requested_week_start: date) -> Sche
     for blocks in blocks_by_date.values():
         for block in blocks:
             create_time_block_reminders(session, block)
+    try:
+        from .fitness.scheduling_hooks import create_next_week_fitness_requests
+        from .scheduling.planner_engine import process_pending_requests
+
+        created_fitness_requests = create_next_week_fitness_requests(session, week_start=week_start)
+        if created_fitness_requests:
+            process_pending_requests(session, start_date=week_start, end_date=week_end)
+    except Exception as exc:  # pragma: no cover - defensive guard; generation should still return the rest of the plan.
+        record_system_log(
+            session,
+            level="warning",
+            module="fitness",
+            message="Fitness workouts could not be scheduled during weekly generation",
+            details={"error": str(exc), "week_start": week_start.isoformat()},
+        )
     return build_schedule_week(session, week_start)
 
 

@@ -346,7 +346,7 @@ def get_today_reminders(session: Session, target_date: date | None = None) -> li
                 Reminder.status.in_(["pending", "triggered", "snoozed"]),
                 ((Reminder.trigger_at >= start) & (Reminder.trigger_at <= end))
                 | ((Reminder.due_at >= start) & (Reminder.due_at <= end))
-                | (Reminder.status == "triggered"),
+                | ((Reminder.triggered_at >= start) & (Reminder.triggered_at <= end)),
             )
             .order_by(Reminder.trigger_at, Reminder.due_at, Reminder.priority.desc())
         ).all()

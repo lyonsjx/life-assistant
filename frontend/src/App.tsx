@@ -63,6 +63,7 @@ import type {
   ModuleSetting,
   NewHabit,
   NewTask,
+  Reminder,
   ReviewItem,
   ScheduleWeek,
   SystemLog,
@@ -142,6 +143,8 @@ const priorityClass: Record<string, string> = {
   medium: "bg-amber-50 text-amber-700 ring-amber-200",
   high: "bg-rose-50 text-rose-700 ring-rose-200",
 };
+
+const technicalReviewModules = new Set(["deployment", "system", "calendar", "reminders", "backup", "backups", "settings", "insights"]);
 
 function formatDate(value: string | null) {
   if (!value) {
@@ -438,8 +441,30 @@ function AppContent() {
 
   const nextTodayBlock = activeTodayBlocks[0] ?? null;
   const criticalSystemIssueCount = todayDashboard?.system_health_summary.open_critical_review_items ?? 0;
-  const importantReviewCount = todayDashboard?.review_queue_summary?.important_open ?? 0;
-  const criticalReviewCount = todayDashboard?.review_queue_summary?.critical_open ?? 0;
+  const peopleFacingReviewItems = useMemo(
+    () => (todayDashboard?.open_review_items ?? []).filter((item) => !technicalReviewModules.has(item.source_module.toLowerCase())),
+    [todayDashboard],
+  );
+  const visibleReminderNudges = useMemo(() => {
+    const byId = new Map<number, Reminder>();
+    for (const reminder of todayDashboard?.reminders_today ?? []) {
+      if (reminder.status === "snoozed") continue;
+      byId.set(reminder.id, reminder);
+    }
+    for (const reminder of todayDashboard?.overdue_reminders ?? []) {
+      if (reminder.status === "snoozed" || byId.has(reminder.id)) continue;
+      byId.set(reminder.id, reminder);
+    }
+    return Array.from(byId.values()).slice(0, 4);
+  }, [todayDashboard]);
+  const totalReminderNudges = useMemo(() => {
+    const ids = new Set<number>();
+    for (const reminder of [...(todayDashboard?.overdue_reminders ?? []), ...(todayDashboard?.reminders_today ?? [])]) {
+      if (reminder.status !== "snoozed") ids.add(reminder.id);
+    }
+    return ids.size;
+  }, [todayDashboard]);
+  const tuckedAwayReminderCount = Math.max(0, totalReminderNudges - visibleReminderNudges.length);
 
   const upcomingBlocks = useMemo(() => {
     const blocks = scheduleWeek?.days.flatMap((day) => day.time_blocks) ?? [];
@@ -1177,20 +1202,14 @@ function AppContent() {
                   </p>
                 </div>
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
-                  <p className="text-xs font-semibold uppercase text-stone-500">Needs review</p>
-                  <p className="mt-1 font-semibold text-slate-950">{todayDashboard?.open_review_items.length ?? 0} open</p>
-                  <p className="mt-1 text-xs text-stone-500">
-                    {todayDashboard?.review_queue_summary
-                      ? criticalReviewCount || importantReviewCount
-                        ? `${criticalReviewCount} critical, ${importantReviewCount} important`
-                        : "No critical or important items."
-                      : "No review summary loaded."}
-                  </p>
+                  <p className="text-xs font-semibold uppercase text-stone-500">For later</p>
+                  <p className="mt-1 font-semibold text-slate-950">{peopleFacingReviewItems.length ? `${peopleFacingReviewItems.length} review item${peopleFacingReviewItems.length === 1 ? "" : "s"}` : "Nothing pressing"}</p>
+                  <p className="mt-1 text-xs text-stone-500">System diagnostics stay tucked away unless you open them.</p>
                 </div>
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
                   <p className="text-xs font-semibold uppercase text-stone-500">Reminders</p>
-                  <p className="mt-1 font-semibold text-slate-950">{todayDashboard?.reminders_today.length ?? 0} today</p>
-                  <p className="mt-1 text-xs text-stone-500">{todayDashboard?.overdue_reminders.length ?? 0} overdue</p>
+                  <p className="mt-1 font-semibold text-slate-950">{visibleReminderNudges.length ? `${visibleReminderNudges.length} next` : "Quiet for now"}</p>
+                  <p className="mt-1 text-xs text-stone-500">{tuckedAwayReminderCount ? `${tuckedAwayReminderCount} more in Reminders` : "No reminder pileup here."}</p>
                 </div>
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
                   <p className="text-xs font-semibold uppercase text-stone-500">Top signal</p>
@@ -1424,22 +1443,18 @@ function AppContent() {
               <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
                 <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <h2 className="text-xl font-semibold">Needs Review</h2>
-                    <p className="mt-1 text-sm text-stone-500">
-                      {todayDashboard?.review_queue_summary
-                        ? `${todayDashboard.review_queue_summary.critical_open} critical • ${todayDashboard.review_queue_summary.important_open} important • ${todayDashboard.review_queue_summary.snoozed_count} snoozed`
-                        : "Review Queue summary"}
-                    </p>
+                    <h2 className="text-xl font-semibold">Review Later</h2>
+                    <p className="mt-1 text-sm text-stone-500">Personal triage only. Deployment, sync, and system diagnostics live in System.</p>
                   </div>
                   <button type="button" className="w-fit rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => navigate("review")}>
                     Open Review Queue
                   </button>
                 </div>
-                {!todayDashboard?.open_review_items.length ? (
-                  <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">Review queue is clear.</p>
+                {!peopleFacingReviewItems.length ? (
+                  <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">Nothing you need to triage from here right now.</p>
                 ) : (
                   <div className="grid gap-3">
-                    {todayDashboard.open_review_items.slice(0, 5).map((item) => (
+                    {peopleFacingReviewItems.slice(0, 3).map((item) => (
                       <article key={item.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
                         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                           <div>
@@ -1453,6 +1468,7 @@ function AppContent() {
                         </div>
                       </article>
                     ))}
+                    {peopleFacingReviewItems.length > 3 ? <p className="text-sm text-stone-500">{peopleFacingReviewItems.length - 3} more review items are waiting in the Review Queue.</p> : null}
                   </div>
                 )}
               </section>
@@ -1461,63 +1477,34 @@ function AppContent() {
             <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
               <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h2 className="text-xl font-semibold">Reminders</h2>
-                  <p className="mt-1 text-sm text-stone-500">
-                    {(todayDashboard?.reminders_today.length ?? 0)} due today • {(todayDashboard?.overdue_reminders.length ?? 0)} overdue • {(todayDashboard?.snoozed_reminders.length ?? 0)} snoozed
-                  </p>
+                  <h2 className="text-xl font-semibold">Next Nudges</h2>
+                  <p className="mt-1 text-sm text-stone-500">Only the next few reminders are shown here so Today stays usable.</p>
                 </div>
                 <button type="button" className="w-fit rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => navigate("reminders")}>
                   Open Reminders
                 </button>
               </div>
-              <div className="grid gap-4 lg:grid-cols-3">
-                <div>
-                  <h3 className="mb-2 text-sm font-semibold text-slate-700">Due today</h3>
-                  {!todayDashboard?.reminders_today.length ? (
-                    <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-6 text-center text-sm text-stone-600">No reminders due today.</p>
-                  ) : (
-                    <div className="grid gap-3">
-                      {todayDashboard.reminders_today.slice(0, 5).map((reminder) => (
-                        <article key={reminder.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
-                          <p className="font-semibold text-slate-950">{reminder.title}</p>
-                          <p className="mt-1 text-sm text-stone-600">{reminder.source_module} - {reminder.priority}</p>
-                          <p className="mt-1 text-xs text-stone-500">{reminder.trigger_at ? formatDateTime(reminder.trigger_at) : "No trigger time"}</p>
-                        </article>
-                      ))}
-                    </div>
-                  )}
+              {!visibleReminderNudges.length ? (
+                <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-6 text-center text-sm text-stone-600">No immediate reminders. Nice.</p>
+              ) : (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {visibleReminderNudges.map((reminder) => (
+                    <article key={reminder.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                      <p className="font-semibold text-slate-950">{reminder.title}</p>
+                      <p className="mt-1 text-sm text-stone-600">{reminder.source_module} - {reminder.priority}</p>
+                      <p className="mt-1 text-xs text-stone-500">{reminder.trigger_at ? formatDateTime(reminder.trigger_at) : reminder.due_at ? `Due ${formatDateTime(reminder.due_at)}` : "No trigger time"}</p>
+                    </article>
+                  ))}
                 </div>
-                <div>
-                  <h3 className="mb-2 text-sm font-semibold text-slate-700">Overdue</h3>
-                  {!todayDashboard?.overdue_reminders.length ? (
-                    <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-6 text-center text-sm text-stone-600">Nothing overdue.</p>
-                  ) : (
-                    <div className="grid gap-3">
-                      {todayDashboard.overdue_reminders.slice(0, 5).map((reminder) => (
-                        <article key={reminder.id} className="rounded-lg border border-rose-100 bg-rose-50 p-3">
-                          <p className="font-semibold text-rose-950">{reminder.title}</p>
-                          <p className="mt-1 text-sm text-rose-700">{reminder.due_at ? formatDateTime(reminder.due_at) : "Past due"}</p>
-                        </article>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <h3 className="mb-2 text-sm font-semibold text-slate-700">Snoozed</h3>
-                  {!todayDashboard?.snoozed_reminders.length ? (
-                    <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-6 text-center text-sm text-stone-600">Nothing snoozed.</p>
-                  ) : (
-                    <div className="grid gap-3">
-                      {todayDashboard.snoozed_reminders.slice(0, 5).map((reminder) => (
-                        <article key={reminder.id} className="rounded-lg border border-amber-100 bg-amber-50 p-3">
-                          <p className="font-semibold text-amber-950">{reminder.title}</p>
-                          <p className="mt-1 text-sm text-amber-700">Until {reminder.snoozed_until ? formatDateTime(reminder.snoozed_until) : "later"}</p>
-                        </article>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
+              )}
+              <details className="mt-4 rounded-lg border border-stone-200 bg-stone-50 p-3">
+                <summary className="cursor-pointer text-sm font-semibold text-slate-700">
+                  Reminder count details
+                </summary>
+                <p className="mt-2 text-sm text-stone-600">
+                  {(todayDashboard?.reminders_today.length ?? 0)} scheduled for today, {(todayDashboard?.overdue_reminders.length ?? 0)} overdue, {(todayDashboard?.snoozed_reminders.length ?? 0)} snoozed. Use the Reminders page for batch cleanup instead of letting Today become a wall of alerts.
+                </p>
+              </details>
             </section>
 
             <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-7">
@@ -1556,9 +1543,9 @@ function AppContent() {
                 </p>
               </div>
               <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
-                <p className="text-sm text-stone-500">System</p>
-                <p className="mt-1 text-2xl font-semibold">{criticalSystemIssueCount}</p>
-                <p className="mt-1 text-xs text-stone-500">{criticalSystemIssueCount ? "critical item" : "no critical items"}</p>
+                <p className="text-sm text-stone-500">Diagnostics</p>
+                <p className="mt-1 text-2xl font-semibold">{criticalSystemIssueCount ? "Review" : "Quiet"}</p>
+                <p className="mt-1 text-xs text-stone-500">{criticalSystemIssueCount ? "technical item tucked below" : "no critical diagnostics"}</p>
               </div>
             </section>
 
@@ -1600,7 +1587,7 @@ function AppContent() {
               )}
             </section>
 
-            <details className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm" open={criticalSystemIssueCount > 0}>
+            <details className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
               <summary className="cursor-pointer list-none">
                 <div>
                   <h2 className="text-xl font-semibold">System Signals</h2>
