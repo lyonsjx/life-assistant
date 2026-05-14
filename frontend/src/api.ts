@@ -890,8 +890,11 @@ export function cancelSchedulingRequest(requestId: number): Promise<ScheduleRequ
   return request<ScheduleRequest>(`/scheduling/requests/${requestId}/cancel`, { method: "POST" });
 }
 
-export function processPendingScheduleRequests(): Promise<SchedulingProcessResult> {
-  return request<SchedulingProcessResult>("/scheduling/requests/process-pending", { method: "POST" });
+export function processPendingScheduleRequests(params?: { start_date?: string; end_date?: string }): Promise<SchedulingProcessResult> {
+  const query = new URLSearchParams();
+  if (params?.start_date) query.set("start_date", params.start_date);
+  if (params?.end_date) query.set("end_date", params.end_date);
+  return request<SchedulingProcessResult>(`/scheduling/requests/process-pending${query.size ? `?${query}` : ""}`, { method: "POST" });
 }
 
 export function generateSchedulingWeek(payload: ScheduleGenerateRequest): Promise<SchedulingProcessResult> {

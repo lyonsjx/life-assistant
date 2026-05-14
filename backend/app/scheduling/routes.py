@@ -103,8 +103,12 @@ def generate_week(request: ScheduleGenerateRequest | None = None, session: Sessi
 
 
 @router.post("/requests/process-pending", response_model=SchedulingProcessResult)
-def process_requests(session: Session = Depends(get_session)) -> SchedulingProcessResult:
-    return process_pending_requests(session)
+def process_requests(
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    session: Session = Depends(get_session),
+) -> SchedulingProcessResult:
+    return process_pending_requests(session, start_date=start_date, end_date=end_date)
 
 
 @router.get("/conflicts", response_model=list[ScheduleConflictRead])
@@ -206,4 +210,3 @@ def delete_load_limit(limit_id: int, session: Session = Depends(get_session)) ->
     session.delete(limit)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-

@@ -986,7 +986,12 @@ def generate_week_schedule(session: Session, requested_week_start: date) -> Sche
                 TimeBlock.date >= week_start,
                 TimeBlock.date <= week_end,
                 TimeBlock.status.notin_(INACTIVE_TIME_BLOCK_STATUSES),
-                (TimeBlock.source_type == "google_calendar") | (TimeBlock.source_schedule_request_id != None),  # noqa: E711
+                (
+                    (TimeBlock.source_type == "google_calendar")
+                    | (TimeBlock.source_schedule_request_id != None)  # noqa: E711
+                    | (TimeBlock.google_calendar_event_id != None)  # noqa: E711
+                    | (TimeBlock.sync_to_google_calendar == True)  # noqa: E712
+                ),
             )
         ).all()
     )
@@ -997,7 +1002,7 @@ def generate_week_schedule(session: Session, requested_week_start: date) -> Sche
     session.flush()
 
     for block in session.exec(select(TimeBlock).where(TimeBlock.date >= week_start, TimeBlock.date <= week_end)).all():
-        if block.source_type == "google_calendar" or block.source_schedule_request_id is not None:
+        if block.source_type == "google_calendar" or block.source_schedule_request_id is not None or block.google_calendar_event_id is not None or block.sync_to_google_calendar:
             continue
         session.delete(block)
     for daily_plan in session.exec(select(DailyPlan).where(DailyPlan.date >= week_start, DailyPlan.date <= week_end)).all():

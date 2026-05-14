@@ -73,6 +73,12 @@ function formatDate(value: string | null) {
   return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(`${value}T00:00:00`));
 }
 
+function addDaysKey(value: string, days: number) {
+  const date = new Date(`${value}T00:00:00`);
+  date.setDate(date.getDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
 export default function SchedulingPanel({ weekStart, onScheduleChanged }: { weekStart: string; onScheduleChanged: () => Promise<void> }) {
   const [requests, setRequests] = useState<ScheduleRequest[]>([]);
   const [conflicts, setConflicts] = useState<ScheduleConflict[]>([]);
@@ -181,7 +187,7 @@ export default function SchedulingPanel({ weekStart, onScheduleChanged }: { week
               type="button"
               className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:bg-stone-400"
               disabled={isWorking}
-              onClick={() => void runAction(() => processPendingScheduleRequests(), true)}
+              onClick={() => void runAction(() => processPendingScheduleRequests({ start_date: weekStart, end_date: addDaysKey(weekStart, 6) }), true)}
             >
               {isWorking ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
               Place requests

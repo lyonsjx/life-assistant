@@ -8,6 +8,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.models import AuditLog, ReviewItem, ScheduleConflict, ScheduleRequestCreate, TimeBlock, utc_now
+from app.main import generate_week_schedule
 from app.scheduling.conflict_detection import detect_schedule_conflicts, resolve_conflict
 from app.scheduling import planner_engine
 from app.scheduling.planner_engine import process_pending_requests
@@ -112,6 +113,38 @@ def test_planner_engine_avoids_overlap(session: Session) -> None:
     block = session.get(TimeBlock, request.generated_time_block_id)
     assert block is not None
     assert block.start_time >= time(14, 0)
+
+
+def test_generate_week_preserves_google_synced_blocks_without_request_link(session: Session) -> None:
+    target = date(2026, 5, 12)
+    block = TimeBlock(
+        title="Upper A",
+        category="fitness",
+        source_type="RunningWorkout",
+        source_id=123,
+        date=target,
+        day_of_week=target.weekday(),
+        start_time=time(18, 0),
+        end_time=time(19, 0),
+        estimated_minutes=60,
+        priority="high",
+        rigidity="anchored",
+        recurrence="none",
+        status="scheduled",
+        sync_to_google_calendar=True,
+        google_sync_status="synced",
+        google_calendar_event_id="google-event-123",
+    )
+    session.add(block)
+    session.commit()
+    session.refresh(block)
+
+    week = generate_week_schedule(session, target)
+    preserved = session.get(TimeBlock, block.id)
+    week_blocks = [time_block for day in week.days for time_block in day.time_blocks]
+
+    assert preserved is not None
+    assert any(time_block.id == block.id for time_block in week_blocks)
 
 
 def test_planner_engine_ignores_inactive_time_blocks_when_scheduling(session: Session) -> None:

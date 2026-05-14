@@ -365,7 +365,10 @@ export default function PlannerCalendarPage({
     setCalendarMessage(null);
     setCalendarConstraint(null);
     try {
-      await processPendingScheduleRequests();
+      await processPendingScheduleRequests({
+        start_date: rangeStart ? formatDateKey(rangeStart) : currentWeekStart,
+        end_date: rangeEndKey(rangeEnd),
+      });
       await Promise.all([loadVisibleRange(), loadPlannerDrawers(), onRefreshSchedule()]);
       setCalendarMessage("The Planner placed the requests it could fit.");
     } catch (caught) {

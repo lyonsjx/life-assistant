@@ -265,3 +265,28 @@ def test_google_calendar_sync_eligibility_for_fitness_time_blocks(client: TestCl
 
     assert blocks
     assert blocks[0]["sync_to_google_calendar"] is True
+
+
+def test_process_pending_can_place_future_fitness_workout_in_requested_range(client: TestClient) -> None:
+    target = date.today() + timedelta(days=21)
+    run = client.post(
+        "/fitness/running/workouts",
+        json={
+            "title": "Future Quality Run",
+            "workout_type": "tempo",
+            "planned_date": target.isoformat(),
+            "planned_distance": 5,
+            "planned_distance_unit": "mi",
+            "planned_duration_minutes": 50,
+            "planned_intensity": "hard",
+            "status": "planned",
+        },
+    ).json()
+
+    client.post(f"/fitness/running/workouts/{run['id']}/request-schedule")
+    response = client.post(f"/scheduling/requests/process-pending?start_date={target.isoformat()}&end_date={target.isoformat()}")
+
+    assert response.status_code == 200
+    week = client.get(f"/schedule/week?week_start={target.isoformat()}").json()
+    blocks = [block for day in week["days"] for block in day["time_blocks"]]
+    assert any(block["title"] == "Future Quality Run" and block["category"] == "fitness" for block in blocks)
