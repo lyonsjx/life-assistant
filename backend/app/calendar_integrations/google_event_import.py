@@ -15,6 +15,7 @@ from .import_filters import google_busy_event_allowed_by_import_filters, retire_
 
 
 DEFAULT_TIMEZONE = "America/Toronto"
+HIDDEN_GOOGLE_EVENT_MESSAGE = "Google event is hidden in Life Assistant."
 
 
 def _to_local(value: datetime, timezone_name: str = DEFAULT_TIMEZONE) -> datetime:
@@ -56,6 +57,15 @@ def _existing_imported_blocks(session: Session, busy_event: GoogleBusyEvent) -> 
         if block is not None and block.id is not None:
             blocks[block.id] = block
     return sorted(blocks.values(), key=lambda item: (item.date, item.start_time, item.id or 0))
+
+
+def _event_hidden_by_user(blocks: list[TimeBlock]) -> bool:
+    visible_or_restorable = [
+        block
+        for block in blocks
+        if not (block.status in {"cancelled", "skipped"} and block.google_sync_status == "hidden")
+    ]
+    return bool(blocks) and not visible_or_restorable
 
 
 def _raw_event_hash(busy_event: GoogleBusyEvent) -> str | None:
@@ -215,6 +225,8 @@ def busy_event_to_time_blocks(
     end = _to_local(busy_event.end_time, timezone_name)
     segments = _busy_event_segments(busy_event, start, end)
     existing_blocks = _existing_imported_blocks(session, busy_event)
+    if _event_hidden_by_user(existing_blocks):
+        raise ValueError(HIDDEN_GOOGLE_EVENT_MESSAGE)
     now = utc_now()
     blocks: list[TimeBlock] = []
     for index, segment in enumerate(segments):
@@ -330,6 +342,8 @@ def import_all_busy_events_as_time_blocks(session: Session) -> GooglePlannerImpo
             blocks = busy_event_to_time_blocks(session, busy_event)
         except ValueError as exc:
             result.skipped += 1
+            if str(exc) == HIDDEN_GOOGLE_EVENT_MESSAGE:
+                continue
             if existing_count:
                 result.updated += retire_busy_event_for_filter(session, busy_event)
                 session.commit()

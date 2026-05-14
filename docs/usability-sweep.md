@@ -866,3 +866,16 @@ Validation:
 - `.venv/bin/pytest tests/test_calendar_integration.py tests/test_tasks.py -q` from `backend/`
 - `npm run build` from `frontend/`
 - `.venv/bin/pytest tests/test_tasks.py tests/test_scheduling.py -q` from `backend/`
+
+## Follow-Up Sweep Notes - Hidden Calendar Blocks and Today Flow
+
+Changes applied:
+- Imported Google Calendar blocks now act like external calendar commitments in the UI, not chores. Today shows a `Hide` action instead of `Complete`/`Skip` for imported Google blocks.
+- Planner block details now show `Hide from Planner` and `Calendar import settings` for imported Google blocks. It no longer offers `Complete`, `Skip`, `Sync to Google`, or `Remove Google event` for external imported events.
+- Hiding an imported Google block marks it as `hidden`, and later Google imports do not resurrect it. This keeps stale/private external blocks from reappearing after the user removes them from Life Assistant.
+- Backend/network errors now use calmer user-facing copy; technical API/CORS details remain available in backend-status details instead of appearing as the primary page message.
+- Today Quick Capture is collapsed by default, and on mobile the schedule appears before the Daily Check-In form. This keeps the landing page centered on the user's day instead of utility forms.
+
+Validation:
+- `.venv/bin/pytest tests/test_calendar_integration.py tests/test_tasks.py -q` from `backend/`
+- `npm run test:planner && npm run build` from `frontend/`

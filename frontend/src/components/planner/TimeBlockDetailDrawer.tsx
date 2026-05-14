@@ -25,11 +25,13 @@ export function TimeBlockDetailDrawer({
   onDeleteGoogleEvent: (block: TimeBlock) => Promise<void>;
   onNavigate: (view: string) => void;
 }) {
+  const isImportedGoogleBlock = block.source_type === "google_calendar";
+
   return (
     <aside className="fixed inset-y-0 right-0 z-40 w-full max-w-md overflow-y-auto border-l border-stone-200 bg-white p-5 shadow-2xl">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-cyan-700">TimeBlock</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-cyan-700">{isImportedGoogleBlock ? "Google Calendar block" : "TimeBlock"}</p>
           <h2 className="mt-1 text-2xl font-semibold text-slate-950">{block.title}</h2>
           <p className="mt-1 text-sm text-stone-600">{formatDate(block.date)} · {formatTimeRange(block)}</p>
         </div>
@@ -68,27 +70,40 @@ export function TimeBlockDetailDrawer({
       ) : null}
 
       <div className="mt-5 grid gap-2 sm:grid-cols-2">
-        <Button variant="primary" onClick={onEdit}>Edit</Button>
-        <Button variant="success" icon={<CheckCircle2 className="h-4 w-4" aria-hidden="true" />} onClick={() => void onBlockStatus(block, "completed")}>
-          Complete
-        </Button>
-        <Button icon={<SkipForward className="h-4 w-4" aria-hidden="true" />} onClick={() => void onBlockStatus(block, "skipped")}>
-          Skip
-        </Button>
-        <Button icon={<RefreshCw className="h-4 w-4" aria-hidden="true" />} onClick={() => void onSyncTimeBlock(block)}>
-          Sync to Google
-        </Button>
-        <Button onClick={() => void onBlockSyncToggle(block, !block.sync_to_google_calendar)}>
-          {block.sync_to_google_calendar ? "Disable Google sync" : "Enable Google sync"}
-        </Button>
-        {block.google_calendar_event_id ? (
+        {isImportedGoogleBlock ? (
+          <>
+            <Button variant="primary" onClick={() => void onBlockStatus(block, "cancelled")}>
+              Hide from Planner
+            </Button>
+            <Button onClick={() => onNavigate("calendar")}>
+              Calendar import settings
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="primary" onClick={onEdit}>Edit</Button>
+            <Button variant="success" icon={<CheckCircle2 className="h-4 w-4" aria-hidden="true" />} onClick={() => void onBlockStatus(block, "completed")}>
+              Complete
+            </Button>
+            <Button icon={<SkipForward className="h-4 w-4" aria-hidden="true" />} onClick={() => void onBlockStatus(block, "skipped")}>
+              Skip
+            </Button>
+            <Button icon={<RefreshCw className="h-4 w-4" aria-hidden="true" />} onClick={() => void onSyncTimeBlock(block)}>
+              Sync to Google
+            </Button>
+            <Button onClick={() => void onBlockSyncToggle(block, !block.sync_to_google_calendar)}>
+              {block.sync_to_google_calendar ? "Disable Google sync" : "Enable Google sync"}
+            </Button>
+          </>
+        )}
+        {block.google_calendar_event_id && block.sync_to_google_calendar ? (
           <Button variant="destructive" icon={<Trash2 className="h-4 w-4" aria-hidden="true" />} onClick={() => void onDeleteGoogleEvent(block)}>
             Remove Google event
           </Button>
         ) : null}
       </div>
 
-      {block.source_type ? (
+      {block.source_type && !isImportedGoogleBlock ? (
         <Button className="mt-3 w-full" icon={<ExternalLink className="h-4 w-4" aria-hidden="true" />} onClick={() => onNavigate(block.source_type ?? "planner")}>
           Open Source
         </Button>

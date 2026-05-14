@@ -1070,6 +1070,30 @@ def test_all_busy_events_import_to_planner_is_idempotent(session: Session) -> No
     assert blocks[0].title == "External appointment"
 
 
+def test_hidden_google_calendar_block_is_not_reimported(session: Session) -> None:
+    fake_client = FakeGoogleCalendarClient(events_payload=google_event_payload(event_id="hide-me"))
+    import_google_busy_events(session, start=date(2026, 5, 11), end=date(2026, 5, 12), client=fake_client)
+    first = import_all_busy_events_as_time_blocks(session)
+    assert first.imported == 1
+
+    block = session.exec(select(TimeBlock).where(TimeBlock.google_calendar_event_id == "hide-me")).one()
+    block.status = "cancelled"
+    block.google_sync_status = "hidden"
+    block.google_sync_error = "Hidden by user in Life Assistant"
+    session.add(block)
+    session.commit()
+
+    second = import_all_busy_events_as_time_blocks(session)
+
+    session.refresh(block)
+    assert second.skipped == 1
+    assert second.imported == 0
+    assert second.updated == 0
+    assert second.errors == []
+    assert block.status == "cancelled"
+    assert block.google_sync_status == "hidden"
+
+
 def test_life_assistant_google_calendar_event_cannot_import_back_to_planner(session: Session) -> None:
     busy_event = GoogleBusyEvent(
         google_calendar_id="life-calendar",

@@ -496,6 +496,8 @@ def test_status_only_skip_allows_existing_overlapping_time_block() -> None:
         updated = update_time_block(block.id or 0, TimeBlockUpdate(status="skipped"), session)
 
         assert updated.status == "skipped"
+        assert updated.google_sync_status == "hidden"
+        assert updated.google_sync_error == "Hidden by user in Life Assistant"
 
 
 def test_seed_reconciles_existing_default_sleep_time_blocks() -> None:

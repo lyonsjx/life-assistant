@@ -1358,6 +1358,14 @@ def update_time_block(
     if "sync_to_google_calendar" in update_data and not db_block.sync_to_google_calendar:
         db_block.google_sync_status = "disabled"
         db_block.google_sync_error = None
+    if (
+        db_block.source_type == "google_calendar"
+        and "status" in update_data
+        and db_block.status in {"cancelled", "skipped"}
+        and update_data.get("google_sync_status") is None
+    ):
+        db_block.google_sync_status = "hidden"
+        db_block.google_sync_error = "Hidden by user in Life Assistant"
 
     db_block.updated_at = utc_now()
     if db_block.status in {"completed", "skipped"}:
