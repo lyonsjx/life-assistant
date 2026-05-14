@@ -45,9 +45,12 @@ export function friendlyErrorMessage(caught: unknown, fallback = "That action di
     return "That action took too long and the screen stopped waiting. Refresh the data before trying it again.";
   }
 
+  if (lower.includes("backend health check is reachable")) {
+    return "The backend is online, but that request did not finish. Refresh this page or retry the action.";
+  }
+
   if (
     lower.includes("could not reach the backend") ||
-    lower.includes("backend health check is reachable") ||
     lower.includes("failed to fetch") ||
     lower.includes("networkerror") ||
     lower.includes("cors_allowed_origins") ||
@@ -67,7 +70,6 @@ export function isBackendReachabilityMessage(message: string) {
   const lower = message.toLowerCase();
   return (
     lower.includes("could not reach the backend") ||
-    lower.includes("backend health check is reachable") ||
     lower.includes("cannot reach the backend") ||
     lower.includes("cors_allowed_origins") ||
     lower.includes("vite_api_base_url")

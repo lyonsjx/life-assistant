@@ -73,6 +73,11 @@ May 14 continuation validation:
 - Restored previously filtered Planner blocks when a Google Calendar import filter is disabled again.
 - Corrected Calendar Settings copy so it no longer claims filters only affect future pulls.
 - Added clearer overlap details from backend scheduling endpoints, including the conflicting block's time window.
+- Reduced false backend-unavailable noise:
+  - floating backend status now waits for repeated failed health/API reachability signals before showing,
+  - long-running request timeouts no longer get classified as backend outages,
+  - technical CORS/API URL details are hidden behind an explicit details toggle in page-level notices.
+- Improved recipe import timeout guidance so slow import requests tell the user to refresh the import run/status instead of implying the whole backend is down.
 
 ## Cross-App Findings
 

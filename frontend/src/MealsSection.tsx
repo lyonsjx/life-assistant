@@ -215,7 +215,7 @@ function readableError(caught: unknown, fallback: string) {
 
 function isBackendReachabilityMessage(message: string) {
   const lower = message.toLowerCase();
-  return lower.includes("could not reach the backend") || lower.includes("cannot reach the backend") || lower.includes("cannot run until the backend is reachable") || lower.includes("backend health check is reachable");
+  return lower.includes("could not reach the backend") || lower.includes("cannot reach the backend") || lower.includes("cannot run until the backend is reachable");
 }
 
 function siteStepProgress(active: "create" | "discover" | "load" | "done" | "failed"): ImportStep[] {
@@ -2980,7 +2980,10 @@ function importProgressTips(progress: ImportProgress) {
     return ["Open the recipe or import review below to check what was saved."];
   }
 
-  if (isBackendReachabilityMessage(progress.detail) || lower.includes("timed out")) {
+  if (lower.includes("timed out") || lower.includes("request did not finish")) {
+    return ["Refresh the import run/status before retrying; the backend may have saved partial progress.", "For large recipe catalogues, use preview batches and import the ready recipes first."];
+  }
+  if (isBackendReachabilityMessage(progress.detail)) {
     return ["Use the Retry button or refresh after checking the backend status.", "For large recipe sites, try a smaller manual Max pages batch first."];
   }
   if (lower.includes("restricted") || lower.includes("blocked") || lower.includes("login")) {

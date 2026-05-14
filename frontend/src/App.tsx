@@ -2655,9 +2655,14 @@ function ActionNotice({
   compact?: boolean;
   onOpenPlanner?: () => void;
 }) {
+  const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
   const lower = message.toLowerCase();
   const canRecoverInPlanner = lower.includes("time is already taken") || lower.includes("already taken by");
   const isBackendIssue = lower.includes("backend") || lower.includes("api url") || lower.includes("cannot reach");
+  const hasTechnicalBackendDetail = isBackendIssue && (lower.includes("api url") || lower.includes("cors_allowed_origins") || lower.includes("vite_api_base_url"));
+  const displayMessage = hasTechnicalBackendDetail
+    ? "The app could not complete that API request. Your page can stay open; retry once, then open System if it keeps happening."
+    : message;
   const title = canRecoverInPlanner
     ? "Time conflict"
     : isBackendIssue
@@ -2677,9 +2682,21 @@ function ActionNotice({
         <AlertTriangle className={`mt-0.5 h-4 w-4 shrink-0 ${iconClass}`} aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <p className="font-semibold">{title}</p>
-          <p className="mt-1 text-sm leading-6">{message}</p>
+          <p className="mt-1 text-sm leading-6">{displayMessage}</p>
           {canRecoverInPlanner ? <p className="mt-1 text-sm leading-6">Open Planner to move one of the blocks, or create a flexible Schedule Request so the Planner can find another slot.</p> : null}
           {isBackendIssue ? <p className="mt-1 text-sm leading-6">This usually means the frontend loaded but the API request could not complete. Retry once, then check System if it keeps happening.</p> : null}
+          {hasTechnicalBackendDetail ? (
+            <div className="mt-2">
+              <button
+                type="button"
+                className="text-xs font-semibold underline-offset-2 hover:underline"
+                onClick={() => setShowTechnicalDetails((current) => !current)}
+              >
+                {showTechnicalDetails ? "Hide technical details" : "Show technical details"}
+              </button>
+              {showTechnicalDetails ? <p className="mt-2 rounded-md border border-stone-200 bg-white/70 px-3 py-2 text-xs leading-5 text-stone-700">{message}</p> : null}
+            </div>
+          ) : null}
           <div className="mt-2 flex flex-wrap gap-2">
             {canRecoverInPlanner && onOpenPlanner ? (
               <button

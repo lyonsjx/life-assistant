@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, RefreshCw, WifiOff, X } from "lucide-react";
 
 import { getApiBaseUrl, getApiConfigurationIssue, getMobileHealthSummary } from "./api";
@@ -17,6 +17,7 @@ export function OfflineBanner() {
   const [isChecking, setIsChecking] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [configurationError, setConfigurationError] = useState<string | null>(() => getApiConfigurationIssue());
+  const failedHealthChecksRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -36,13 +37,22 @@ export function OfflineBanner() {
         const next = await getMobileHealthSummary();
         if (cancelled) return;
         setSummary(next);
+        failedHealthChecksRef.current = 0;
         setBackendReachable(true);
       } catch (caught) {
         if (cancelled) return;
         const message = caught instanceof Error ? caught.message : "";
         const nextIssue = getApiConfigurationIssue();
         setConfigurationError(nextIssue || null);
-        setBackendReachable(!nextIssue && !message.includes("could not reach the backend"));
+        if (nextIssue) {
+          failedHealthChecksRef.current = 0;
+          setBackendReachable(false);
+        } else if (message.includes("could not reach the backend")) {
+          failedHealthChecksRef.current += 1;
+          setBackendReachable(failedHealthChecksRef.current < 2);
+        } else {
+          setBackendReachable(true);
+        }
       } finally {
         if (!cancelled) {
           setLastCheckedAt(new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
@@ -60,7 +70,15 @@ export function OfflineBanner() {
     }
     function handleApiStatus(event: Event) {
       const detail = (event as CustomEvent<{ backendReachable?: boolean; configurationError?: string | null }>).detail;
-      if (typeof detail?.backendReachable === "boolean") setBackendReachable(detail.backendReachable);
+      if (typeof detail?.backendReachable === "boolean") {
+        if (detail.backendReachable) {
+          failedHealthChecksRef.current = 0;
+          setBackendReachable(true);
+        } else {
+          failedHealthChecksRef.current += 1;
+          setBackendReachable(failedHealthChecksRef.current < 2);
+        }
+      }
       if ("configurationError" in (detail ?? {})) setConfigurationError(detail.configurationError || null);
     }
 
@@ -118,6 +136,7 @@ export function OfflineBanner() {
               getMobileHealthSummary()
                 .then((next) => {
                   setSummary(next);
+                  failedHealthChecksRef.current = 0;
                   setBackendReachable(true);
                   setLastCheckedAt(new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
                 })
@@ -125,7 +144,15 @@ export function OfflineBanner() {
                   const message = caught instanceof Error ? caught.message : "";
                   const nextIssue = getApiConfigurationIssue();
                   setConfigurationError(nextIssue || null);
-                  setBackendReachable(!nextIssue && !message.includes("could not reach the backend"));
+                  if (nextIssue) {
+                    failedHealthChecksRef.current = 0;
+                    setBackendReachable(false);
+                  } else if (message.includes("could not reach the backend")) {
+                    failedHealthChecksRef.current += 1;
+                    setBackendReachable(failedHealthChecksRef.current < 2);
+                  } else {
+                    setBackendReachable(true);
+                  }
                   setLastCheckedAt(new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
                 })
                 .finally(() => setIsChecking(false));
