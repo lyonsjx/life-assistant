@@ -78,6 +78,8 @@ May 14 continuation validation:
   - long-running request timeouts no longer get classified as backend outages,
   - technical CORS/API URL details are hidden behind an explicit details toggle in page-level notices.
 - Improved recipe import timeout guidance so slow import requests tell the user to refresh the import run/status instead of implying the whole backend is down.
+- Reduced Today-page clutter by consolidating due/overdue/snoozed reminder cards into one Reminders section.
+- Renamed Today's always-visible `System Check` to `System Signals` and collapsed it by default unless there are failed imports/syncs or open critical system alerts.
 
 ## Cross-App Findings
 

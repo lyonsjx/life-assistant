@@ -1385,55 +1385,66 @@ function AppContent() {
               </section>
             </section>
 
-            <section className="grid gap-6 lg:grid-cols-3">
-              <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-                <h2 className="mb-4 text-xl font-semibold">Due Now</h2>
-                {!todayDashboard?.reminders_today.length ? (
-                  <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">No reminders due today.</p>
-                ) : (
-                  <div className="grid gap-3">
-                    {todayDashboard.reminders_today.slice(0, 5).map((reminder) => (
-                      <article key={reminder.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
-                        <p className="font-semibold text-slate-950">{reminder.title}</p>
-                        <p className="mt-1 text-sm text-stone-600">{reminder.source_module} - {reminder.priority}</p>
-                        <p className="mt-1 text-xs text-stone-500">{reminder.trigger_at ? formatDateTime(reminder.trigger_at) : "No trigger time"}</p>
-                      </article>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-                <h2 className="mb-4 text-xl font-semibold">Overdue Reminders</h2>
-                {!todayDashboard?.overdue_reminders.length ? (
-                  <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">No overdue reminders.</p>
-                ) : (
-                  <div className="grid gap-3">
-                    {todayDashboard.overdue_reminders.slice(0, 5).map((reminder) => (
-                      <article key={reminder.id} className="rounded-lg border border-rose-100 bg-rose-50 p-3">
-                        <p className="font-semibold text-rose-950">{reminder.title}</p>
-                        <p className="mt-1 text-sm text-rose-700">{reminder.due_at ? formatDateTime(reminder.due_at) : "Past due"}</p>
-                      </article>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-                <h2 className="mb-4 text-xl font-semibold">Snoozed</h2>
-                {!todayDashboard?.snoozed_reminders.length ? (
-                  <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">Nothing snoozed.</p>
-                ) : (
-                  <div className="grid gap-3">
-                    {todayDashboard.snoozed_reminders.slice(0, 5).map((reminder) => (
-                      <article key={reminder.id} className="rounded-lg border border-amber-100 bg-amber-50 p-3">
-                        <p className="font-semibold text-amber-950">{reminder.title}</p>
-                        <p className="mt-1 text-sm text-amber-700">Until {reminder.snoozed_until ? formatDateTime(reminder.snoozed_until) : "later"}</p>
-                      </article>
-                    ))}
-                  </div>
-                )}
-              </section>
+            <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+              <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-xl font-semibold">Reminders</h2>
+                  <p className="mt-1 text-sm text-stone-500">
+                    {(todayDashboard?.reminders_today.length ?? 0)} due today • {(todayDashboard?.overdue_reminders.length ?? 0)} overdue • {(todayDashboard?.snoozed_reminders.length ?? 0)} snoozed
+                  </p>
+                </div>
+                <button type="button" className="w-fit rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => navigate("reminders")}>
+                  Open Reminders
+                </button>
+              </div>
+              <div className="grid gap-4 lg:grid-cols-3">
+                <div>
+                  <h3 className="mb-2 text-sm font-semibold text-slate-700">Due today</h3>
+                  {!todayDashboard?.reminders_today.length ? (
+                    <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-6 text-center text-sm text-stone-600">No reminders due today.</p>
+                  ) : (
+                    <div className="grid gap-3">
+                      {todayDashboard.reminders_today.slice(0, 5).map((reminder) => (
+                        <article key={reminder.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                          <p className="font-semibold text-slate-950">{reminder.title}</p>
+                          <p className="mt-1 text-sm text-stone-600">{reminder.source_module} - {reminder.priority}</p>
+                          <p className="mt-1 text-xs text-stone-500">{reminder.trigger_at ? formatDateTime(reminder.trigger_at) : "No trigger time"}</p>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <h3 className="mb-2 text-sm font-semibold text-slate-700">Overdue</h3>
+                  {!todayDashboard?.overdue_reminders.length ? (
+                    <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-6 text-center text-sm text-stone-600">Nothing overdue.</p>
+                  ) : (
+                    <div className="grid gap-3">
+                      {todayDashboard.overdue_reminders.slice(0, 5).map((reminder) => (
+                        <article key={reminder.id} className="rounded-lg border border-rose-100 bg-rose-50 p-3">
+                          <p className="font-semibold text-rose-950">{reminder.title}</p>
+                          <p className="mt-1 text-sm text-rose-700">{reminder.due_at ? formatDateTime(reminder.due_at) : "Past due"}</p>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <h3 className="mb-2 text-sm font-semibold text-slate-700">Snoozed</h3>
+                  {!todayDashboard?.snoozed_reminders.length ? (
+                    <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-6 text-center text-sm text-stone-600">Nothing snoozed.</p>
+                  ) : (
+                    <div className="grid gap-3">
+                      {todayDashboard.snoozed_reminders.slice(0, 5).map((reminder) => (
+                        <article key={reminder.id} className="rounded-lg border border-amber-100 bg-amber-50 p-3">
+                          <p className="font-semibold text-amber-950">{reminder.title}</p>
+                          <p className="mt-1 text-sm text-amber-700">Until {reminder.snoozed_until ? formatDateTime(reminder.snoozed_until) : "later"}</p>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </section>
 
             <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-7">
@@ -1515,20 +1526,31 @@ function AppContent() {
               )}
             </section>
 
-            <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-              <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <details className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm" open={Boolean(failedImportOrSyncLogs.length || todayDashboard?.system_health_summary.open_critical_review_items)}>
+              <summary className="cursor-pointer list-none">
                 <div>
-                  <h2 className="text-xl font-semibold">System Check</h2>
-                  <p className="mt-1 text-sm text-stone-500">Review items, suggested actions, and schedule signals</p>
+                  <h2 className="text-xl font-semibold">System Signals</h2>
+                  <p className="mt-1 text-sm text-stone-500">
+                    {failedImportOrSyncLogs.length || todayDashboard?.system_health_summary.open_critical_review_items
+                      ? "Open because something may need attention."
+                      : "Quiet by default. Open this when you want diagnostics."}
+                  </p>
                 </div>
-                <button
-                  type="button"
-                  className="inline-flex min-h-10 items-center justify-center rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
-                  onClick={() => navigate("system")}
-                >
-                  Open System
-                </button>
-              </div>
+              </summary>
+              <div className="mt-5">
+                <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h3 className="text-lg font-semibold">Diagnostics</h3>
+                    <p className="mt-1 text-sm text-stone-500">Review items, suggested actions, and schedule signals</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="inline-flex min-h-10 items-center justify-center rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
+                    onClick={() => navigate("system")}
+                  >
+                    Open System
+                  </button>
+                </div>
 
               <div className="grid gap-4 lg:grid-cols-4">
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-4">
@@ -1577,7 +1599,8 @@ function AppContent() {
                   </div>
                 </div>
               </div>
-            </section>
+              </div>
+            </details>
 
             <form onSubmit={handleDailyCloseoutSubmit} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
               <div className="mb-5">
