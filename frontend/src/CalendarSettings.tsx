@@ -318,6 +318,21 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
     });
     return imported;
   }, [syncLog]);
+  const calendarFilterOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const event of busyEvents) {
+      if (event.calendar_name) names.add(event.calendar_name);
+    }
+    for (const result of [busyImportResult, plannerImportResult]) {
+      result?.calendars.forEach((calendar) => {
+        if (calendar.calendar_name) names.add(calendar.calendar_name);
+      });
+    }
+    importFilters.forEach((filter) => {
+      if (filter.calendar_name) names.add(filter.calendar_name);
+    });
+    return Array.from(names).sort((a, b) => a.localeCompare(b)).slice(0, 12);
+  }, [busyEvents, busyImportResult, plannerImportResult, importFilters]);
 
   return (
     <section className="grid gap-6">
@@ -411,8 +426,16 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
               value={filterCalendarName}
               onChange={(event) => setFilterCalendarName(event.target.value)}
               placeholder="City Pool Schedule"
+              list="google-calendar-filter-options"
               disabled={isSaving}
             />
+            {calendarFilterOptions.length ? (
+              <datalist id="google-calendar-filter-options">
+                {calendarFilterOptions.map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+            ) : null}
             <span className="text-xs font-normal text-stone-500">Use the exact Google calendar name shown in the import summary.</span>
           </label>
           <label className="grid gap-1 text-sm font-semibold text-slate-700">
@@ -435,6 +458,22 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
             Add Filter
           </button>
         </div>
+        {calendarFilterOptions.length ? (
+          <div className="mt-3 flex flex-wrap gap-2 text-xs">
+            <span className="py-1 font-semibold text-stone-600">Known calendars:</span>
+            {calendarFilterOptions.slice(0, 6).map((name) => (
+              <button
+                key={name}
+                type="button"
+                className="rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 font-semibold text-slate-700 hover:border-cyan-600 hover:text-cyan-800"
+                onClick={() => setFilterCalendarName(name)}
+                disabled={isSaving}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        ) : null}
         {importFilters.length ? (
           <div className="mt-4 grid gap-2">
             {importFilters.map((importFilter) => (

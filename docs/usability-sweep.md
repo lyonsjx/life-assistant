@@ -833,3 +833,12 @@ Changes applied:
 
 Validation:
 - `.venv/bin/pytest tests/test_scheduling.py -q` from `backend/`
+
+## Follow-Up Sweep Notes - Calendar Filter Usability
+
+Changes applied:
+- Calendar import filters now show known Google calendar names from recent busy/import results.
+- The calendar name input has autocomplete options and clickable known-calendar chips, so exact filter names are easier to enter.
+
+Validation:
+- `npm run build` from `frontend/`
