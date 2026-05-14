@@ -11,7 +11,7 @@ from ..core.system_log import record_system_log
 from ..models import CalendarSyncMapping, GoogleBusyEvent, GooglePlannerImportResult, TimeBlock, TimeBlockRead, utc_now
 from .event_mapping import remote_event_hash
 from .google_sync import get_google_integration
-from .import_filters import google_busy_event_allowed_by_import_filters
+from .import_filters import google_busy_event_allowed_by_import_filters, retire_busy_event_for_filter
 
 
 DEFAULT_TIMEZONE = "America/Toronto"
@@ -330,6 +330,9 @@ def import_all_busy_events_as_time_blocks(session: Session) -> GooglePlannerImpo
             blocks = busy_event_to_time_blocks(session, busy_event)
         except ValueError as exc:
             result.skipped += 1
+            if existing_count:
+                result.updated += retire_busy_event_for_filter(session, busy_event)
+                session.commit()
             result.errors.append(f"{busy_event.summary or busy_event.google_event_id}: {exc}")
             continue
         except Exception as exc:

@@ -522,6 +522,50 @@ def test_existing_private_google_placeholder_block_is_cancelled(session: Session
     assert block.google_sync_status == "filtered"
 
 
+def test_planner_import_skips_and_retires_existing_private_google_placeholder(session: Session) -> None:
+    busy_event = GoogleBusyEvent(
+        google_calendar_id="school-calendar",
+        google_event_id="school-private-import-all",
+        calendar_name="james.lyons@torontomu.ca",
+        summary="Private event: james.lyons@torontomu.ca",
+        status="confirmed",
+        start_time=datetime(2026, 5, 11, 9, 0),
+        end_time=datetime(2026, 5, 11, 10, 0),
+    )
+    session.add(busy_event)
+    session.commit()
+    session.refresh(busy_event)
+    block = TimeBlock(
+        title="Private event: james.lyons@torontomu.ca",
+        category="calendar",
+        date=date(2026, 5, 11),
+        day_of_week=0,
+        start_time=time(9, 0),
+        end_time=time(10, 0),
+        estimated_minutes=60,
+        priority="medium",
+        rigidity="fixed",
+        recurrence="none",
+        status="scheduled",
+        source_type="google_calendar",
+        source_id=busy_event.id,
+        google_sync_status="imported",
+        google_calendar_event_id=busy_event.google_event_id,
+    )
+    session.add(block)
+    session.commit()
+
+    result = import_all_busy_events_as_time_blocks(session)
+
+    session.refresh(busy_event)
+    session.refresh(block)
+    assert result.skipped == 1
+    assert result.updated == 1
+    assert busy_event.status == "filtered"
+    assert block.status == "cancelled"
+    assert block.google_sync_status == "filtered"
+
+
 def test_transparent_real_world_event_imports_to_planner(session: Session) -> None:
     fake_client = FakeGoogleCalendarClient(
         events_payload={

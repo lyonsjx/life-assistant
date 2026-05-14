@@ -767,3 +767,15 @@ Changes applied:
 
 Remaining friction:
 - Import row editing remains dense. A future pass should use a detail drawer for row review so account/category/currency decisions are easier to see.
+
+## Follow-Up Sweep Notes - Google Calendar Import Cleanup
+
+Changes applied:
+- Planner-side Google import now retires existing imported Planner blocks when an event is later skipped because it is private, filtered, cancelled, or otherwise not importable.
+- This prevents stale imported blocks like old school `Private event` placeholders from lingering after the source calendar event changes or import rules exclude it.
+
+Validation:
+- `backend/.venv/bin/pytest tests/test_calendar_integration.py -q`
+
+Remaining friction:
+- The Google import result panel still lists every skipped item inline. For noisy calendars, a grouped "why skipped" summary would be easier to scan.
