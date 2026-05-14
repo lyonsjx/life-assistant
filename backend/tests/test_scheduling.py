@@ -9,6 +9,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.models import AuditLog, ReviewItem, ScheduleConflict, ScheduleRequestCreate, TimeBlock, utc_now
 from app.scheduling.conflict_detection import detect_schedule_conflicts, resolve_conflict
+from app.scheduling import planner_engine
 from app.scheduling.planner_engine import process_pending_requests
 from app.scheduling.schedule_requests import convert_request_to_time_block, create_finance_review_request, create_schedule_request
 from app.scheduling.seed import seed_default_scheduling_data
@@ -161,6 +162,43 @@ def test_respecting_category_load_limits(session: Session) -> None:
     session.refresh(request)
     assert request.status == "pending"
     assert result.conflicts
+
+
+def test_process_pending_turns_overlap_write_failure_into_conflict(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = date(2026, 5, 11)
+    request = create_schedule_request(
+        session,
+        ScheduleRequestCreate(
+            title="Moveable task",
+            source_module="planner",
+            requested_category="admin",
+            estimated_minutes=30,
+            earliest_date=target,
+            latest_date=target,
+            priority="high",
+        ),
+    )
+
+    def fail_conversion(*args, **kwargs):  # type: ignore[no-untyped-def]
+        raise ValueError("Requested time overlaps with Work shift (09:00-10:00)")
+
+    monkeypatch.setattr(planner_engine, "convert_request_to_time_block", fail_conversion)
+
+    result = process_pending_requests(session, start_date=target, end_date=target)
+
+    session.refresh(request)
+    assert request.status == "pending"
+    assert result.scheduled_requests == []
+    assert any("Work shift" in conflict.description for conflict in result.conflicts)
+    review = session.exec(
+        select(ReviewItem).where(
+            ReviewItem.source_module == "scheduling",
+            ReviewItem.source_object_type == "schedule_request",
+            ReviewItem.source_object_id == request.id,
+            ReviewItem.status == "open",
+        )
+    ).first()
+    assert review is not None
 
 
 def test_creating_review_item_for_critical_conflict(session: Session) -> None:

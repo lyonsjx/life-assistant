@@ -144,7 +144,8 @@ def schedule_request_if_possible(session: Session, request: ScheduleRequest, *, 
     return None
 
 
-def create_unscheduled_conflict(session: Session, request: ScheduleRequest) -> ScheduleConflict:
+def create_unscheduled_conflict(session: Session, request: ScheduleRequest, *, reason: str | None = None) -> ScheduleConflict:
+    description = reason or "No valid open slot was found within the request's allowed dates and load limits."
     conflict = create_or_keep_conflict(
         session,
         ScheduleConflictCreate(
@@ -152,7 +153,7 @@ def create_unscheduled_conflict(session: Session, request: ScheduleRequest) -> S
             conflict_type="unscheduled_required_item" if request.rigidity in {"fixed", "anchored"} else "other",
             severity="critical" if request.rigidity in {"fixed", "anchored"} or request.priority == "high" else "warning",
             title=f"Could not schedule: {request.title}",
-            description="No valid open slot was found within the request's allowed dates and load limits.",
+            description=description,
             source_module=request.source_module,
             source_object_type=request.source_object_type or "schedule_request",
             source_object_id=request.source_object_id,
@@ -165,7 +166,7 @@ def create_unscheduled_conflict(session: Session, request: ScheduleRequest) -> S
         source_object_type="schedule_request",
         source_object_id=request.id,
         title=f"Scheduling failed: {request.title}",
-        description="Planner could not find a valid slot for this request.",
+        description=f"Planner could not place this request. {description}",
         severity="important" if conflict.severity == "critical" else "warning",
         action_url="/planner/requests",
     )
@@ -174,7 +175,7 @@ def create_unscheduled_conflict(session: Session, request: ScheduleRequest) -> S
         level="warning",
         module="scheduling",
         message="Schedule request could not be placed",
-        details={"request_id": request.id, "title": request.title},
+        details={"request_id": request.id, "title": request.title, "reason": reason},
     )
     return conflict
 
@@ -213,7 +214,11 @@ def process_pending_requests(
     conflicts: list[ScheduleConflict] = []
 
     for request in pending_requests(session, start_date=start_date, end_date=end_date):
-        block = schedule_request_if_possible(session, request, start_date=start_date, end_date=end_date)
+        try:
+            block = schedule_request_if_possible(session, request, start_date=start_date, end_date=end_date)
+        except ValueError as exc:
+            conflicts.append(create_unscheduled_conflict(session, request, reason=str(exc)))
+            continue
         if block is None:
             conflicts.append(create_unscheduled_conflict(session, request))
         else:

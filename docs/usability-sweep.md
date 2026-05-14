@@ -824,3 +824,12 @@ Changes applied:
 
 Validation:
 - `npm run build` from `frontend/`
+
+## Follow-Up Sweep Notes - Scheduling Overlap Failures
+
+Changes applied:
+- Planner processing no longer aborts the whole action when the final TimeBlock write discovers an overlap.
+- The request stays pending and the app creates a ScheduleConflict/ReviewItem with the overlap reason, so the user gets a triage item instead of a dead-end request failure.
+
+Validation:
+- `.venv/bin/pytest tests/test_scheduling.py -q` from `backend/`
