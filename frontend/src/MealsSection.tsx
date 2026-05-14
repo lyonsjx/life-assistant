@@ -1717,7 +1717,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                   key: String(entry.id),
                   title: `${compactDate(entry.date)} - ${entry.meal_slot.replace("_", " ")}`,
                   meta: `${recipeName(entry.recipe_id)} - ${entry.servings_planned} serving${entry.servings_planned === 1 ? "" : "s"} - ${entry.status}`,
-                  actionLabel: "Plan",
+                  actionLabel: "Open meal plan",
                   action: () => {
                     setView("plan");
                     if (entry.meal_plan_id) void selectPlan(entry.meal_plan_id);
@@ -1735,7 +1735,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                   key: String(recipe.id),
                   title: recipe.title,
                   meta: `${recipe.meal_type} - ${recipe.total_minutes ?? "?"} min - ${recipe.protein_grams ?? 0}g protein`,
-                  actionLabel: "Open",
+                  actionLabel: "Open recipe",
                   action: () => {
                     setView("recipes");
                     void selectRecipe(recipe.id);
@@ -1761,7 +1761,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
             <Panel title="Recipe Ideas">
               <div className="grid gap-3">
                 <button type="button" className={secondaryButtonClass} onClick={runRecipeRecommendations} disabled={isSaving}>
-                  Generate suggestions
+                  Generate recipe suggestions
                 </button>
                 <SimpleList
                   empty="No suggestions generated yet."
@@ -1772,7 +1772,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                       key: String(recommendation.id),
                       title: recipe?.title ?? `Recipe ${recommendation.recipe_id}`,
                       meta: `${Math.round(recommendation.recommendation_score)} score${reasons?.positive?.length ? ` - ${reasons.positive.slice(0, 2).join(", ")}` : ""}`,
-                      actionLabel: "Open",
+                      actionLabel: "Open recipe",
                       action: () => {
                         setView("recipes");
                         void selectRecipe(recommendation.recipe_id);
@@ -2477,7 +2477,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 key: String(run.id),
                 title: run.extracted_title ?? run.source_url,
                 meta: `${run.status} - ${run.detected_site_name ?? "unknown"}${run.error_message ? ` - ${run.error_message}` : ""}`,
-                actionLabel: "Open",
+                actionLabel: "Open import review",
                 action: () => inspectImport(run.id),
               }))}
             />
@@ -2490,7 +2490,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 key: String(run.id),
                 title: run.normalized_domain,
                 meta: `${run.status} - ${run.candidate_urls_found} candidates - ${run.recipes_imported} imported${run.error_message ? ` - ${run.error_message}` : ""}`,
-                actionLabel: "Open",
+                actionLabel: "Open site run",
                 action: () => refreshSiteImport(run.id, { showSummary: true }),
                 secondaryActionLabel: "Parse previews",
                 secondaryAction: () => parseSelectedSitePreviews(run.id),

@@ -270,6 +270,7 @@ Findings:
 - Site discovery progress said `Load candidates and previews` before previews were actually parsed, which made the workflow feel like it had skipped or failed a hidden step.
 - Changed the discovery step to `Load candidate list` and clarified that preview parsing is the next step.
 - Reworded the auto-count helper so it no longer tells the user to guess 50 or 100 pages when auto-count is enabled.
+- Replaced generic Meals list actions like `Open` / `Plan` with object-specific labels such as `Open recipe`, `Open meal plan`, `Open import review`, and `Open site run`.
 
 Recommended next fixes:
 - Add a `Refresh import run` button directly inside the progress panel for timed-out discovery/previews.
