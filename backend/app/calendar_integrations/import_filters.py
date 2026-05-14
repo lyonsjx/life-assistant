@@ -5,7 +5,7 @@ import json
 from sqlalchemy import or_
 from sqlmodel import Session, select
 
-from ..models import CalendarSyncMapping, GoogleBusyEvent, GoogleCalendarImportFilter, TimeBlock, utc_now
+from ..models import CalendarSyncMapping, GoogleBusyEvent, GoogleCalendarImportFilter, ReviewItem, ScheduleConflict, TimeBlock, utc_now
 
 
 def _normalize(value: str | None) -> str:
@@ -119,6 +119,35 @@ def _mappings_for_busy_event(session: Session, busy_event: GoogleBusyEvent) -> l
     )
 
 
+def _resolve_conflicts_for_block(session: Session, block: TimeBlock) -> None:
+    if block.id is None:
+        return
+    now = utc_now()
+    conflicts = session.exec(
+        select(ScheduleConflict).where(
+            ScheduleConflict.status == "open",
+            (ScheduleConflict.related_time_block_id == block.id)
+            | ((ScheduleConflict.source_object_type == "time_block") & (ScheduleConflict.source_object_id == block.id)),
+        )
+    ).all()
+    for conflict in conflicts:
+        conflict.status = "resolved"
+        conflict.resolved_at = now
+        session.add(conflict)
+        review = session.exec(
+            select(ReviewItem).where(
+                ReviewItem.source_module == "scheduling",
+                ReviewItem.source_object_type == "schedule_conflict",
+                ReviewItem.source_object_id == conflict.id,
+                ReviewItem.status == "open",
+            )
+        ).first()
+        if review is not None:
+            review.status = "resolved"
+            review.resolved_at = now
+            session.add(review)
+
+
 def retire_busy_event_for_filter(session: Session, busy_event: GoogleBusyEvent) -> int:
     now = utc_now()
     busy_event.status = "filtered"
@@ -134,6 +163,7 @@ def retire_busy_event_for_filter(session: Session, busy_event: GoogleBusyEvent) 
         block.google_sync_error = "Filtered by Google Calendar import filter"
         block.updated_at = now
         session.add(block)
+        _resolve_conflicts_for_block(session, block)
 
     for mapping in _mappings_for_busy_event(session, busy_event):
         mapping.status = "filtered"
@@ -210,6 +240,7 @@ def retire_unwanted_google_import_blocks(session: Session) -> dict[str, int]:
         block.google_sync_error = "Private Google Calendar placeholder events are hidden from Planner"
         block.updated_at = now
         session.add(block)
+        _resolve_conflicts_for_block(session, block)
         summary["blocks_cancelled"] += 1
 
     return summary

@@ -544,13 +544,44 @@ def test_cleanup_imported_blocks_hides_orphaned_private_placeholder(session: Ses
     session.add(block)
     session.commit()
     session.refresh(block)
+    conflict = ScheduleConflict(
+        date=block.date,
+        conflict_type="overlap",
+        severity="warning",
+        title="Private event overlaps with work",
+        description="A stale private calendar placeholder overlaps with a planned block.",
+        source_module="scheduling",
+        source_object_type="time_block",
+        source_object_id=block.id,
+        related_time_block_id=block.id,
+        status="open",
+    )
+    session.add(conflict)
+    session.commit()
+    session.refresh(conflict)
+    review = ReviewItem(
+        source_module="scheduling",
+        source_object_type="schedule_conflict",
+        source_object_id=conflict.id,
+        title=conflict.title,
+        description=conflict.description,
+        severity="warning",
+        status="open",
+    )
+    session.add(review)
+    session.commit()
+    session.refresh(review)
 
     summary = cleanup_google_calendar_imported_blocks(session)
 
     session.refresh(block)
+    session.refresh(conflict)
+    session.refresh(review)
     assert summary["blocks_cancelled"] == 1
     assert block.status == "cancelled"
     assert block.google_sync_status == "filtered"
+    assert conflict.status == "resolved"
+    assert review.status == "resolved"
 
 
 def test_planner_import_skips_and_retires_existing_private_google_placeholder(session: Session) -> None:

@@ -82,6 +82,7 @@ def add_time_block(
 def test_today_dashboard_returns_time_blocks_and_review_items(client: TestClient, session: Session) -> None:
     target = date(2026, 5, 11)
     add_time_block(session, title="Morning planning", target_date=target)
+    add_time_block(session, title="Already hidden", target_date=target, start=time(11, 0), end=time(12, 0), status="skipped")
     session.add(
         ReviewItem(
             source_module="finance",
@@ -98,6 +99,7 @@ def test_today_dashboard_returns_time_blocks_and_review_items(client: TestClient
     payload = response.json()
     assert payload["date"] == "2026-05-11"
     assert payload["today_time_blocks"][0]["title"] == "Morning planning"
+    assert all(block["title"] != "Already hidden" for block in payload["today_time_blocks"])
     assert payload["open_review_items"][0]["title"] == "Import needs review"
 
 

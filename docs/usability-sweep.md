@@ -789,6 +789,16 @@ Changes applied:
 Validation:
 - `npm run build` from `frontend/`
 
+## Follow-Up Sweep Notes - Calendar Cleanup Also Cleans Review Noise
+
+Changes applied:
+- Calendar cleanup now resolves open ScheduleConflicts and linked ReviewItems for imported Google blocks it hides.
+- Today dashboard data now excludes inactive TimeBlocks directly in the backend, instead of relying only on frontend filtering.
+
+Validation:
+- `.venv/bin/pytest tests/test_calendar_integration.py tests/test_dashboard.py tests/test_scheduling.py -q` from `backend/`
+- `npm run build` from `frontend/`
+
 Remaining friction:
 - Busy-cache import calendar summaries still show only the first per-calendar error. A later pass could add the same grouped message treatment inside each calendar row.
 
