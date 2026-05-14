@@ -2984,7 +2984,7 @@ function importProgressTips(progress: ImportProgress) {
     return ["Refresh the import run/status before retrying; the backend may have saved partial progress.", "For large recipe catalogues, use preview batches and import the ready recipes first."];
   }
   if (isBackendReachabilityMessage(progress.detail)) {
-    return ["Use the Retry button or refresh after checking the backend status.", "For large recipe sites, try a smaller manual Max pages batch first."];
+    return ["Refresh the import runs list once before trying again.", "For large recipe sites, switch auto-count off and try a smaller manual Max pages batch first."];
   }
   if (lower.includes("restricted") || lower.includes("blocked") || lower.includes("login")) {
     return ["This site is not accessible to the normal importer. The app will not bypass login, paywalls, CAPTCHAs, or bot protections.", "Try a site with public schema.org Recipe metadata, or import individual recipes from another source."];

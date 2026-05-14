@@ -600,22 +600,29 @@ function CalendarImportSummaries({ calendars }: { calendars: GooglePlannerImport
             {calendar.access_role ? ` - ${calendar.access_role}` : ""}
             {calendar.hidden ? " - hidden" : ""}
           </p>
-          {calendar.errors.length ? <p className="mt-1 text-rose-700">{calendar.errors[0]}</p> : null}
+          {calendar.errors.length ? (
+            <details className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-950">
+              <summary className="cursor-pointer font-semibold">
+                {calendar.errors.length} calendar notice{calendar.errors.length === 1 ? "" : "s"}
+              </summary>
+              <GroupedCalendarMessages messages={calendar.errors} tone="warning" compact />
+            </details>
+          ) : null}
         </div>
       ))}
     </div>
   );
 }
 
-function GroupedCalendarMessages({ messages, tone }: { messages: string[]; tone: "warning" | "error" }) {
+function GroupedCalendarMessages({ messages, tone, compact = false }: { messages: string[]; tone: "warning" | "error"; compact?: boolean }) {
   const groups = groupCalendarMessages(messages);
   const toneClass = tone === "error" ? "border-rose-200 bg-rose-50 text-rose-900" : "border-amber-200 bg-amber-50 text-amber-950";
   return (
-    <div className="mt-4 grid gap-2">
+    <div className={`${compact ? "mt-2" : "mt-4"} grid gap-2`}>
       {groups.map((group) => (
-        <details key={group.reason} className={`rounded-md border px-3 py-2 text-sm ${toneClass}`}>
+        <details key={group.reason} open={!compact && groups.length === 1} className={`rounded-md border px-3 py-2 text-sm ${compact ? "bg-white/70" : toneClass}`}>
           <summary className="cursor-pointer font-semibold">
-            {group.messages.length} skipped: {group.reason}
+            {group.messages.length} notice{group.messages.length === 1 ? "" : "s"}: {group.reason}
           </summary>
           {group.labels.length ? (
             <p className="mt-2 leading-5 opacity-85">

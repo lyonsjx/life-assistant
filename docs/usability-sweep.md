@@ -814,3 +814,13 @@ Validation:
 
 Remaining friction:
 - Recurring ScheduleRequests still need a fuller design. For now, this pass only makes recurring ActionItems usable without pretending every Planner request can recur indefinitely.
+
+## Follow-Up Sweep Notes - Import Feedback Tone
+
+Changes applied:
+- Per-calendar Google import notices are now collapsed and grouped by reason inside each calendar summary row.
+- Recipe site import timeout copy now tells the user to refresh the import runs list before retrying, instead of pointing back at the backend health banner.
+- Recipe importer backend-reachability guidance no longer references a missing Retry button.
+
+Validation:
+- `npm run build` from `frontend/`

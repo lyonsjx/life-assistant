@@ -1853,7 +1853,7 @@ export function createRecipeSiteImport(payload: RecipeSiteImportCreateRequest): 
     method: "POST",
     body: JSON.stringify(payload),
     timeoutMs: 60_000,
-    timeoutMessage: "Creating the recipe site import run timed out. The backend health check will stay visible if the app cannot reach the API.",
+    timeoutMessage: "Creating the recipe site import run timed out. Refresh the import list once before retrying; the backend may have saved the run after the screen stopped waiting.",
   });
 }
 
