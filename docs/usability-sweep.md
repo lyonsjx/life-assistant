@@ -657,3 +657,13 @@ Changes applied:
 
 Remaining friction:
 - Housework schedule generation still depends on the Planner queue. A future improvement should link directly from the success notice to the new pending request.
+
+## Follow-Up Sweep Notes - Finance Import Safeguards
+
+Changes applied:
+- Finance archive cleanup now confirms that retention rules decide what gets cleaned and that transactions are not deleted.
+- Bulk excluding import rows now asks for confirmation and states that excluded rows will not become transactions.
+- Rejecting a statement import now confirms the scope of the action.
+
+Remaining friction:
+- Import row editing remains dense. A future pass should use a detail drawer for row review so account/category/currency decisions are easier to see.

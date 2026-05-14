@@ -59,7 +59,7 @@ import {
 } from "./api";
 import { FormField, fieldDescribedBy } from "./components/forms";
 import { DataCardList, DataTable, DataToolbar, PaginationControls, paginate } from "./components/data";
-import { EmptyState, ErrorState, LoadingState, RetryButton, StatusBadge } from "./components/ui";
+import { EmptyState, ErrorState, LoadingState, RetryButton, StatusBadge, useConfirmDialog } from "./components/ui";
 import ModuleInsightsPanel from "./ModuleInsightsPanel";
 import type {
   AccountImportAlias,
@@ -218,6 +218,7 @@ function asNullableNumber(value: string) {
 }
 
 export default function FinanceSection() {
+  const { confirm, confirmationDialog } = useConfirmDialog();
   const [view, setView] = useState<FinanceView>("overview");
   const [month, setMonth] = useState(currentMonth);
   const [dashboard, setDashboard] = useState<FinanceDashboardSummary | null>(null);
@@ -545,6 +546,12 @@ export default function FinanceSection() {
   }
 
   async function cleanupImports() {
+    const confirmed = await confirm({
+      title: "Clean up finance import archive?",
+      description: "Only files matching the configured archive retention rules are cleaned up. Current transactions and reviewed import rows are not deleted.",
+      confirmLabel: "Run cleanup",
+    });
+    if (!confirmed) return;
     setIsSaving(true);
     try {
       await cleanupFinanceImports();
@@ -754,6 +761,13 @@ export default function FinanceSection() {
 
   async function bulkExcludeRows() {
     if (selectedRawIds.length === 0) return;
+    const confirmed = await confirm({
+      title: "Exclude selected import rows?",
+      description: `${selectedRawIds.length} selected row${selectedRawIds.length === 1 ? "" : "s"} will be marked excluded and will not become transactions unless you review them again later.`,
+      confirmLabel: "Exclude rows",
+      destructive: true,
+    });
+    if (!confirmed) return;
     setIsSaving(true);
     try {
       await bulkExcludeImportedTransactionRows(selectedRawIds);
@@ -794,6 +808,13 @@ export default function FinanceSection() {
   }
 
   async function rejectStatementImport(statementId: number) {
+    const confirmed = await confirm({
+      title: "Reject this statement import?",
+      description: "The statement will be marked rejected. Existing account data and transactions outside this import are not deleted.",
+      confirmLabel: "Reject statement",
+      destructive: true,
+    });
+    if (!confirmed) return;
     setIsSaving(true);
     try {
       await rejectFinancialStatement(statementId);
@@ -888,6 +909,7 @@ export default function FinanceSection() {
 
   return (
     <section className="grid gap-6">
+      {confirmationDialog}
       <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
