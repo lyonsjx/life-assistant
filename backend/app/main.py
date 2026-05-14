@@ -1209,9 +1209,8 @@ def generate_week_schedule(session: Session, requested_week_start: date) -> Sche
         from .fitness.scheduling_hooks import create_next_week_fitness_requests
         from .scheduling.planner_engine import process_pending_requests
 
-        created_fitness_requests = create_next_week_fitness_requests(session, week_start=week_start)
-        if created_fitness_requests:
-            process_pending_requests(session, start_date=week_start, end_date=week_end)
+        create_next_week_fitness_requests(session, week_start=week_start)
+        process_pending_requests(session, start_date=week_start, end_date=week_end)
     except Exception as exc:  # pragma: no cover - defensive guard; generation should still return the rest of the plan.
         record_system_log(
             session,

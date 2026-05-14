@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 
 from ..core.audit_log import record_audit_log
 from ..core.review_queue import create_review_item
+from ..core.system_log import record_system_log
 from ..database import get_session
 from ..models import (
     FitnessDashboardSummary,
@@ -52,11 +53,16 @@ from ..models import (
     TimeBlock,
     utc_now,
 )
-from .metrics import recalculate_weekly_metrics, week_start_for
-from .scheduling_hooks import create_lifting_schedule_request, create_running_schedule_request
-from .seed import seed_default_fitness_data
+from ..scheduling.planner_engine import process_pending_requests
 from .garmin.routes import router as garmin_router
 from .garmin.sync import garmin_summary
+from .metrics import recalculate_weekly_metrics, week_start_for
+from .scheduling_hooks import (
+    create_lifting_schedule_request,
+    create_next_week_fitness_requests,
+    create_running_schedule_request,
+)
+from .seed import seed_default_fitness_data
 
 
 router = APIRouter(prefix="/fitness", tags=["fitness"])
@@ -88,6 +94,24 @@ def get_lift_workout_or_404(session: Session, workout_id: int) -> LiftingWorkout
     if workout is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lifting workout not found")
     return workout
+
+
+def place_fitness_requests_for_range(session: Session, *, start: date, end: date, context: str) -> None:
+    try:
+        process_pending_requests(session, start_date=start, end_date=end)
+    except Exception as exc:  # pragma: no cover - defensive guard for user-facing fitness flows.
+        record_system_log(
+            session,
+            level="warning",
+            module="fitness",
+            message="Fitness workout could not be placed on Planner",
+            details={
+                "context": context,
+                "error": str(exc),
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+            },
+        )
 
 
 def get_template_or_404(session: Session, template_id: int) -> LiftingWorkoutTemplate:
@@ -310,7 +334,32 @@ def generate_default_hybrid_plan(request: FitnessDefaultHybridPlanRequest | None
         )
     session.commit()
     session.refresh(plan)
-    record_audit_log(session, actor="system", module="fitness", action="generate_default_hybrid_plan", object_type="fitness_plan", object_id=plan.id, after=plan.model_dump())
+    try:
+        create_next_week_fitness_requests(session, week_start=start)
+        place_fitness_requests_for_range(
+            session,
+            start=start,
+            end=start + timedelta(days=6),
+            context="generate_default_hybrid_plan",
+        )
+        session.refresh(plan)
+    except Exception as exc:  # pragma: no cover - the plan should still be usable if placement creates conflicts.
+        record_system_log(
+            session,
+            level="warning",
+            module="fitness",
+            message="Default hybrid plan was created, but Planner placement did not finish",
+            details={"error": str(exc), "week_start": start.isoformat()},
+        )
+    record_audit_log(
+        session,
+        actor="system",
+        module="fitness",
+        action="generate_default_hybrid_plan",
+        object_type="fitness_plan",
+        object_id=plan.id,
+        after=plan.model_dump(),
+    )
     return plan
 
 
@@ -325,7 +374,24 @@ def create_running_workout(workout: RunningWorkoutCreate, session: Session = Dep
     session.add(db_workout)
     session.commit()
     session.refresh(db_workout)
-    record_audit_log(session, actor="user", module="fitness", action="create_running_workout", object_type="running_workout", object_id=db_workout.id, after=db_workout.model_dump())
+    if db_workout.status in {"planned", "scheduled"}:
+        create_running_schedule_request(session, db_workout)
+        place_fitness_requests_for_range(
+            session,
+            start=db_workout.planned_date,
+            end=db_workout.planned_date,
+            context="create_running_workout",
+        )
+        session.refresh(db_workout)
+    record_audit_log(
+        session,
+        actor="user",
+        module="fitness",
+        action="create_running_workout",
+        object_type="running_workout",
+        object_id=db_workout.id,
+        after=db_workout.model_dump(),
+    )
     return db_workout
 
 
@@ -342,6 +408,15 @@ def update_running_workout(workout_id: int, workout_update: RunningWorkoutUpdate
     session.add(workout)
     session.commit()
     session.refresh(workout)
+    if workout.status in {"planned", "scheduled"} and workout.planner_time_block_id is None:
+        create_running_schedule_request(session, workout)
+        place_fitness_requests_for_range(
+            session,
+            start=workout.planned_date,
+            end=workout.planned_date,
+            context="update_running_workout",
+        )
+        session.refresh(workout)
     record_audit_log(session, actor="user", module="fitness", action="update_running_workout", object_type="running_workout", object_id=workout.id, before=before, after=workout.model_dump())
     return workout
 
@@ -358,7 +433,11 @@ def delete_running_workout(workout_id: int, session: Session = Depends(get_sessi
 
 @router.post("/running/workouts/{workout_id}/request-schedule", response_model=ScheduleRequestRead)
 def request_running_schedule(workout_id: int, session: Session = Depends(get_session)) -> ScheduleRequest:
-    return create_running_schedule_request(session, get_run_workout_or_404(session, workout_id))
+    workout = get_run_workout_or_404(session, workout_id)
+    request = create_running_schedule_request(session, workout)
+    place_fitness_requests_for_range(session, start=workout.planned_date, end=workout.planned_date, context="request_running_schedule")
+    session.refresh(request)
+    return request
 
 
 @router.post("/running/workouts/{workout_id}/complete", response_model=RunningWorkoutRead)
@@ -537,7 +616,24 @@ def create_lifting_workout(workout: LiftingWorkoutCreate, session: Session = Dep
     session.add(db_workout)
     session.commit()
     session.refresh(db_workout)
-    record_audit_log(session, actor="user", module="fitness", action="create_lifting_workout", object_type="lifting_workout", object_id=db_workout.id, after=db_workout.model_dump())
+    if db_workout.status in {"planned", "scheduled"}:
+        create_lifting_schedule_request(session, db_workout)
+        place_fitness_requests_for_range(
+            session,
+            start=db_workout.planned_date,
+            end=db_workout.planned_date,
+            context="create_lifting_workout",
+        )
+        session.refresh(db_workout)
+    record_audit_log(
+        session,
+        actor="user",
+        module="fitness",
+        action="create_lifting_workout",
+        object_type="lifting_workout",
+        object_id=db_workout.id,
+        after=db_workout.model_dump(),
+    )
     return db_workout
 
 
@@ -554,6 +650,15 @@ def update_lifting_workout(workout_id: int, workout_update: LiftingWorkoutUpdate
     session.add(workout)
     session.commit()
     session.refresh(workout)
+    if workout.status in {"planned", "scheduled"} and workout.planner_time_block_id is None:
+        create_lifting_schedule_request(session, workout)
+        place_fitness_requests_for_range(
+            session,
+            start=workout.planned_date,
+            end=workout.planned_date,
+            context="update_lifting_workout",
+        )
+        session.refresh(workout)
     record_audit_log(session, actor="user", module="fitness", action="update_lifting_workout", object_type="lifting_workout", object_id=workout.id, before=before, after=workout.model_dump())
     return workout
 
@@ -570,7 +675,11 @@ def delete_lifting_workout(workout_id: int, session: Session = Depends(get_sessi
 
 @router.post("/lifting/workouts/{workout_id}/request-schedule", response_model=ScheduleRequestRead)
 def request_lifting_schedule(workout_id: int, session: Session = Depends(get_session)) -> ScheduleRequest:
-    return create_lifting_schedule_request(session, get_lift_workout_or_404(session, workout_id))
+    workout = get_lift_workout_or_404(session, workout_id)
+    request = create_lifting_schedule_request(session, workout)
+    place_fitness_requests_for_range(session, start=workout.planned_date, end=workout.planned_date, context="request_lifting_schedule")
+    session.refresh(request)
+    return request
 
 
 @router.post("/lifting/workouts/{workout_id}/complete", response_model=LiftingWorkoutRead)

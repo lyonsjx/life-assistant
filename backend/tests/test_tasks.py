@@ -7,6 +7,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
+from app.fitness.scheduling_hooks import create_lifting_schedule_request
 from app.main import app, build_schedule_week, generate_week_schedule, seed_default_schedule_data, update_time_block
 from app.models import LiftingWorkout, ReviewItem, ScheduleConflict, ScheduleRequest, ScheduleTemplate, TimeBlock, TimeBlockUpdate
 
@@ -820,6 +821,40 @@ def test_generate_week_preserves_and_schedules_fitness_workouts() -> None:
         preserved = session.get(TimeBlock, request.generated_time_block_id)
         assert preserved is not None
         assert preserved.status == "scheduled"
+
+
+def test_generate_week_places_existing_fitness_schedule_request() -> None:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        seed_default_schedule_data(session)
+        workout = LiftingWorkout(
+            title="Upper A",
+            planned_date=date(2026, 5, 13),
+            planned_duration_minutes=60,
+            focus="upper",
+            status="planned",
+        )
+        session.add(workout)
+        session.commit()
+        session.refresh(workout)
+        request = create_lifting_schedule_request(session, workout)
+
+        assert request.status == "pending"
+        assert workout.status == "scheduled"
+        assert workout.planner_time_block_id is None
+
+        generate_week_schedule(session, date(2026, 5, 11))
+
+        session.refresh(request)
+        session.refresh(workout)
+        assert request.status == "scheduled"
+        assert request.generated_time_block_id is not None
+        assert workout.planner_time_block_id == request.generated_time_block_id
 
 
 def test_finance_crud_and_dashboard_flow(client: TestClient) -> None:

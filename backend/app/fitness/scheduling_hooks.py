@@ -34,6 +34,25 @@ def create_running_schedule_request(session: Session, workout: RunningWorkout, *
         raise ValueError("Running workout must be saved before scheduling.")
     existing = _existing_request(session, source_object_type="RunningWorkout", source_object_id=workout.id)
     if existing is not None:
+        if existing.status == "scheduled" and existing.generated_time_block_id is not None:
+            block = session.get(TimeBlock, existing.generated_time_block_id)
+            if block is not None and block.status not in {"cancelled", "skipped"}:
+                workout.schedule_request_id = existing.id
+                workout.planner_time_block_id = block.id
+                workout.status = "scheduled"
+                workout.updated_at = utc_now()
+                session.add(workout)
+                session.commit()
+                return existing
+        if existing.status == "scheduled" and existing.generated_time_block_id is None:
+            existing.status = "pending"
+            existing.updated_at = utc_now()
+            session.add(existing)
+        workout.schedule_request_id = existing.id
+        workout.status = "scheduled"
+        workout.updated_at = utc_now()
+        session.add(workout)
+        session.commit()
         return existing
     request = create_schedule_request(
         session,
@@ -67,6 +86,25 @@ def create_lifting_schedule_request(session: Session, workout: LiftingWorkout, *
         raise ValueError("Lifting workout must be saved before scheduling.")
     existing = _existing_request(session, source_object_type="LiftingWorkout", source_object_id=workout.id)
     if existing is not None:
+        if existing.status == "scheduled" and existing.generated_time_block_id is not None:
+            block = session.get(TimeBlock, existing.generated_time_block_id)
+            if block is not None and block.status not in {"cancelled", "skipped"}:
+                workout.schedule_request_id = existing.id
+                workout.planner_time_block_id = block.id
+                workout.status = "scheduled"
+                workout.updated_at = utc_now()
+                session.add(workout)
+                session.commit()
+                return existing
+        if existing.status == "scheduled" and existing.generated_time_block_id is None:
+            existing.status = "pending"
+            existing.updated_at = utc_now()
+            session.add(existing)
+        workout.schedule_request_id = existing.id
+        workout.status = "scheduled"
+        workout.updated_at = utc_now()
+        session.add(workout)
+        session.commit()
         return existing
     request = create_schedule_request(
         session,
@@ -121,10 +159,24 @@ def link_generated_time_block(session: Session, request: ScheduleRequest) -> Non
 def create_next_week_fitness_requests(session: Session, *, week_start: date) -> int:
     end = week_start + timedelta(days=6)
     created = 0
-    for workout in session.exec(select(RunningWorkout).where(RunningWorkout.planned_date >= week_start, RunningWorkout.planned_date <= end, RunningWorkout.status == "planned")).all():
+    for workout in session.exec(
+        select(RunningWorkout).where(
+            RunningWorkout.planned_date >= week_start,
+            RunningWorkout.planned_date <= end,
+            RunningWorkout.status.in_(["planned", "scheduled"]),
+            RunningWorkout.planner_time_block_id == None,  # noqa: E711
+        )
+    ).all():
         create_running_schedule_request(session, workout)
         created += 1
-    for workout in session.exec(select(LiftingWorkout).where(LiftingWorkout.planned_date >= week_start, LiftingWorkout.planned_date <= end, LiftingWorkout.status == "planned")).all():
+    for workout in session.exec(
+        select(LiftingWorkout).where(
+            LiftingWorkout.planned_date >= week_start,
+            LiftingWorkout.planned_date <= end,
+            LiftingWorkout.status.in_(["planned", "scheduled"]),
+            LiftingWorkout.planner_time_block_id == None,  # noqa: E711
+        )
+    ).all():
         create_lifting_schedule_request(session, workout)
         created += 1
     return created

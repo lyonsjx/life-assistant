@@ -418,7 +418,7 @@ export default function FitnessSection() {
                 <p className="mt-1 text-sm text-stone-600">{dashboard?.active_plan?.name ?? "No active plan yet"}</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <button type="button" className={buttonClass} disabled={isSaving} onClick={() => void runAction(() => generateDefaultHybridFitnessPlan(weekStart), "Default hybrid plan generated.")}>
+                <button type="button" className={buttonClass} disabled={isSaving} onClick={() => void runAction(() => generateDefaultHybridFitnessPlan(weekStart), "Default hybrid plan generated and sent to Planner.")}>
                   <Activity className="h-4 w-4" aria-hidden="true" />
                   Generate Default Hybrid Plan
                 </button>
@@ -488,7 +488,7 @@ export default function FitnessSection() {
             title="Planned Runs"
             workouts={runs}
             type="run"
-            onSchedule={(id) => runAction(() => requestRunningWorkoutSchedule(id), "Run request saved. Open Planner and choose Place Requests when you want the app to fit it in.")}
+            onSchedule={(id) => runAction(() => requestRunningWorkoutSchedule(id), "Run sent to Planner. If it cannot fit, Planner will show the conflict.")}
             onComplete={(id) => runAction(() => completeRunningWorkout(id), "Run marked complete.")}
             onSkip={(id) => runAction(() => skipRunningWorkout(id), "Run skipped.")}
           />
@@ -529,7 +529,7 @@ export default function FitnessSection() {
             title="Planned Lifts"
             workouts={lifts}
             type="lift"
-            onSchedule={(id) => runAction(() => requestLiftingWorkoutSchedule(id), "Lift request saved. Open Planner and choose Place Requests when you want the app to fit it in.")}
+            onSchedule={(id) => runAction(() => requestLiftingWorkoutSchedule(id), "Lift sent to Planner. If it cannot fit, Planner will show the conflict.")}
             onComplete={(id) => runAction(() => completeLiftingWorkout(id), "Lift marked complete.")}
             onSkip={(id) => runAction(() => skipLiftingWorkout(id), "Lift skipped.")}
           />
@@ -817,7 +817,7 @@ function WorkoutList({ title, workouts, type, onSchedule, onComplete, onSkip }: 
     <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
       <h2 className="mb-4 text-lg font-semibold">{title}</h2>
       {!workouts.length ? (
-        <EmptyState title="No workouts yet." description="Create a workout or generate the default hybrid plan, then schedule it through Planner." className="py-5" />
+        <EmptyState title="No workouts yet." description="Create a workout or generate the default hybrid plan. Planned workouts are sent to Planner automatically." className="py-5" />
       ) : (
         <div className="grid gap-3">
           {workouts.slice(0, 12).map((workout) => (

@@ -72,9 +72,13 @@ def test_generating_default_hybrid_plan(client: TestClient) -> None:
     plan = response.json()
     runs = client.get("/fitness/running/workouts").json()
     lifts = client.get("/fitness/lifting/workouts").json()
+    week = client.get(f"/schedule/week?week_start={plan['start_date']}").json()
+    planner_workouts = [block for day in week["days"] for block in day["time_blocks"] if block["category"] == "fitness"]
     assert plan["status"] == "active"
     assert len([run for run in runs if run["fitness_plan_id"] == plan["id"]]) == 4
     assert len([lift for lift in lifts if lift["fitness_plan_id"] == plan["id"]]) == 4
+    assert planner_workouts
+    assert all(workout["schedule_request_id"] is not None for workout in runs + lifts if workout["fitness_plan_id"] == plan["id"])
 
 
 def test_creating_running_workout(client: TestClient) -> None:
@@ -95,6 +99,32 @@ def test_creating_running_workout(client: TestClient) -> None:
 
     assert response.status_code == 201
     assert response.json()["title"] == "Easy Run"
+    assert response.json()["schedule_request_id"] is not None
+
+
+def test_creating_running_workout_places_time_block(client: TestClient) -> None:
+    target = date.today()
+    response = client.post(
+        "/fitness/running/workouts",
+        json={
+            "fitness_plan_id": None,
+            "title": "Planner Easy Run",
+            "workout_type": "easy",
+            "planned_date": target.isoformat(),
+            "planned_distance": 4,
+            "planned_distance_unit": "mi",
+            "planned_duration_minutes": 40,
+            "planned_intensity": "easy",
+            "status": "planned",
+        },
+    )
+
+    assert response.status_code == 201
+    workout = response.json()
+    week = client.get(f"/schedule/week?week_start={target.isoformat()}").json()
+    matching_blocks = [block for day in week["days"] for block in day["time_blocks"] if block["source_schedule_request_id"] == workout["schedule_request_id"]]
+    assert matching_blocks
+    assert matching_blocks[0]["category"] == "fitness"
 
 
 def test_creating_lifting_workout_from_template(client: TestClient) -> None:
@@ -114,6 +144,7 @@ def test_creating_lifting_workout_from_template(client: TestClient) -> None:
 
     assert response.status_code == 201
     assert response.json()["workout_template_id"] == template["id"]
+    assert response.json()["schedule_request_id"] is not None
 
 
 def test_scheduling_run_creates_schedule_request(client: TestClient) -> None:
