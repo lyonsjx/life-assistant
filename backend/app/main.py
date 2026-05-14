@@ -13,6 +13,7 @@ from .assistant.command_registry import seed_command_registry
 from .assistant.routes import router as assistant_router
 from .auth.routes import router as auth_router
 from .calendar_integrations.event_mapping import should_sync_time_block_by_default
+from .calendar_integrations.import_filters import retire_unwanted_google_import_blocks
 from .calendar_integrations.routes import router as calendar_router
 from .core.audit_log import record_audit_log
 from .core.feature_flags import seed_default_feature_flags
@@ -860,6 +861,9 @@ def build_schedule_day(session: Session, target_date: date) -> ScheduleDay:
 
 def build_schedule_week(session: Session, week_start: date) -> ScheduleWeek:
     week_start = week_start_for(week_start)
+    retire_summary = retire_unwanted_google_import_blocks(session)
+    if retire_summary.get("events_filtered") or retire_summary.get("blocks_cancelled") or retire_summary.get("events_restored"):
+        session.commit()
     ensure_schedule_template_blocks_for_week(session, week_start)
     week_end = week_start + timedelta(days=6)
     weekly_plan = session.exec(select(WeeklyPlan).where(WeeklyPlan.week_start == week_start)).first()
@@ -1295,29 +1299,34 @@ def update_time_block(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Time block not found")
 
     update_data = block_update.model_dump(exclude_unset=True)
+    before_status = db_block.status
     for field, value in update_data.items():
         setattr(db_block, field, value)
 
     if "date" in update_data:
         db_block.day_of_week = db_block.date.weekday()
 
+    time_fields_changed = bool({"date", "start_time", "end_time"}.intersection(update_data))
+    activating_block = "status" in update_data and before_status in {"cancelled", "skipped"} and db_block.status not in {"cancelled", "skipped"}
+
     if minutes_from_time(db_block.end_time) <= minutes_from_time(db_block.start_time):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Time block end_time must be after start_time")
 
-    sibling_blocks = [
-        block
-        for block in get_day_blocks(session, db_block.date)
-        if block.id != db_block.id
-    ]
-    overlapping = block_overlaps(sibling_blocks, db_block.start_time, db_block.end_time)
-    if overlapping:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"Time block overlaps with {overlapping.title} "
-                f"({overlapping.start_time.strftime('%H:%M')}-{overlapping.end_time.strftime('%H:%M')})"
-            ),
-        )
+    if (time_fields_changed or activating_block) and db_block.status not in {"cancelled", "skipped"}:
+        sibling_blocks = [
+            block
+            for block in get_day_blocks(session, db_block.date)
+            if block.id != db_block.id
+        ]
+        overlapping = block_overlaps(sibling_blocks, db_block.start_time, db_block.end_time)
+        if overlapping:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Time block overlaps with {overlapping.title} "
+                    f"({overlapping.start_time.strftime('%H:%M')}-{overlapping.end_time.strftime('%H:%M')})"
+                ),
+            )
 
     local_sync_fields = {
         "title",

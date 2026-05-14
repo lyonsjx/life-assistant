@@ -842,3 +842,14 @@ Changes applied:
 
 Validation:
 - `npm run build` from `frontend/`
+
+## Follow-Up Sweep Notes - Private Google Placeholder Cleanup
+
+Changes applied:
+- Schedule and Today reads now conservatively retire imported Google `Private event` placeholder blocks, even if they were stale/orphaned from an earlier import.
+- Skipping/completing an existing TimeBlock no longer re-runs overlap validation unless the time/date is actually changing or a cancelled/skipped block is being reactivated.
+- This means stale unwanted blocks can be skipped or hidden without the user being blocked by a confusing overlap error.
+
+Validation:
+- `.venv/bin/pytest tests/test_tasks.py tests/test_calendar_integration.py -q` from `backend/`
+- `.venv/bin/pytest tests/test_scheduling.py -q` from `backend/`

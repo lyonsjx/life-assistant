@@ -5,6 +5,7 @@ from datetime import date, datetime, time, timedelta
 
 from sqlmodel import Session, select
 
+from ..calendar_integrations.import_filters import retire_unwanted_google_import_blocks
 from ..core.review_queue import get_review_summary, is_snoozed
 from ..reminders.scheduler import run_reminder_trigger_check
 from ..reminders.service import get_overdue_reminders, get_today_reminders
@@ -52,10 +53,13 @@ def due_date_for_bill(bill: Bill, target: date) -> date:
 
 def get_today_dashboard(session: Session, target_date: date) -> TodayDashboardSummary:
     run_reminder_trigger_check(session)
+    retire_summary = retire_unwanted_google_import_blocks(session)
+    if retire_summary.get("events_filtered") or retire_summary.get("blocks_cancelled") or retire_summary.get("events_restored"):
+        session.commit()
     blocks = list(
         session.exec(
             select(TimeBlock)
-            .where(TimeBlock.date == target_date)
+            .where(TimeBlock.date == target_date, TimeBlock.status != "cancelled")
             .order_by(TimeBlock.start_time, TimeBlock.end_time)
         ).all()
     )

@@ -12,6 +12,11 @@ def _normalize(value: str | None) -> str:
     return (value or "").strip().casefold()
 
 
+def _is_private_placeholder(value: str | None) -> bool:
+    normalized = _normalize(value)
+    return normalized == "private event" or normalized.startswith("private event:")
+
+
 def matching_calendar_filters(
     session: Session,
     *,
@@ -46,7 +51,7 @@ def google_event_allowed_by_import_filters(
     or more filters, an event title must match at least one filter.
     """
     normalized_summary = _normalize(summary)
-    if normalized_summary == "private event" or normalized_summary.startswith("private event:"):
+    if _is_private_placeholder(summary):
         return False, "Private Google Calendar placeholder events are not imported as Planner blocks."
 
     filters = matching_calendar_filters(session, calendar_id=calendar_id, calendar_name=calendar_name)
@@ -178,4 +183,33 @@ def apply_google_calendar_import_filters(session: Session) -> dict[str, int]:
         if busy_event.status != "filtered":
             summary["events_filtered"] += 1
         summary["blocks_cancelled"] += retire_busy_event_for_filter(session, busy_event)
+    return summary
+
+
+def retire_unwanted_google_import_blocks(session: Session) -> dict[str, int]:
+    """Keep schedule reads free of Google placeholders and filtered leftovers.
+
+    This is intentionally conservative: it only cancels imported Google
+    TimeBlocks that are provably private placeholders, or blocks whose saved
+    busy event now fails the configured import filters. It never deletes user
+    data, and it leaves the source records/mappings available for audit.
+    """
+    summary = apply_google_calendar_import_filters(session)
+    now = utc_now()
+    orphaned_private_blocks = session.exec(
+        select(TimeBlock).where(
+            TimeBlock.source_type == "google_calendar",
+            TimeBlock.status != "cancelled",
+        )
+    ).all()
+    for block in orphaned_private_blocks:
+        if not _is_private_placeholder(block.title):
+            continue
+        block.status = "cancelled"
+        block.google_sync_status = "filtered"
+        block.google_sync_error = "Private Google Calendar placeholder events are hidden from Planner"
+        block.updated_at = now
+        session.add(block)
+        summary["blocks_cancelled"] += 1
+
     return summary

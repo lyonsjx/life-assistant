@@ -7,8 +7,8 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
-from app.main import app, generate_week_schedule, seed_default_schedule_data
-from app.models import ScheduleTemplate, TimeBlock
+from app.main import app, build_schedule_week, generate_week_schedule, seed_default_schedule_data, update_time_block
+from app.models import ScheduleTemplate, TimeBlock, TimeBlockUpdate
 
 
 @pytest.fixture
@@ -386,6 +386,89 @@ def test_generate_week_preserves_imported_google_calendar_blocks() -> None:
         assert preserved is not None
         assert preserved.title == "Lumps"
         assert preserved.source_type == "google_calendar"
+
+
+def test_schedule_read_hides_orphaned_private_google_placeholder_blocks() -> None:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        seed_default_schedule_data(session)
+        private_block = TimeBlock(
+            title="Private event: james.lyons@torontomu.ca",
+            category="calendar",
+            day_of_week=0,
+            date=date(2026, 5, 11),
+            start_time=time(9, 0),
+            end_time=time(10, 0),
+            estimated_minutes=60,
+            priority="medium",
+            rigidity="fixed",
+            recurrence="none",
+            status="scheduled",
+            source_type="google_calendar",
+            google_sync_status="imported",
+            google_calendar_event_id="private-old-1",
+        )
+        session.add(private_block)
+        session.commit()
+        session.refresh(private_block)
+
+        week = build_schedule_week(session, date(2026, 5, 11))
+
+        session.refresh(private_block)
+        assert private_block.status == "cancelled"
+        assert all(block.title != "Private event: james.lyons@torontomu.ca" for day in week.days for block in day.time_blocks)
+
+
+def test_status_only_skip_allows_existing_overlapping_time_block() -> None:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        block = TimeBlock(
+            title="Private event: james.lyons@torontomu.ca",
+            category="calendar",
+            day_of_week=0,
+            date=date(2026, 5, 11),
+            start_time=time(9, 0),
+            end_time=time(10, 0),
+            estimated_minutes=60,
+            priority="medium",
+            rigidity="fixed",
+            recurrence="none",
+            status="scheduled",
+            source_type="google_calendar",
+            google_sync_status="imported",
+            google_calendar_event_id="private-old-2",
+        )
+        overlap = TimeBlock(
+            title="Work shift",
+            category="work",
+            day_of_week=0,
+            date=date(2026, 5, 11),
+            start_time=time(9, 30),
+            end_time=time(10, 30),
+            estimated_minutes=60,
+            priority="medium",
+            rigidity="fixed",
+            recurrence="none",
+            status="scheduled",
+        )
+        session.add(block)
+        session.add(overlap)
+        session.commit()
+        session.refresh(block)
+
+        updated = update_time_block(block.id or 0, TimeBlockUpdate(status="skipped"), session)
+
+        assert updated.status == "skipped"
 
 
 def test_seed_reconciles_existing_default_sleep_time_blocks() -> None:
