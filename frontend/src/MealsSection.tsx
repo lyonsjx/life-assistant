@@ -201,8 +201,8 @@ function maybePlural(value: number | null, unit: string | null) {
 
 function readableError(caught: unknown, fallback: string) {
   const rawMessage = friendlyErrorMessage(caught, fallback);
-  if (rawMessage.includes("could not reach the backend")) {
-    return "Life Assistant could not reach the backend. The app shell is still open, but this action cannot run until the backend is reachable.";
+  if (isBackendReachabilityMessage(rawMessage)) {
+    return "The app could not reach its server for this step. Nothing was changed. Try once more in a moment, or open System if it keeps happening.";
   }
   try {
     const parsed = JSON.parse(rawMessage) as { detail?: unknown };
@@ -220,17 +220,17 @@ function isBackendReachabilityMessage(message: string) {
 
 function siteStepProgress(active: "create" | "discover" | "load" | "done" | "failed"): ImportStep[] {
   return [
-    { label: "Create import run", status: active === "create" ? "running" : active === "failed" ? "failed" : "done" },
-    { label: "Check robots.txt and discover recipe URLs", status: active === "create" ? "pending" : active === "discover" ? "running" : active === "failed" ? "failed" : "done" },
-    { label: "Load candidate list", status: active === "load" ? "running" : active === "done" ? "done" : active === "failed" ? "failed" : "pending" },
+    { label: "Start recipe discovery", status: active === "create" ? "running" : active === "failed" ? "failed" : "done" },
+    { label: "Check site rules and find recipe URLs", status: active === "create" ? "pending" : active === "discover" ? "running" : active === "failed" ? "failed" : "done" },
+    { label: "Load recipe previews", status: active === "load" ? "running" : active === "done" ? "done" : active === "failed" ? "failed" : "pending" },
   ];
 }
 
 function failedSiteStepProgress(failedStep: "create" | "discover" | "load"): ImportStep[] {
   return [
-    { label: "Create import run", status: failedStep === "create" ? "failed" : "done" },
-    { label: "Check robots.txt and discover recipe URLs", status: failedStep === "discover" ? "failed" : failedStep === "load" ? "done" : "pending" },
-    { label: "Load candidate list", status: failedStep === "load" ? "failed" : "pending" },
+    { label: "Start recipe discovery", status: failedStep === "create" ? "failed" : "done" },
+    { label: "Check site rules and find recipe URLs", status: failedStep === "discover" ? "failed" : failedStep === "load" ? "done" : "pending" },
+    { label: "Load recipe previews", status: failedStep === "load" ? "failed" : "pending" },
   ];
 }
 
@@ -251,17 +251,17 @@ function summarizeSiteImport(run: RecipeSiteImportRun, candidates: RecipeSiteCan
   } else if (previewedItems.length === 0 && blockedCandidates.length > 0) {
     detail = `${blockedCandidates.length} candidate page${blockedCandidates.length === 1 ? "" : "s"} could not be fetched because the source site returned a restricted or blocked response. Open the candidate list below for the exact HTTP message.`;
   } else if (previewedItems.length === 0 && failedCandidates.length > 0) {
-    detail = `${failedCandidates.length} candidate page${failedCandidates.length === 1 ? "" : "s"} failed to preview. The sitemap may be returning collection pages, or the site may be blocking automated access.`;
+    detail = `${failedCandidates.length} candidate page${failedCandidates.length === 1 ? "" : "s"} could not be previewed. The sitemap may be returning collection pages, or the site may be blocking automated access.`;
   } else if (previewedItems.length === 0 && notRecipes.length > 0) {
     detail = `${notRecipes.length} candidate page${notRecipes.length === 1 ? "" : "s"} did not contain schema.org Recipe metadata.`;
   } else if (previewedItems.length > 0) {
-    detail = `${previewedItems.length} validated recipe preview${previewedItems.length === 1 ? "" : "s"} ready. ${run.non_recipe_urls_found || notRecipes.length ? `${run.non_recipe_urls_found || notRecipes.length} non-recipe page${(run.non_recipe_urls_found || notRecipes.length) === 1 ? "" : "s"} filtered out. ` : ""}${duplicateItems.length ? `${duplicateItems.length} duplicate${duplicateItems.length === 1 ? "" : "s"} skipped. ` : ""}${failedCandidates.length || failedItems.length ? `${failedCandidates.length + failedItems.length} item${failedCandidates.length + failedItems.length === 1 ? "" : "s"} need review.` : "Select recipes below to import."}`;
+    detail = `${previewedItems.length} validated recipe preview${previewedItems.length === 1 ? "" : "s"} ready. ${run.non_recipe_urls_found || notRecipes.length ? `${run.non_recipe_urls_found || notRecipes.length} non-recipe page${(run.non_recipe_urls_found || notRecipes.length) === 1 ? "" : "s"} filtered out. ` : ""}${duplicateItems.length ? `${duplicateItems.length} duplicate${duplicateItems.length === 1 ? "" : "s"} skipped. ` : ""}${failedCandidates.length || failedItems.length ? `${failedCandidates.length + failedItems.length} item${failedCandidates.length + failedItems.length === 1 ? "" : "s"} could use a look.` : "Select recipes below to import."}`;
   }
 
   return {
     operation: "site-discovery",
     state: hasFailures && previewedItems.length === 0 ? "error" : "success",
-    title: hasFailures && previewedItems.length === 0 ? "Site import needs attention" : "Site import status",
+    title: hasFailures && previewedItems.length === 0 ? "Recipe discovery paused" : "Recipe discovery status",
     detail,
     runId: run.id,
   };
@@ -949,8 +949,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     setImportProgress({
       operation: "single-url",
       state: "running",
-      title: "Importing recipe URL",
-      detail: "Fetching the page and looking for structured Recipe data. This stops waiting after about 25 seconds so the screen cannot spin forever.",
+      title: "Checking that recipe",
+      detail: "The app is looking for structured Recipe data and will stop waiting if the source takes too long.",
     });
     try {
       const run = await importRecipeUrl(importUrl.trim());
@@ -967,8 +967,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setImportProgress({
         operation: "single-url",
         state: run.status === "failed" ? "error" : "success",
-        title: run.status === "failed" ? "Recipe import needs attention" : "Recipe URL import complete",
-        detail: run.error_message || `${run.extracted_title ?? "Recipe"} was ${run.recipe_id ? "saved to your recipe library" : "sent to review"}.`,
+        title: run.status === "failed" ? "That recipe could not be imported" : "Recipe saved",
+        detail: run.error_message || `${run.extracted_title ?? "Recipe"} was ${run.recipe_id ? "saved to your recipe library" : "parked for a quick look"}.`,
       });
       void loadRecipeImportData({ showError: false });
     } catch (caught) {
@@ -977,7 +977,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setImportProgress({
         operation: "single-url",
         state: "error",
-        title: "Recipe URL import failed",
+        title: "Recipe check paused",
         detail: message,
       });
     } finally {
@@ -993,7 +993,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setImportProgress({
         operation: "single-url",
         state: "error",
-        title: "Recipe URL import failed",
+        title: "That recipe could not be imported",
         detail: detail.run.error_message || "The importer could not read structured recipe data from this URL.",
       });
     }
@@ -1048,8 +1048,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     setImportProgress({
       operation: "site-discovery",
       state: "running",
-      title: "Starting site import",
-      detail: "Creating an import run before any pages are checked.",
+      title: "Starting recipe discovery",
+      detail: "Setting up a safe, limited run before any pages are checked.",
       steps: siteStepProgress("create"),
     });
     let failedStep: "create" | "discover" | "load" = "create";
@@ -1065,8 +1065,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setImportProgress({
         operation: "site-discovery",
         state: "running",
-        title: "Discovering recipe URLs",
-        detail: "Checking robots.txt and sitemaps for allowed recipe pages.",
+        title: "Finding recipe URLs",
+        detail: "Checking the site's rules and sitemaps for recipe pages the app is allowed to request.",
         runId: run.id,
         steps: siteStepProgress("discover"),
       });
@@ -1075,8 +1075,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setImportProgress({
         operation: "site-discovery",
         state: "running",
-        title: "Loading discovered candidates",
-        detail: `Found ${run.candidate_urls_found} candidate URL${run.candidate_urls_found === 1 ? "" : "s"}. Loading the candidate list now; previews are parsed in the next step.`,
+        title: "Loading recipe candidates",
+        detail: `Found ${run.candidate_urls_found} possible recipe URL${run.candidate_urls_found === 1 ? "" : "s"}. Loading them now; previews are parsed in the next step.`,
         runId: run.id,
         steps: siteStepProgress("load"),
       });
@@ -1086,7 +1086,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setImportProgress({
         operation: "site-discovery",
         state: stopped ? "error" : "success",
-        title: stopped ? "Site import needs attention" : "Site discovery complete",
+        title: stopped ? "Recipe discovery paused" : "Recipe discovery complete",
         detail:
           run.error_message ||
           `Found ${candidates.length} candidate URL${candidates.length === 1 ? "" : "s"} and ${items.length} parsed preview${items.length === 1 ? "" : "s"}. Parse previews before importing if none are ready yet.`,
@@ -1100,7 +1100,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setImportProgress({
         operation: "site-discovery",
         state: "error",
-        title: "Site discovery failed",
+        title: "Recipe discovery paused",
         detail: message,
         steps: failedSiteStepProgress(failedStep),
       });
@@ -1115,13 +1115,13 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     setImportProgress({
       operation: "site-previews",
       state: "running",
-      title: "Parsing recipe previews",
-      detail: `Fetching candidate pages in ${siteImportPreviewBatchSize}-page batches so Railway does not drop one giant request.`,
+      title: "Building recipe previews",
+      detail: `Checking candidate pages in ${siteImportPreviewBatchSize}-page batches so the app stays responsive.`,
       runId,
       steps: [
-        { label: "Fetch candidate pages", status: "running" },
-        { label: "Extract recipe metadata", status: "pending" },
-        { label: "Update preview list", status: "pending" },
+        { label: "Open candidate pages", status: "running" },
+        { label: "Read recipe details", status: "pending" },
+        { label: "Refresh preview list", status: "pending" },
       ],
     });
     try {
@@ -1134,13 +1134,13 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         setImportProgress({
           operation: "site-previews",
           state: "running",
-          title: "Parsing recipe previews",
-          detail: `Checked ${checkedCount} of ${latestRun.candidate_urls_found} candidate page${latestRun.candidate_urls_found === 1 ? "" : "s"}. ${pendingCandidates} remaining. Running next ${Math.min(siteImportPreviewBatchSize, pendingCandidates)}.`,
+          title: "Building recipe previews",
+          detail: `Checked ${checkedCount} of ${latestRun.candidate_urls_found} possible recipe page${latestRun.candidate_urls_found === 1 ? "" : "s"}. ${pendingCandidates} left in this run.`,
           runId,
           steps: [
-            { label: "Fetch candidate pages", status: "running" },
-            { label: "Extract recipe metadata", status: checkedCount > 0 ? "running" : "pending" },
-            { label: "Update preview list", status: "pending" },
+            { label: "Open candidate pages", status: "running" },
+            { label: "Read recipe details", status: checkedCount > 0 ? "running" : "pending" },
+            { label: "Refresh preview list", status: "pending" },
           ],
         });
         latestRun = await parseRecipeSiteImportPreviews(runId, siteImportPreviewBatchSize);
@@ -1156,15 +1156,15 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setImportProgress({
         operation: "site-previews",
         state: latestRun.status === "failed" ? "error" : "success",
-        title: latestRun.status === "failed" ? "Preview parsing needs attention" : "Recipe previews parsed",
+        title: latestRun.status === "failed" ? "Recipe previews paused" : "Recipe previews ready",
         detail:
           latestRun.error_message ||
-          `${readyItems} importable preview${readyItems === 1 ? "" : "s"} available from ${checkedCount} checked candidate page${checkedCount === 1 ? "" : "s"}. ${failedItems ? `${failedItems} failed and can be reviewed in the run detail.` : "Select the recipes you want to save."}`,
+          `${readyItems} importable preview${readyItems === 1 ? "" : "s"} available from ${checkedCount} checked page${checkedCount === 1 ? "" : "s"}. ${failedItems ? `${failedItems} could not be previewed and can be ignored if you have enough good recipes.` : "Select the recipes you want to save."}`,
         runId,
         steps: [
-          { label: "Fetch candidate pages", status: "done" },
-          { label: "Extract recipe metadata", status: "done" },
-          { label: "Update preview list", status: "done" },
+          { label: "Open candidate pages", status: "done" },
+          { label: "Read recipe details", status: "done" },
+          { label: "Refresh preview list", status: "done" },
         ],
       });
     } catch (caught) {
@@ -1173,13 +1173,13 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setImportProgress({
         operation: "site-previews",
         state: "error",
-        title: "Preview parsing failed",
+        title: "Recipe previews paused",
         detail: message,
         runId,
         steps: [
-          { label: "Fetch candidate pages", status: "failed" },
-          { label: "Extract recipe metadata", status: "pending" },
-          { label: "Update preview list", status: "pending" },
+          { label: "Open candidate pages", status: "failed" },
+          { label: "Read recipe details", status: "pending" },
+          { label: "Refresh preview list", status: "pending" },
         ],
       });
     } finally {
@@ -1193,7 +1193,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     setImportProgress({
       operation: "bulk-import",
       state: "running",
-      title: "Importing selected recipes",
+      title: "Saving selected recipes",
       detail: `Saving ${selectedBulkItemIds.length} selected recipe${selectedBulkItemIds.length === 1 ? "" : "s"} to your local recipe library.`,
       runId,
       steps: [
@@ -1210,7 +1210,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setImportProgress({
         operation: "bulk-import",
         state: "success",
-        title: "Selected recipes imported",
+        title: "Selected recipes saved",
         detail: `${importedCount} recipe${importedCount === 1 ? "" : "s"} saved. ${duplicateCount ? `${duplicateCount} duplicate${duplicateCount === 1 ? "" : "s"} skipped.` : "Duplicates were skipped if found."}`,
         runId,
         steps: [
@@ -1224,7 +1224,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setImportProgress({
         operation: "bulk-import",
         state: "error",
-        title: "Selected recipe import failed",
+        title: "Selected recipes were not saved",
         detail: message,
         runId,
         steps: [
@@ -1561,7 +1561,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     try {
       await requestShoppingTripSchedule(tripId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
-      setMessage("Shopping schedule request created. Open Planner and run Process Pending when you want it placed.");
+      setMessage("Shopping request saved. Open Planner and choose Place Requests when you want the app to fit it in.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to request shopping schedule"));
     } finally {
@@ -1602,7 +1602,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     try {
       await requestMealPrepSchedule(sessionId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
-      setMessage("Meal prep schedule request created. Open Planner and run Process Pending when you want it placed.");
+      setMessage("Meal prep request saved. Open Planner and choose Place Requests when you want the app to fit it in.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to request meal prep schedule"));
     } finally {
@@ -1664,7 +1664,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
 
       {error ? (
         <ErrorState
-          title="Meals action needs attention"
+          title="Meals could not finish that"
           message={error}
           actions={
             <>
@@ -2918,7 +2918,7 @@ function SiteImportRunSummary({ run, candidates, items }: { run: RecipeSiteImpor
         {blockedCandidates.length > 0
           ? "The source site returned a restricted or blocked response for these pages. That means the app cannot import them with the normal local-first fetcher."
           : failedCandidates.length + failedItems.length > 0
-            ? "Some pages failed to preview. The exact reason is shown on each candidate row below."
+            ? "Some pages could not be previewed. The exact reason is shown on each candidate row below."
             : nonRecipeCount > 0
               ? "The importer checked candidate pages and filtered out pages without schema.org Recipe metadata."
             : duplicateItems.length > 0
@@ -2968,23 +2968,23 @@ function MaxPagesGuidance({ run, items, currentMaxPages }: { run: RecipeSiteImpo
 
 function importProgressTips(progress: ImportProgress) {
   if (progress.state === "running") {
-    if (progress.operation === "site-discovery") return ["Leave this page open while discovery runs.", "Large sitemaps can take a bit, but the request should not spin forever."];
-    if (progress.operation === "site-previews") return ["Previews are fetched in batches to avoid one long Railway request.", "You can import only the recipes that successfully preview."];
+    if (progress.operation === "site-discovery") return ["You can leave this page open while discovery runs.", "Large sitemaps can take a bit, but this should not spin forever."];
+    if (progress.operation === "site-previews") return ["Previews are checked in batches to keep the app responsive.", "Save only the recipes that actually preview cleanly."];
     return ["The app is fetching the page and reading structured Recipe metadata."];
   }
 
   const lower = progress.detail.toLowerCase();
   if (progress.state === "success") {
-    if (progress.operation === "site-discovery") return ["Next: parse previews, then select the recipes you actually want to save.", "Failed preview rows can be ignored if enough recipes are ready."];
+    if (progress.operation === "site-discovery") return ["Next: build previews, then select the recipes you actually want to save.", "Rows that do not preview can be ignored if enough recipes are ready."];
     if (progress.operation === "bulk-import") return ["Imported recipes now appear in the recipe library and can feed meal plans and grocery lists."];
     return ["Open the recipe or import review below to check what was saved."];
   }
 
   if (lower.includes("timed out") || lower.includes("request did not finish")) {
-    return ["Refresh the import run/status before retrying; the backend may have saved partial progress.", "For large recipe catalogues, use preview batches and import the ready recipes first."];
+    return ["Refresh the import run before retrying; the server may have saved partial progress.", "For large recipe catalogues, import the ready recipes first instead of waiting for every page."];
   }
   if (isBackendReachabilityMessage(progress.detail)) {
-    return ["Refresh the import runs list once before trying again.", "For large recipe sites, switch auto-count off and try a smaller manual Max pages batch first."];
+    return ["Try again once the server connection is back.", "For large recipe sites, switch auto-count off and try a smaller manual Max pages batch first."];
   }
   if (lower.includes("restricted") || lower.includes("blocked") || lower.includes("login")) {
     return ["This site is not accessible to the normal importer. The app will not bypass login, paywalls, CAPTCHAs, or bot protections.", "Try a site with public schema.org Recipe metadata, or import individual recipes from another source."];

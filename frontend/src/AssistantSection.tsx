@@ -210,7 +210,7 @@ export default function AssistantSection() {
           </div>
         </div>
 
-        {error ? <ErrorState title="Assistant needs attention" message={error} actions={<RetryButton onRetry={() => void loadConversations()} isLoading={isLoadingConversations} />} className="rounded-none border-x-0 border-t-0" /> : null}
+        {error ? <ErrorState title="Assistant could not refresh" message={error} actions={<RetryButton onRetry={() => void loadConversations()} isLoading={isLoadingConversations} />} className="rounded-none border-x-0 border-t-0" /> : null}
         {message ? <div className="border-b border-emerald-100 bg-emerald-50 px-5 py-3 text-sm font-medium text-emerald-900">{message}</div> : null}
 
         <div className="flex-1 overflow-y-auto px-5 py-4">

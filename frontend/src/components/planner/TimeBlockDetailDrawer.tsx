@@ -31,7 +31,7 @@ export function TimeBlockDetailDrawer({
     <aside className="fixed inset-y-0 right-0 z-40 w-full max-w-md overflow-y-auto border-l border-stone-200 bg-white p-5 shadow-2xl">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-cyan-700">{isImportedGoogleBlock ? "Google Calendar block" : "TimeBlock"}</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-cyan-700">{isImportedGoogleBlock ? "Google Calendar block" : "Planned block"}</p>
           <h2 className="mt-1 text-2xl font-semibold text-slate-950">{block.title}</h2>
           <p className="mt-1 text-sm text-stone-600">{formatDate(block.date)} · {formatTimeRange(block)}</p>
         </div>
@@ -56,11 +56,11 @@ export function TimeBlockDetailDrawer({
       </div>
 
       {conflicts.length ? (
-        <div className="mt-5 rounded-lg border border-rose-200 bg-rose-50 p-4">
-          <h3 className="font-semibold text-rose-950">Conflicts</h3>
+        <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-4">
+          <h3 className="font-semibold text-amber-950">Schedule notes</h3>
           <div className="mt-3 grid gap-2">
             {conflicts.map((conflict) => (
-              <div key={conflict.id} className="rounded-md bg-white/70 p-3 text-sm text-rose-900">
+              <div key={conflict.id} className="rounded-md bg-white/70 p-3 text-sm text-amber-950">
                 <p className="font-semibold">{conflict.title}</p>
                 {conflict.description ? <p className="mt-1">{conflict.description}</p> : null}
               </div>
@@ -83,10 +83,10 @@ export function TimeBlockDetailDrawer({
           <>
             <Button variant="primary" onClick={onEdit}>Edit</Button>
             <Button variant="success" icon={<CheckCircle2 className="h-4 w-4" aria-hidden="true" />} onClick={() => void onBlockStatus(block, "completed")}>
-              Complete
+              Done
             </Button>
             <Button icon={<SkipForward className="h-4 w-4" aria-hidden="true" />} onClick={() => void onBlockStatus(block, "skipped")}>
-              Skip
+              Not today
             </Button>
             <Button icon={<RefreshCw className="h-4 w-4" aria-hidden="true" />} onClick={() => void onSyncTimeBlock(block)}>
               Sync to Google

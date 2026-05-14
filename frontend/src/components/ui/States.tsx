@@ -33,7 +33,7 @@ export function RetryButton({ onRetry, label = "Retry", isLoading = false }: { o
   return (
     <button
       type="button"
-      className="inline-flex min-h-10 items-center gap-2 rounded-md border border-rose-300 bg-white px-3 py-2 text-sm font-semibold text-rose-800 transition hover:border-rose-500 disabled:cursor-not-allowed disabled:text-stone-400"
+      className="inline-flex min-h-10 items-center gap-2 rounded-md border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-900 transition hover:border-amber-500 disabled:cursor-not-allowed disabled:text-stone-400"
       onClick={onRetry}
       disabled={isLoading}
     >
@@ -55,7 +55,7 @@ export function ErrorState({
   className?: string;
 }) {
   return (
-    <div className={cn("rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800", className)} role="alert">
+    <div className={cn("rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950", className)} role="status">
       <div className="flex gap-2">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <div>
@@ -71,8 +71,8 @@ export function ErrorState({
 export function BackendUnavailableBanner({ message, onRetry, isRetrying = false }: { message?: ReactNode; onRetry?: () => void; isRetrying?: boolean }) {
   return (
     <ErrorState
-      title="Backend unavailable"
-      message={message ?? "Life Assistant could not reach the backend. The app shell can stay open, but data and write actions need the backend."}
+      title="Server connection paused"
+      message={message ?? "The app shell is still here, but live data and changes need the Life Assistant server."}
       actions={onRetry ? <RetryButton onRetry={onRetry} isLoading={isRetrying} /> : null}
       className="border-amber-300 bg-amber-50 text-amber-950"
     />
@@ -92,8 +92,8 @@ export function ModuleDisabledState({
 }) {
   return (
     <EmptyState
-      title={`${moduleName} is disabled.`}
-      description={description ?? "This page is available, but its module is currently hidden from navigation and inactive."}
+      title={`${moduleName} is turned off.`}
+      description={description ?? "Nothing was deleted. This module is just hidden until you turn it back on in Settings."}
       actions={
         <>
           {onOpenSettings ? (

@@ -32,7 +32,7 @@ export function RequestsDrawer({
         <div>
           <p className="text-xs font-semibold uppercase tracking-wide text-cyan-700">Planner</p>
           <h2 className="mt-1 text-2xl font-semibold text-slate-950">Requests</h2>
-          <p className="mt-1 text-sm text-stone-600">Pending and scheduled work requests that feed the Planner.</p>
+          <p className="mt-1 text-sm text-stone-600">Things you want the Planner to fit into real time.</p>
         </div>
         <button type="button" className="rounded-md p-2 text-stone-500 hover:bg-stone-100 hover:text-slate-900" onClick={onClose} aria-label="Close requests drawer">
           <X className="h-5 w-5" aria-hidden="true" />
@@ -41,10 +41,10 @@ export function RequestsDrawer({
 
       <div className="mt-5 flex flex-wrap gap-2">
         <Button variant="primary" icon={<CalendarPlus className="h-4 w-4" aria-hidden="true" />} onClick={onNewRequest}>
-          New Request
+          New request
         </Button>
         <Button icon={isProcessing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Play className="h-4 w-4" aria-hidden="true" />} disabled={isProcessing} onClick={onProcessPending}>
-          Process Pending
+          Place requests
         </Button>
       </div>
 
@@ -71,7 +71,7 @@ export function RequestsDrawer({
         {isLoading ? <p className="mb-3 text-sm text-stone-500">Loading requests...</p> : null}
         <DataCardList
           emptyTitle="No schedule requests match these filters."
-          emptyDescription="Create a request or clear the status filter."
+          emptyDescription="Create a request, clear the status filter, or let Today run without adding anything new."
           rows={filtered.map((request) => ({
             id: request.id,
             title: request.title,

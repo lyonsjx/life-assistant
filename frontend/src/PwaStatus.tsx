@@ -98,13 +98,13 @@ export function OfflineBanner() {
 
   if (online && backendReachable && !configurationError) return null;
 
-  const label = configurationError ? "API issue" : online ? "Backend unavailable" : "Offline";
+  const label = configurationError ? "Connection setup" : online ? "Server connection paused" : "Offline";
   const shortMessage = configurationError
-    ? "The frontend cannot reach the configured API."
+    ? "The app is open, but it cannot reach the configured API yet."
     : online
-      ? "Read-only views may stay open, but actions need the backend."
-      : "You are offline. Changes need the backend connection.";
-  const details = configurationError || (online ? `Frontend: ${window.location.origin}. API: ${getApiBaseUrl()}.` : "The app shell can stay open, but changes need a connection to the backend.");
+      ? "Read-only views may stay open; changes need the server."
+      : "You are offline. Changes need the server connection.";
+  const details = configurationError || (online ? `Frontend: ${window.location.origin}. API: ${getApiBaseUrl()}.` : "The app shell can stay open, but changes need a connection to the server.");
 
   return (
     <div className="fixed bottom-20 left-3 right-3 z-40 md:bottom-4 md:left-auto md:right-4 md:max-w-lg">
@@ -166,7 +166,7 @@ export function OfflineBanner() {
         {showDetails ? (
           <div className="basis-full rounded-md border border-amber-200 bg-white/60 px-3 py-2 text-xs leading-5 text-amber-950">
             <p>{details}</p>
-            {summary ? <p>Last known: {summary.open_review_count} review items, {summary.today_reminder_count} reminders today.</p> : null}
+            {summary ? <p>Last known: {summary.open_review_count} items waiting for review, {summary.today_reminder_count} nudges today.</p> : null}
             {lastCheckedAt ? <p>Checked {lastCheckedAt}.</p> : null}
           </div>
         ) : null}

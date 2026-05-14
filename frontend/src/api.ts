@@ -321,9 +321,9 @@ export function getApiBaseUrl() {
 
 function likelyCorsOrNetworkMessage() {
   if (typeof window === "undefined") {
-    return "Life Assistant could not reach the backend for this request.";
+    return "The app could not reach its server for this request.";
   }
-  return "Life Assistant could not reach the backend. The page can stay open; retry once, then open System if it keeps happening.";
+  return "The app could not reach its server. Your page can stay open; retry once, then open System if it keeps happening.";
 }
 
 function safeErrorText(value: unknown): string | null {
@@ -357,8 +357,8 @@ function detailFromPayload(payload: unknown): string | null {
 }
 
 async function responseErrorMessage(response: Response, path: string) {
-  if (response.status === 401) return "Your session expired or this page needs login. Sign in again and retry.";
-  if (response.status === 403) return "You do not have permission for that action, or it needs recent password confirmation.";
+  if (response.status === 401) return "Your session needs a quick refresh. Sign in again, then retry.";
+  if (response.status === 403) return "This action needs permission or a fresh password check before it can continue.";
   let payloadDetail: string | null = null;
   let textDetail: string | null = null;
   try {
@@ -368,10 +368,10 @@ async function responseErrorMessage(response: Response, path: string) {
   }
   const detail = payloadDetail ?? textDetail;
   if (response.status >= 500) {
-    return detail ? `The backend hit an error: ${detail}` : "The backend hit an error. Check the System page or backend logs for details.";
+    return detail ? `The server tripped on this: ${detail}` : "The server tripped on this request. Check System if it keeps happening.";
   }
   if (detail) return detail;
-  return `That request did not finish. The backend returned status ${response.status}.`;
+  return `That request did not finish cleanly. The server returned status ${response.status}.`;
 }
 
 async function probeBackendHealth(): Promise<boolean> {
@@ -501,9 +501,9 @@ async function request<T>(path: string, options?: ApiRequestInit, retry = true):
     window.dispatchEvent(new CustomEvent("life-assistant:api-status", { detail: { backendReachable: backendHealthy } }));
     throw new Error(
       timedOut
-          ? timeoutMessage || "This request timed out. The backend may still be working, but the app stopped waiting so the screen does not spin forever."
+          ? timeoutMessage || "This took longer than expected, so the screen stopped waiting instead of spinning forever. Refresh before trying again."
         : backendHealthy
-          ? "The backend is online, but this action did not finish. Refresh the data, sign in again if prompted, and retry."
+          ? "The server is online, but this action did not finish cleanly. Refresh the data, sign in again if prompted, and retry."
           : likelyCorsOrNetworkMessage(),
     );
   } finally {

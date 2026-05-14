@@ -127,7 +127,7 @@ const tabGroups: { label: string; keys: SettingsView[] }[] = [
 const tabLabelByKey = new Map(tabs.map((tab) => [tab.key, tab.label]));
 
 const moduleDescriptions: Record<string, string> = {
-  planner: "Schedule generation, time blocks, conflicts, and schedule requests.",
+  planner: "Automatic schedule placement, time blocks, schedule notes, and requests.",
   tasks: "Tasks, inbox, habits, actions, and review queue basics.",
   reminders: "Local in-app reminders, snooze, digests, and reminder rules.",
   calendar: "Google Calendar display sync plus optional import of external events into Planner.",
@@ -412,7 +412,7 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
   return (
     <div className="grid gap-6">
       {confirmationDialog}
-      {error ? <ErrorState title="Settings need attention" message={error} actions={<RetryButton onRetry={() => void loadSettings()} isLoading={isLoading} />} /> : null}
+      {error ? <ErrorState title="Settings could not refresh" message={error} actions={<RetryButton onRetry={() => void loadSettings()} isLoading={isLoading} />} /> : null}
       {message ? <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{message}</div> : null}
       {isLoading ? <LoadingState label="Loading settings and setup status" /> : null}
 
@@ -620,7 +620,7 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
           ) : activeTab === "fitness" ? (
             <SettingsLanding title="Fitness Settings" copy={`Profile units: ${profile?.preferred_units_distance ?? "mi"} and ${profile?.preferred_units_weight ?? "lb"}. Fitness defaults can be edited in the Fitness section.`} />
           ) : activeTab === "reminders" ? (
-            <SettingsLanding title="Reminder Settings" copy="Reminders are local in-app nudges. Push, email, and SMS are not enabled." />
+            <SettingsLanding title="Reminder Settings" copy="Reminders are gentle in-app nudges. Push, email, and SMS are not enabled." />
           ) : activeTab === "assistant" ? (
             <>
               <h2 className="text-xl font-semibold">Assistant Settings</h2>
@@ -801,7 +801,7 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
               <button type="button" className="mt-4 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => void withJob("settings-export", async () => { const result = await exportSettings(); setMessage(`Settings exported to ${result.file_path}`); })}>Export Settings</button>
             </>
           ) : activeTab === "system" ? (
-            <SettingsLanding title="System" copy={`Database ${health?.database_reachable ? "reachable" : "needs attention"}. ${health?.warnings.length ?? 0} health warnings.`} action="Open System Page" onAction={openSystem} />
+            <SettingsLanding title="System" copy={`Database ${health?.database_reachable ? "reachable" : "could use a look"}. ${health?.warnings.length ?? 0} quiet technical note${(health?.warnings.length ?? 0) === 1 ? "" : "s"}.`} action="Open System Page" onAction={openSystem} />
           ) : (
             <SimpleList title="Feature Flags" rows={flags.map((flag) => ({ title: flag.key, meta: flag.enabled ? "enabled" : "disabled", id: flag.id }))} renderAction={(id) => {
               const flag = flags.find((item) => item.id === id);

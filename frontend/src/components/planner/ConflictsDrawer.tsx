@@ -31,11 +31,11 @@ export function ConflictsDrawer({
     <aside className="fixed inset-y-0 right-0 z-40 w-full max-w-xl overflow-y-auto border-l border-stone-200 bg-white p-5 shadow-2xl">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-rose-700">Planner</p>
-          <h2 className="mt-1 text-2xl font-semibold text-slate-950">Conflicts</h2>
-          <p className="mt-1 text-sm text-stone-600">Open scheduling conflicts, highest priority first.</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-amber-700">Planner</p>
+          <h2 className="mt-1 text-2xl font-semibold text-slate-950">Schedule notes</h2>
+          <p className="mt-1 text-sm text-stone-600">Places where the Planner wants a quick human decision.</p>
         </div>
-        <button type="button" className="rounded-md p-2 text-stone-500 hover:bg-stone-100 hover:text-slate-900" onClick={onClose} aria-label="Close conflicts drawer">
+        <button type="button" className="rounded-md p-2 text-stone-500 hover:bg-stone-100 hover:text-slate-900" onClick={onClose} aria-label="Close schedule notes drawer">
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
       </div>
@@ -62,8 +62,8 @@ export function ConflictsDrawer({
           totalCount={conflicts.length}
         />
         <DataCardList
-          emptyTitle="No open conflicts match these filters."
-          emptyDescription="Detect conflicts from the toolbar or clear the severity filter."
+          emptyTitle="No schedule notes match these filters."
+          emptyDescription="Clear the severity filter or run a fresh schedule check."
           rows={filtered.map((conflict) => ({
             id: conflict.id,
             title: conflict.title,
@@ -78,10 +78,10 @@ export function ConflictsDrawer({
             actions: (
               <>
                 <Button size="sm" variant="success" icon={<CheckCircle2 className="h-4 w-4" aria-hidden="true" />} onClick={() => onResolve(conflict)}>
-                  Resolve
+                  Handled
                 </Button>
                 <Button size="sm" variant="ghost" icon={<XCircle className="h-4 w-4" aria-hidden="true" />} onClick={() => onDismiss(conflict)}>
-                  Dismiss
+                  Not needed
                 </Button>
               </>
             ),

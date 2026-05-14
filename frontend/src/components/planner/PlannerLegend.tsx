@@ -19,7 +19,7 @@ export function PlannerLegend() {
           {label}
         </span>
       ))}
-      <span className="planner-legend-chip border-rose-300 bg-rose-50 text-rose-900">Conflict</span>
+      <span className="planner-legend-chip border-amber-300 bg-amber-50 text-amber-900">Schedule note</span>
       <span className="planner-legend-chip border-amber-300 bg-amber-50 text-amber-900">Sync issue</span>
     </div>
   );

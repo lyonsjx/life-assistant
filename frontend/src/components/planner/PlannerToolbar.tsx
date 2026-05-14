@@ -61,9 +61,9 @@ export function PlannerToolbar({
           </Button>
           <h2 className="min-w-0 px-2 text-xl font-semibold text-slate-950 md:text-2xl">{title || "Planner"}</h2>
           {conflictCount ? (
-            <button type="button" className="inline-flex min-h-8 items-center gap-1 rounded-full bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-800 ring-1 ring-rose-200" onClick={onOpenConflicts}>
+            <button type="button" className="inline-flex min-h-8 items-center gap-1 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900 ring-1 ring-amber-200" onClick={onOpenConflicts}>
               <TriangleAlert className="h-3.5 w-3.5" aria-hidden="true" />
-              {conflictCount} conflict{conflictCount === 1 ? "" : "s"}
+              {conflictCount} schedule note{conflictCount === 1 ? "" : "s"}
             </button>
           ) : null}
           {pendingRequestCount ? (
@@ -101,10 +101,10 @@ export function PlannerToolbar({
             Requests{pendingRequestCount ? ` (${pendingRequestCount})` : ""}
           </Button>
           <Button icon={<TriangleAlert className="h-4 w-4" aria-hidden="true" />} onClick={onOpenConflicts}>
-            Conflicts{conflictCount ? ` (${conflictCount})` : ""}
+            Notes{conflictCount ? ` (${conflictCount})` : ""}
           </Button>
           <Button icon={isRunningScheduler ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />} disabled={isRunningScheduler} onClick={onProcessPending}>
-            Process Pending
+            Place Requests
           </Button>
           <Button size="icon" variant="secondary" onClick={onOpenSettings} aria-label="Planner settings">
             <Settings2 className="h-4 w-4" aria-hidden="true" />

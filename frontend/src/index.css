@@ -283,7 +283,7 @@ textarea {
 }
 
 .planner-event-conflict {
-  box-shadow: inset 0 0 0 2px #fef2f2, 0 0 0 2px #e11d48;
+  box-shadow: inset 0 0 0 2px #fffbeb, 0 0 0 2px #f59e0b;
 }
 
 .planner-event-sync-error {

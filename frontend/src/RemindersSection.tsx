@@ -91,7 +91,7 @@ function ReminderCard({ reminder, onAction }: { reminder: Reminder; onAction: (r
           </div>
           {reminder.description ? <p className="mt-2 text-sm leading-6 text-slate-600">{reminder.description}</p> : null}
           <p className="mt-2 text-sm text-stone-500">
-            Trigger {formatDateTime(reminder.trigger_at)} · Due {formatDateTime(reminder.due_at)}
+            Appears {formatDateTime(reminder.trigger_at)} · Due {formatDateTime(reminder.due_at)}
           </p>
           <p className="mt-1 text-xs uppercase tracking-wide text-stone-500">{reminder.source_module} · {reminder.reminder_type}</p>
         </div>
@@ -106,11 +106,11 @@ function ReminderCard({ reminder, onAction }: { reminder: Reminder; onAction: (r
           </button>
           <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800" onClick={() => onAction(reminder, "complete")}>
             <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-            Complete
+            Done
           </button>
           <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => onAction(reminder, "dismiss")}>
             <EyeOff className="h-4 w-4" aria-hidden="true" />
-            Dismiss
+            Not needed
           </button>
           {reminder.action_url ? <a className="inline-flex min-h-9 items-center rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" href={reminder.action_url}>Open</a> : null}
         </div>
@@ -204,7 +204,7 @@ export default function RemindersSection() {
     try {
       await triggerDueReminders();
       await loadReminders();
-      setMessage("Due reminders checked. Anything ready to show is now in Today or Overdue.");
+      setMessage("Reminder check finished. Anything ready now is available here and on Today.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to check due reminders"));
     }
@@ -218,7 +218,7 @@ export default function RemindersSection() {
       if (action === "dismiss") await dismissReminder(reminder.id);
       if (action === "complete") await completeReminder(reminder.id);
       await loadReminders();
-      setMessage(action === "snooze" ? `"${reminder.title}" was snoozed.` : action === "dismiss" ? `"${reminder.title}" was dismissed.` : `"${reminder.title}" was completed.`);
+      setMessage(action === "snooze" ? `"${reminder.title}" is out of the way for now.` : action === "dismiss" ? `"${reminder.title}" was dismissed.` : `"${reminder.title}" is done.`);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, `Unable to ${action} reminder`));
     }
@@ -300,7 +300,7 @@ export default function RemindersSection() {
 
   return (
     <div className="grid gap-6">
-      {error ? <ErrorState title="Reminders need attention" message={error} actions={<RetryButton onRetry={() => void loadReminders()} isLoading={isLoading} />} /> : null}
+      {error ? <ErrorState title="Reminders could not refresh" message={error} actions={<RetryButton onRetry={() => void loadReminders()} isLoading={isLoading} />} /> : null}
       {message ? (
         <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900" role="status">
           {message}
@@ -311,7 +311,7 @@ export default function RemindersSection() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-xl font-semibold">Reminders</h2>
-            <p className="mt-1 text-sm text-stone-500">{today.length} today · {overdue.length} overdue · {snoozed.length} snoozed</p>
+            <p className="mt-1 text-sm text-stone-500">{today.length} today · {overdue.length} waiting from earlier · {snoozed.length} tucked away</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void loadReminders()} disabled={isLoading}>
@@ -327,7 +327,7 @@ export default function RemindersSection() {
         <div className="mt-4 rounded-md border border-cyan-100 bg-cyan-50 px-4 py-3 text-sm text-cyan-950">
           <p className="font-semibold">How this page works</p>
           <p className="mt-1 leading-5">
-            Reminders are time-based nudges. Completing one means it is done; dismissing hides it without marking the underlying task complete; snoozing moves it out of the way until later.
+            Reminders are gentle nudges. Done means finished, Not needed hides the nudge, and Snooze moves it out of your way until later.
           </p>
         </div>
       </section>
@@ -338,17 +338,17 @@ export default function RemindersSection() {
         <div className="grid gap-6">
           <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold"><Clock3 className="h-5 w-5" aria-hidden="true" />Today</h2>
-            {renderList(today, "No reminders for today.")}
+            {renderList(today, "No nudges for today.")}
           </section>
 
           <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-            <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold"><TimerReset className="h-5 w-5" aria-hidden="true" />Overdue</h2>
-            {renderList(overdue, "No overdue reminders.")}
+            <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold"><TimerReset className="h-5 w-5" aria-hidden="true" />Waiting from earlier</h2>
+            {renderList(overdue, "Nothing waiting from earlier.")}
           </section>
 
           <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 text-lg font-semibold">Upcoming</h2>
-            {renderList(upcoming.slice(0, 10), "No upcoming reminders.")}
+            {renderList(upcoming.slice(0, 10), "No upcoming nudges.")}
           </section>
 
           <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
@@ -393,8 +393,8 @@ export default function RemindersSection() {
                 setReminderPage(1);
               }}
               sortOptions={[
-                { value: "trigger-asc", label: "Trigger soonest" },
-                { value: "trigger-desc", label: "Trigger latest" },
+                { value: "trigger-asc", label: "Soonest first" },
+                { value: "trigger-desc", label: "Latest first" },
                 { value: "priority", label: "Priority" },
                 { value: "status", label: "Status" },
               ]}
@@ -402,12 +402,12 @@ export default function RemindersSection() {
               totalCount={allReminders.length}
             />
             <DataCardList
-              emptyTitle="No reminders match these filters."
-              emptyDescription="Try clearing filters or creating a reminder."
+              emptyTitle="No nudges match these filters."
+              emptyDescription="Try clearing filters or creating a nudge."
               rows={pagedReminders.map((reminder) => ({
                 id: reminder.id,
                 title: reminder.title,
-                subtitle: `Trigger ${formatDateTime(reminder.trigger_at)} · Due ${formatDateTime(reminder.due_at)}`,
+                subtitle: `Appears ${formatDateTime(reminder.trigger_at)} · Due ${formatDateTime(reminder.due_at)}`,
                 meta: `${reminder.source_module} · ${reminder.reminder_type}`,
                 description: reminder.description,
                 badges: (
@@ -422,7 +422,7 @@ export default function RemindersSection() {
                       Snooze
                     </button>
                     <button type="button" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800" onClick={() => handleReminderAction(reminder, "complete")}>
-                      Complete
+                      Done
                     </button>
                   </>
                 ),
@@ -433,18 +433,18 @@ export default function RemindersSection() {
 
           <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 text-lg font-semibold">Snoozed</h2>
-            {renderList(snoozed, "No snoozed reminders.")}
+            {renderList(snoozed, "Nothing is snoozed right now.")}
           </section>
 
           <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-            <h2 className="mb-4 text-lg font-semibold">Dismissed / Completed</h2>
-            {renderList(completedOrDismissed, "No dismissed or completed reminders yet.")}
+            <h2 className="mb-4 text-lg font-semibold">Done / dismissed</h2>
+            {renderList(completedOrDismissed, "Nothing has been dismissed or completed yet.")}
           </section>
         </div>
 
         <aside className="grid content-start gap-6">
           <form onSubmit={handleCreateReminder} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-            <h2 className="text-lg font-semibold">Create Reminder</h2>
+            <h2 className="text-lg font-semibold">Create a nudge</h2>
             <div className="mt-4 grid gap-3">
               <FormField id="reminder-title" label="Reminder title" required helperText="Name the nudge you want to see in Today and Reminders.">
                 <input id="reminder-title" aria-describedby={fieldDescribedBy("reminder-title", "Name the nudge you want to see in Today and Reminders.")} className="rounded-md border border-stone-300 px-3 py-2" placeholder="Example: Take out recycling" value={reminderForm.title} onChange={(event) => setReminderForm((current) => ({ ...current, title: event.target.value }))} required />
@@ -464,15 +464,15 @@ export default function RemindersSection() {
                   </select>
                 </FormField>
               </div>
-              <FormField id="reminder-trigger" label="Trigger time" helperText="When the reminder should appear in the app.">
+              <FormField id="reminder-trigger" label="Show me at" helperText="When the reminder should appear in the app.">
                 <input id="reminder-trigger" aria-describedby={fieldDescribedBy("reminder-trigger", "When the reminder should appear in the app.")} className="rounded-md border border-stone-300 px-3 py-2" type="datetime-local" value={reminderForm.trigger_at ?? ""} onChange={(event) => setReminderForm((current) => ({ ...current, trigger_at: event.target.value }))} />
               </FormField>
-              <FormField id="reminder-due" label="Due time" optional helperText="After this time, the reminder appears as overdue until completed or dismissed.">
-                <input id="reminder-due" aria-describedby={fieldDescribedBy("reminder-due", "After this time, the reminder appears as overdue until completed or dismissed.")} className="rounded-md border border-stone-300 px-3 py-2" type="datetime-local" value={reminderForm.due_at ?? ""} onChange={(event) => setReminderForm((current) => ({ ...current, due_at: event.target.value }))} />
+              <FormField id="reminder-due" label="Preferably done by" optional helperText="After this time, the reminder waits in the earlier list until completed or dismissed.">
+                <input id="reminder-due" aria-describedby={fieldDescribedBy("reminder-due", "After this time, the reminder waits in the earlier list until completed or dismissed.")} className="rounded-md border border-stone-300 px-3 py-2" type="datetime-local" value={reminderForm.due_at ?? ""} onChange={(event) => setReminderForm((current) => ({ ...current, due_at: event.target.value }))} />
               </FormField>
               <button type="submit" className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white">
                 <Plus className="h-4 w-4" aria-hidden="true" />
-                Add Reminder
+                Add nudge
               </button>
             </div>
           </form>
@@ -514,7 +514,7 @@ export default function RemindersSection() {
       <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-lg font-semibold">Reminder Rules</h2>
+            <h2 className="text-lg font-semibold">Automatic nudges</h2>
             <p className="mt-1 text-sm text-stone-500">{rules.length} rules</p>
           </div>
           <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void handleSeedRules()}>
@@ -561,7 +561,7 @@ export default function RemindersSection() {
 
       <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
         <h2 className="text-lg font-semibold">Notification Events</h2>
-        <p className="mt-1 text-sm text-stone-500">{failedEvents.length} failed events</p>
+        <p className="mt-1 text-sm text-stone-500">{failedEvents.length} delivery hiccup{failedEvents.length === 1 ? "" : "s"}</p>
         <div className="mt-4 grid gap-3">
           {events.slice(0, 12).map((event) => (
             <article key={event.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">

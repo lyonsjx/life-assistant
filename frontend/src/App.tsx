@@ -465,6 +465,14 @@ function AppContent() {
     return ids.size;
   }, [todayDashboard]);
   const tuckedAwayReminderCount = Math.max(0, totalReminderNudges - visibleReminderNudges.length);
+  const activeTodayConflictCount = todayDashboard?.conflicts_for_today.length ?? 0;
+  const nextFitnessText = todayDashboard?.next_fitness_block
+    ? `${todayDashboard.next_fitness_block.title} is on deck`
+    : (todayDashboard?.fitness_today.length ?? 0) > 0
+      ? "Fitness is planned today"
+      : "No workout scheduled yet";
+  const latestStepsRecord = todayDashboard?.garmin_summary?.latest_steps as Record<string, unknown> | null | undefined;
+  const latestStepsText = typeof latestStepsRecord?.steps === "number" ? `${latestStepsRecord.steps.toLocaleString()} steps latest` : "Steps appear after Garmin sync";
 
   const upcomingBlocks = useMemo(() => {
     const blocks = scheduleWeek?.days.flatMap((day) => day.time_blocks) ?? [];
@@ -486,10 +494,10 @@ function AppContent() {
 
   function navCount(route: RouteMeta) {
     if (route.key === "inbox") return unprocessedInboxItems.length;
-    if (route.key === "reminders") return todayDashboard?.overdue_reminders.length ?? 0;
+    if (route.key === "reminders") return visibleReminderNudges.length;
     if (route.key === "insights") return todayDashboard?.top_insights.length ?? 0;
     if (route.key === "settings") return todayDashboard?.setup_warnings.length ?? 0;
-    if (route.key === "system") return coreReviewItems.length;
+    if (route.key === "system") return criticalSystemIssueCount;
     return 0;
   }
 
@@ -582,7 +590,7 @@ function AppContent() {
         setCoreActions((current) => [created, ...current]);
         setCapture("");
         setCaptureRecurrence("none");
-        showNotice(captureRecurrence === "none" ? "Captured as an action for today." : "Captured as a recurring action. Completing or skipping it will create the next copy.");
+        showNotice(captureRecurrence === "none" ? "Captured. It is on today’s short list." : "Captured as a recurring action. The next copy appears after you finish or skip this one.");
         return;
       }
       if (captureType === "schedule") {
@@ -608,7 +616,7 @@ function AppContent() {
         });
         setCapture("");
         setCaptureRecurrence("none");
-        showNotice("Captured as a schedule request. The Planner can place it when you process requests.");
+        showNotice("Captured as a schedule request. The Planner can place it when requests are processed.");
         return;
       }
       const created = await createInboxItem({
@@ -716,7 +724,7 @@ function AppContent() {
         completed,
       });
       storeHabitLog(updated);
-      showNotice(completed ? "Habit checked off for today." : "Habit check-in removed.");
+      showNotice(completed ? "Habit checked off. Nice." : "Habit checkoff removed.");
     } catch (caught) {
       setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to log habit"));
@@ -812,7 +820,7 @@ function AppContent() {
             }
           : current,
       );
-      showNotice(nextStatus === "completed" ? "Action completed." : "Action skipped.");
+      showNotice(nextStatus === "completed" ? "Done. One less thing." : "Skipped for now. No drama.");
     } catch (caught) {
       setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to update action item"));
@@ -827,7 +835,7 @@ function AppContent() {
       setTodayDashboard((current) =>
         current ? { ...current, open_review_items: current.open_review_items.filter((review) => review.id !== updated.id) } : current,
       );
-      showNotice(nextStatus === "resolved" ? "Review item resolved." : "Review item dismissed.");
+      showNotice(nextStatus === "resolved" ? "Marked handled." : "Dismissed from review.");
     } catch (caught) {
       setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to update review item"));
@@ -924,7 +932,7 @@ function AppContent() {
     try {
       setScheduleWeek(await generateScheduleWeek({ week_start: plannerWeekStart }));
       setEditingBlock(null);
-      showNotice("Planner generated the week.");
+      showNotice("Planner refreshed the week.");
     } catch (caught) {
       setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to generate weekly schedule"));
@@ -943,7 +951,7 @@ function AppContent() {
       setPlannerWeekStart(currentWeekStart);
       setScheduleWeek(await getScheduleWeek(currentWeekStart));
       setEditingBlock(null);
-      showNotice("Planner generated today.");
+      showNotice("Planner refreshed today.");
     } catch (caught) {
       setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to plan today"));
@@ -973,7 +981,7 @@ function AppContent() {
       });
       updateScheduleBlock(updated);
       setEditingBlock(updated);
-      showNotice("Time block updated.");
+      showNotice("Block updated.");
     } catch (caught) {
       setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to update time block"));
@@ -1005,7 +1013,7 @@ function AppContent() {
         setEditingBlock(updated);
         setBlockEditForm((current) => ({ ...current, status: updated.status }));
       }
-      showNotice(block.source_type === "google_calendar" && nextStatus === "cancelled" ? "Calendar block hidden from Life Assistant." : `Time block marked ${nextStatus}.`);
+      showNotice(block.source_type === "google_calendar" && nextStatus === "cancelled" ? "Calendar block hidden from Life Assistant." : nextStatus === "completed" ? "Marked done." : nextStatus === "skipped" ? "Marked not today." : `Block marked ${nextStatus}.`);
     } catch (caught) {
       setNotice(null);
       setError(friendlyErrorMessage(caught, "Unable to update time block status"));
@@ -1175,46 +1183,48 @@ function AppContent() {
             <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
               <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                 <div>
-                  <h2 className="text-xl font-semibold">Today Brief</h2>
-                  <p className="mt-1 text-sm text-stone-500">The short version before you start moving through the day.</p>
+                  <p className="text-sm font-semibold uppercase tracking-wide text-cyan-700">Set-and-forget mode</p>
+                  <h2 className="mt-1 text-2xl font-semibold">Today’s plan</h2>
+                  <p className="mt-1 max-w-2xl text-sm leading-6 text-stone-600">Follow the next block. Capture loose thoughts when they appear; the Planner and review tools can sort the rest later.</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {todayDashboard?.setup_status && todayDashboard.setup_status.onboarding_status !== "completed" ? (
                     <button type="button" className="inline-flex min-h-10 items-center rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950 hover:border-amber-300" onClick={() => navigate("settings")}>
-                      Setup {String(todayDashboard.setup_status.completion_percentage ?? 0)}%
+                      Finish setup later ({String(todayDashboard.setup_status.completion_percentage ?? 0)}%)
                     </button>
                   ) : null}
+                  <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white hover:bg-cyan-900" onClick={() => void handleGenerateDay()} disabled={isGeneratingDay}>
+                    {isGeneratingDay ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CalendarCheck className="h-4 w-4" aria-hidden="true" />}
+                    Plan today
+                  </button>
                   <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800" onClick={() => navigate("insights")}>
                     <Lightbulb className="h-4 w-4" aria-hidden="true" />
                     Insights
-                  </button>
-                  <button type="button" className="inline-flex min-h-10 items-center rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800" onClick={() => navigate("review")}>
-                    Review Queue
                   </button>
                 </div>
               </div>
               <div className="mt-4 grid gap-3 md:grid-cols-4">
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
-                  <p className="text-xs font-semibold uppercase text-stone-500">Next block</p>
-                  <p className="mt-1 font-semibold text-slate-950">{nextTodayBlock?.title ?? "No scheduled block"}</p>
+                  <p className="text-xs font-semibold uppercase text-stone-500">Next up</p>
+                  <p className="mt-1 font-semibold text-slate-950">{nextTodayBlock?.title ?? "Open space"}</p>
                   <p className="mt-1 text-xs text-stone-500">
-                    {nextTodayBlock ? `${formatTime(nextTodayBlock.start_time)}-${formatTime(nextTodayBlock.end_time)}` : "Planner is open when you are ready."}
+                    {nextTodayBlock ? `${formatTime(nextTodayBlock.start_time)}-${formatTime(nextTodayBlock.end_time)}` : "Nothing is demanding your attention right now."}
                   </p>
                 </div>
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
-                  <p className="text-xs font-semibold uppercase text-stone-500">For later</p>
-                  <p className="mt-1 font-semibold text-slate-950">{peopleFacingReviewItems.length ? `${peopleFacingReviewItems.length} review item${peopleFacingReviewItems.length === 1 ? "" : "s"}` : "Nothing pressing"}</p>
-                  <p className="mt-1 text-xs text-stone-500">System diagnostics stay tucked away unless you open them.</p>
+                  <p className="text-xs font-semibold uppercase text-stone-500">Autopilot</p>
+                  <p className="mt-1 font-semibold text-slate-950">{activeTodayConflictCount ? `${activeTodayConflictCount} schedule note${activeTodayConflictCount === 1 ? "" : "s"}` : "Running quietly"}</p>
+                  <p className="mt-1 text-xs text-stone-500">{activeTodayConflictCount ? "Planner has a few items to sort." : "No manual planning needed from here."}</p>
                 </div>
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
-                  <p className="text-xs font-semibold uppercase text-stone-500">Reminders</p>
+                  <p className="text-xs font-semibold uppercase text-stone-500">Nudges</p>
                   <p className="mt-1 font-semibold text-slate-950">{visibleReminderNudges.length ? `${visibleReminderNudges.length} next` : "Quiet for now"}</p>
-                  <p className="mt-1 text-xs text-stone-500">{tuckedAwayReminderCount ? `${tuckedAwayReminderCount} more in Reminders` : "No reminder pileup here."}</p>
+                  <p className="mt-1 text-xs text-stone-500">{tuckedAwayReminderCount ? `${tuckedAwayReminderCount} tucked into Reminders` : "No wall of alerts."}</p>
                 </div>
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
-                  <p className="text-xs font-semibold uppercase text-stone-500">Top signal</p>
-                  <p className="mt-1 line-clamp-2 font-semibold text-slate-950">{todayDashboard?.top_insights[0]?.title ?? "No active insight"}</p>
-                  <p className="mt-1 text-xs capitalize text-stone-500">{todayDashboard?.top_insights[0]?.source_module?.replace("_", " ") ?? "Quiet for now"}</p>
+                  <p className="text-xs font-semibold uppercase text-stone-500">Body / workout</p>
+                  <p className="mt-1 line-clamp-2 font-semibold text-slate-950">{nextFitnessText}</p>
+                  <p className="mt-1 text-xs text-stone-500">{latestStepsText}</p>
                 </div>
               </div>
             </section>
@@ -1224,25 +1234,25 @@ function AppContent() {
             <section className="sticky top-2 z-20 rounded-lg border border-cyan-100 bg-white/95 p-3 shadow-sm backdrop-blur md:hidden">
               <div className="grid grid-cols-3 gap-2 text-center text-xs">
                 <div>
-                  <p className="font-semibold text-slate-950">{nextTodayBlock?.title ?? "No block"}</p>
+                  <p className="font-semibold text-slate-950">{nextTodayBlock?.title ?? "Open space"}</p>
                   <p className="text-stone-500">next</p>
                 </div>
                 <div>
-                  <p className="font-semibold text-slate-950">{todayDashboard?.open_review_items.length ?? 0}</p>
-                  <p className="text-stone-500">review</p>
+                  <p className="font-semibold text-slate-950">{peopleFacingReviewItems.length}</p>
+                  <p className="text-stone-500">later</p>
                 </div>
                 <div>
-                  <p className="font-semibold text-slate-950">{todayDashboard?.overdue_reminders.length ?? 0}</p>
-                  <p className="text-stone-500">overdue</p>
+                  <p className="font-semibold text-slate-950">{visibleReminderNudges.length}</p>
+                  <p className="text-stone-500">nudges</p>
                 </div>
               </div>
             </section>
 
-            <section className="grid gap-6 lg:grid-cols-[360px_1fr]">
-              <form onSubmit={handleDailyCheckInSubmit} className="order-2 rounded-lg border border-stone-200 bg-white p-5 shadow-sm lg:order-1">
+            <section className="grid gap-6 lg:grid-cols-[1fr_340px]">
+              <form onSubmit={handleDailyCheckInSubmit} className="order-2 h-fit rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
                 <div className="mb-4">
-                  <h2 className="text-xl font-semibold">Daily Check-In</h2>
-                  <p className="mt-1 text-sm text-stone-500">{formatDate(todayKey)}. Quick 1-10 ratings for planning context, not a judgment.</p>
+                  <h2 className="text-lg font-semibold">Optional check-in</h2>
+                  <p className="mt-1 text-sm text-stone-500">Skip this unless it helps. It gives the Planner more context; it is not homework.</p>
                 </div>
                 <div className="grid gap-3">
                   <div className="grid grid-cols-3 gap-3">
@@ -1274,14 +1284,21 @@ function AppContent() {
                 </div>
               </form>
 
-              <section className="order-1 rounded-lg border border-stone-200 bg-white p-5 shadow-sm lg:order-2">
+              <section className="order-1 rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
                 <div className="mb-4 flex items-center justify-between">
-                  <h2 className="text-xl font-semibold">Today's Schedule</h2>
-                  <span className="text-sm text-stone-500">{todayDashboard?.conflicts_for_today.length ?? 0} conflicts</span>
+                  <div>
+                    <h2 className="text-xl font-semibold">Just follow this</h2>
+                    <p className="mt-1 text-sm text-stone-500">The day is meant to run from here, not from a pile of settings.</p>
+                  </div>
+                  <span className="rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-sm text-stone-600">{activeTodayConflictCount ? `${activeTodayConflictCount} note${activeTodayConflictCount === 1 ? "" : "s"}` : "Clear"}</span>
                 </div>
                 {!activeTodayBlocks.length ? (
                   <div className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">
-                    Nothing scheduled today.
+                    <p className="font-semibold text-slate-800">Nothing is scheduled yet.</p>
+                    <p className="mt-1 text-sm">Use Plan Today and I’ll ask the Planner to build a simple path through the day.</p>
+                    <button type="button" className="mt-4 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white hover:bg-cyan-900 disabled:bg-stone-400" onClick={() => void handleGenerateDay()} disabled={isGeneratingDay}>
+                      {isGeneratingDay ? "Planning..." : "Plan Today"}
+                    </button>
                   </div>
                 ) : (
                   <div className="grid gap-3">
@@ -1293,21 +1310,21 @@ function AppContent() {
                           <div>
                             <p className="font-semibold text-slate-950">{block.title}</p>
                             <p className="mt-1 text-sm text-stone-600">
-                              {formatTime(block.start_time)}-{formatTime(block.end_time)} - {isGoogleCalendarBlock ? "Google Calendar" : block.category} - {block.status}
+                              {formatTime(block.start_time)}-{formatTime(block.end_time)} · {isGoogleCalendarBlock ? "Google Calendar" : block.category} · {block.status}
                             </p>
                           </div>
                           <div className="flex flex-wrap gap-2">
                             {isGoogleCalendarBlock ? (
                               <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void handleBlockStatus(block, "cancelled")}>
-                                Hide
+                                Hide from Today
                               </button>
                             ) : (
                               <>
                                 <button type="button" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800" onClick={() => void handleBlockStatus(block, "completed")}>
-                                  Complete
+                                  Done
                                 </button>
                                 <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void handleBlockStatus(block, "skipped")}>
-                                  Skip
+                                  Not today
                                 </button>
                               </>
                             )}
@@ -1417,9 +1434,12 @@ function AppContent() {
 
             <section className="grid gap-6 lg:grid-cols-2">
               <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-                <h2 className="mb-4 text-xl font-semibold">Top Priorities</h2>
+                <div className="mb-4">
+                  <h2 className="text-xl font-semibold">Small wins</h2>
+                  <p className="mt-1 text-sm text-stone-500">Extra actions only. Your schedule above is still the main plan.</p>
+                </div>
                 {!todayDashboard?.top_priority_action_items.length ? (
-                  <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">No priority actions queued.</p>
+                  <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">No extra actions queued. Follow the schedule and call that a win.</p>
                 ) : (
                   <div className="grid gap-3">
                     {todayDashboard.top_priority_action_items.map((action) => (
@@ -1427,11 +1447,11 @@ function AppContent() {
                         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                           <div>
                             <p className="font-semibold text-slate-950">{action.title}</p>
-                            <p className="mt-1 text-sm text-stone-600">{action.source_module} - {action.priority} - {action.estimated_minutes ?? "?"} min</p>
+                            <p className="mt-1 text-sm text-stone-600">{action.source_module} · {action.priority} · {action.estimated_minutes ?? "?"} min</p>
                           </div>
                           <div className="flex gap-2">
-                            <button type="button" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800" onClick={() => void handleActionStatus(action, "completed")}>Complete</button>
-                            <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void handleActionStatus(action, "skipped")}>Skip</button>
+                            <button type="button" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800" onClick={() => void handleActionStatus(action, "completed")}>Done</button>
+                            <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void handleActionStatus(action, "skipped")}>Not today</button>
                           </div>
                         </div>
                       </article>
@@ -1440,58 +1460,59 @@ function AppContent() {
                 )}
               </section>
 
-              <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-                <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <h2 className="text-xl font-semibold">Review Later</h2>
-                    <p className="mt-1 text-sm text-stone-500">Personal triage only. Deployment, sync, and system diagnostics live in System.</p>
+              {peopleFacingReviewItems.length ? <details className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+                <summary className="cursor-pointer list-none">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <h2 className="text-xl font-semibold">Later, when you have bandwidth</h2>
+                      <p className="mt-1 text-sm text-stone-500">
+                        {peopleFacingReviewItems.length} personal item{peopleFacingReviewItems.length === 1 ? "" : "s"} parked here. You do not need to handle this to follow today’s plan.
+                      </p>
+                    </div>
+                    <span className="w-fit rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-xs font-semibold text-slate-700">Open when ready</span>
                   </div>
-                  <button type="button" className="w-fit rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => navigate("review")}>
-                    Open Review Queue
-                  </button>
-                </div>
-                {!peopleFacingReviewItems.length ? (
-                  <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">Nothing you need to triage from here right now.</p>
-                ) : (
-                  <div className="grid gap-3">
+                </summary>
+                <div className="mt-4 grid gap-3">
                     {peopleFacingReviewItems.slice(0, 3).map((item) => (
                       <article key={item.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
                         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                           <div>
                             <p className="font-semibold text-slate-950">{item.title}</p>
-                            <p className="mt-1 text-sm text-stone-600">{item.source_module} - {item.severity}</p>
+                            <p className="mt-1 text-sm text-stone-600">{item.source_module} · {item.severity}</p>
                           </div>
                           <div className="flex gap-2">
-                            <button type="button" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800" onClick={() => void handleReviewStatus(item, "resolved")}>Resolve</button>
-                            <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void handleReviewStatus(item, "dismissed")}>Dismiss</button>
+                            <button type="button" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800" onClick={() => void handleReviewStatus(item, "resolved")}>Handled</button>
+                            <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void handleReviewStatus(item, "dismissed")}>Not needed</button>
                           </div>
                         </div>
                       </article>
                     ))}
-                    {peopleFacingReviewItems.length > 3 ? <p className="text-sm text-stone-500">{peopleFacingReviewItems.length - 3} more review items are waiting in the Review Queue.</p> : null}
-                  </div>
-                )}
-              </section>
+                    {peopleFacingReviewItems.length > 3 ? <p className="text-sm text-stone-500">{peopleFacingReviewItems.length - 3} more items are parked in the Review Queue.</p> : null}
+                    <button type="button" className="w-fit rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => navigate("review")}>
+                      Open Review Queue
+                    </button>
+                </div>
+              </details> : null}
             </section>
 
             <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
               <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h2 className="text-xl font-semibold">Next Nudges</h2>
-                  <p className="mt-1 text-sm text-stone-500">Only the next few reminders are shown here so Today stays usable.</p>
+                  <h2 className="text-xl font-semibold">Gentle nudges</h2>
+                  <p className="mt-1 text-sm text-stone-500">Only the next few show here. The full reminder backlog stays off the landing page.</p>
                 </div>
                 <button type="button" className="w-fit rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => navigate("reminders")}>
                   Open Reminders
                 </button>
               </div>
               {!visibleReminderNudges.length ? (
-                <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-6 text-center text-sm text-stone-600">No immediate reminders. Nice.</p>
+                <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-6 text-center text-sm text-stone-600">No immediate nudges. Nice and quiet.</p>
               ) : (
                 <div className="grid gap-3 md:grid-cols-2">
                   {visibleReminderNudges.map((reminder) => (
                     <article key={reminder.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
                       <p className="font-semibold text-slate-950">{reminder.title}</p>
-                      <p className="mt-1 text-sm text-stone-600">{reminder.source_module} - {reminder.priority}</p>
+                      <p className="mt-1 text-sm text-stone-600">{reminder.source_module} · {reminder.priority}</p>
                       <p className="mt-1 text-xs text-stone-500">{reminder.trigger_at ? formatDateTime(reminder.trigger_at) : reminder.due_at ? `Due ${formatDateTime(reminder.due_at)}` : "No trigger time"}</p>
                     </article>
                   ))}
@@ -1499,65 +1520,72 @@ function AppContent() {
               )}
               <details className="mt-4 rounded-lg border border-stone-200 bg-stone-50 p-3">
                 <summary className="cursor-pointer text-sm font-semibold text-slate-700">
-                  Reminder count details
+                  Why the Reminders page may show more
                 </summary>
                 <p className="mt-2 text-sm text-stone-600">
-                  {(todayDashboard?.reminders_today.length ?? 0)} scheduled for today, {(todayDashboard?.overdue_reminders.length ?? 0)} overdue, {(todayDashboard?.snoozed_reminders.length ?? 0)} snoozed. Use the Reminders page for batch cleanup instead of letting Today become a wall of alerts.
+                  Today is showing the most useful few. The Reminders page has the full list: {(todayDashboard?.reminders_today.length ?? 0)} scheduled for today, {(todayDashboard?.overdue_reminders.length ?? 0)} waiting from earlier, and {(todayDashboard?.snoozed_reminders.length ?? 0)} snoozed.
                 </p>
               </details>
             </section>
 
-            <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-7">
+            <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
                 <p className="text-sm text-stone-500">Meals</p>
                 <p className="mt-1 text-2xl font-semibold">{todayDashboard?.meals_today.length ?? 0}</p>
+                <p className="mt-1 text-xs text-stone-500">planned meal{(todayDashboard?.meals_today.length ?? 0) === 1 ? "" : "s"} today</p>
               </div>
               <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
                 <p className="text-sm text-stone-500">Housework</p>
                 <p className="mt-1 text-2xl font-semibold">{todayDashboard?.housework_today.length ?? 0}</p>
+                <p className="mt-1 text-xs text-stone-500">small job{(todayDashboard?.housework_today.length ?? 0) === 1 ? "" : "s"} queued</p>
               </div>
               <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
                 <p className="text-sm text-stone-500">Finance</p>
                 <p className="mt-1 text-2xl font-semibold">{todayDashboard?.finance_reminders.length ?? 0}</p>
+                <p className="mt-1 text-xs text-stone-500">money nudge{(todayDashboard?.finance_reminders.length ?? 0) === 1 ? "" : "s"} waiting</p>
               </div>
               <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
                 <p className="text-sm text-stone-500">Fitness</p>
-                <p className="mt-1 text-2xl font-semibold">{todayDashboard?.fitness_today.length ?? 0}</p>
-                <p className="mt-1 text-xs text-stone-500">
-                  {todayDashboard?.next_fitness_block ? `${todayDashboard.next_fitness_block.title} next` : "No next block"}
-                </p>
-                <p className="mt-1 text-xs text-stone-500">
-                  Garmin steps week: {summaryValue(todayDashboard?.garmin_summary, "weekly_steps_total")} - VO2: {summaryValue(todayDashboard?.garmin_summary?.latest_vo2_max as Record<string, unknown> | null, "vo2_max", "No data")}
-                </p>
+                <p className="mt-1 text-lg font-semibold text-slate-950">{nextFitnessText}</p>
+                <p className="mt-1 text-xs text-stone-500">{latestStepsText}</p>
               </div>
               <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
-                <p className="text-sm text-stone-500">Reminders</p>
-                <p className="mt-1 text-2xl font-semibold">{todayDashboard?.reminders_today.length ?? 0}</p>
-                <p className="mt-1 text-xs text-stone-500">{todayDashboard?.overdue_reminders.length ?? 0} overdue</p>
+                <p className="text-sm text-stone-500">Nudges</p>
+                <p className="mt-1 text-2xl font-semibold">{visibleReminderNudges.length}</p>
+                <p className="mt-1 text-xs text-stone-500">{tuckedAwayReminderCount ? `${tuckedAwayReminderCount} more tucked away` : "quiet enough"}</p>
               </div>
               <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
                 <p className="text-sm text-stone-500">Calendar</p>
-                <p className="mt-1 text-2xl font-semibold">{todayDashboard?.system_health_summary.calendar_sync_errors ?? 0}</p>
+                <p className="mt-1 text-2xl font-semibold">{(todayDashboard?.system_health_summary.calendar_sync_errors ?? 0) ? "Check" : "Synced"}</p>
                 <p className="mt-1 text-xs text-stone-500">
-                  {summaryValue(todayDashboard?.calendar_sync_status, "unsynced_time_blocks_today")} unsynced - {summaryValue(todayDashboard?.calendar_sync_status, "google_busy_conflicts_today")} busy conflicts
+                  {summaryValue(todayDashboard?.calendar_sync_status, "unsynced_time_blocks_today")} unsynced · {summaryValue(todayDashboard?.calendar_sync_status, "google_busy_conflicts_today")} busy notes
                 </p>
               </div>
               <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
-                <p className="text-sm text-stone-500">Diagnostics</p>
-                <p className="mt-1 text-2xl font-semibold">{criticalSystemIssueCount ? "Review" : "Quiet"}</p>
-                <p className="mt-1 text-xs text-stone-500">{criticalSystemIssueCount ? "technical item tucked below" : "no critical diagnostics"}</p>
+                <p className="text-sm text-stone-500">Behind the scenes</p>
+                <p className="mt-1 text-2xl font-semibold">{criticalSystemIssueCount ? "Needs a look" : "Quiet"}</p>
+                <p className="mt-1 text-xs text-stone-500">{criticalSystemIssueCount ? "technical item tucked below" : "nothing urgent"}</p>
               </div>
+              <button
+                type="button"
+                className="rounded-lg border border-stone-200 bg-white p-4 text-left shadow-sm transition hover:border-cyan-700"
+                onClick={() => setIsCommandPaletteOpen(true)}
+              >
+                <p className="text-sm text-stone-500">Find anything</p>
+                <p className="mt-1 text-lg font-semibold text-slate-950">Search / Command</p>
+                <p className="mt-1 text-xs text-stone-500">Jump to a recipe, import, workout, bill, or setting.</p>
+              </button>
             </section>
 
             <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
               <div className="mb-4 flex items-center justify-between">
-                <h2 className="text-xl font-semibold">Today</h2>
+                <h2 className="text-xl font-semibold">Habit checkoffs</h2>
                 <span className="text-sm text-stone-500">
                   {todayHabitCount}/{habits.length}
                 </span>
               </div>
               {!isLoading && habits.length === 0 ? (
-                <EmptyState title="No habits yet." description="Create habits from the Habits page when you want a daily checkoff list." />
+                <EmptyState title="No habit checkoffs yet." description="Add only the habits you actually want to see every day. This section should feel useful, not needy." />
               ) : (
                 <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {habits.map((habit) => {
@@ -1590,21 +1618,21 @@ function AppContent() {
             <details className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
               <summary className="cursor-pointer list-none">
                 <div>
-                  <h2 className="text-xl font-semibold">System Signals</h2>
+                  <h2 className="text-xl font-semibold">Technical backstage</h2>
                   <p className="mt-1 text-sm text-stone-500">
                     {criticalSystemIssueCount
-                      ? "Open because a critical item may need attention."
+                      ? "A technical item may need attention, but it is not part of your day plan."
                       : failedImportOrSyncLogs.length
-                        ? "Quiet by default. Recent technical failures are tucked in here."
-                      : "Quiet by default. Open this when you want diagnostics."}
+                        ? "Recent technical hiccups are tucked in here instead of taking over Today."
+                      : "Quiet by default. Open only when you want to check the machinery."}
                   </p>
                 </div>
               </summary>
               <div className="mt-5">
                 <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <h3 className="text-lg font-semibold">Diagnostics</h3>
-                    <p className="mt-1 text-sm text-stone-500">Review items, suggested actions, and schedule signals</p>
+                    <h3 className="text-lg font-semibold">Backstage details</h3>
+                    <p className="mt-1 text-sm text-stone-500">Review items, suggested actions, sync hiccups, and schedule signals.</p>
                   </div>
                   <button
                     type="button"
@@ -1617,40 +1645,40 @@ function AppContent() {
 
               <div className="grid gap-4 lg:grid-cols-4">
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-4">
-                  <p className="text-sm font-semibold text-slate-700">Open Review</p>
+                  <p className="text-sm font-semibold text-slate-700">Review queue</p>
                   <p className="mt-2 text-3xl font-semibold text-slate-950">{coreReviewItems.length}</p>
                   <div className="mt-3 grid gap-2">
                     {coreReviewItems.slice(0, 3).map((item) => (
                       <p key={item.id} className="truncate text-sm text-stone-600">{item.title}</p>
                     ))}
-                    {coreReviewItems.length === 0 ? <p className="text-sm text-stone-500">Clear</p> : null}
+                    {coreReviewItems.length === 0 ? <p className="text-sm text-stone-500">Nothing waiting.</p> : null}
                   </div>
                 </div>
 
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-4">
-                  <p className="text-sm font-semibold text-slate-700">Suggested Actions</p>
+                  <p className="text-sm font-semibold text-slate-700">Suggested actions</p>
                   <p className="mt-2 text-3xl font-semibold text-slate-950">{coreActions.length}</p>
                   <div className="mt-3 grid gap-2">
                     {coreActions.slice(0, 3).map((action) => (
                       <p key={action.id} className="truncate text-sm text-stone-600">{action.title}</p>
                     ))}
-                    {coreActions.length === 0 ? <p className="text-sm text-stone-500">No suggestions</p> : null}
+                    {coreActions.length === 0 ? <p className="text-sm text-stone-500">No suggestions right now.</p> : null}
                   </div>
                 </div>
 
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-4">
-                  <p className="text-sm font-semibold text-slate-700">Failed Imports/Syncs</p>
+                  <p className="text-sm font-semibold text-slate-700">Sync/import hiccups</p>
                   <p className="mt-2 text-3xl font-semibold text-slate-950">{failedImportOrSyncLogs.length}</p>
                   <div className="mt-3 grid gap-2">
                     {failedImportOrSyncLogs.slice(0, 3).map((log) => (
                       <p key={log.id} className="truncate text-sm text-stone-600">{log.message}</p>
                     ))}
-                    {failedImportOrSyncLogs.length === 0 ? <p className="text-sm text-stone-500">No recent failures</p> : null}
+                    {failedImportOrSyncLogs.length === 0 ? <p className="text-sm text-stone-500">No recent hiccups.</p> : null}
                   </div>
                 </div>
 
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-4">
-                  <p className="text-sm font-semibold text-slate-700">Upcoming Blocks</p>
+                  <p className="text-sm font-semibold text-slate-700">Upcoming blocks</p>
                   <p className="mt-2 text-3xl font-semibold text-slate-950">{upcomingBlocks.length}</p>
                   <div className="mt-3 grid gap-2">
                     {upcomingBlocks.slice(0, 3).map((block) => (
@@ -1658,7 +1686,7 @@ function AppContent() {
                         {block.title} - {formatDate(block.date)} {formatTime(block.start_time)}
                       </p>
                     ))}
-                    {upcomingBlocks.length === 0 ? <p className="text-sm text-stone-500">Nothing scheduled</p> : null}
+                    {upcomingBlocks.length === 0 ? <p className="text-sm text-stone-500">Nothing scheduled yet.</p> : null}
                   </div>
                 </div>
               </div>
@@ -1667,9 +1695,9 @@ function AppContent() {
 
             <form onSubmit={handleDailyCloseoutSubmit} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
               <div className="mb-5">
-                <h2 className="text-xl font-semibold">End-of-Day Closeout</h2>
+                <h2 className="text-xl font-semibold">Wrap the day</h2>
                 <p className="mt-1 text-sm text-stone-500">
-                  {todayDashboard?.daily_closeout?.completed_at ? `Completed ${formatDateTime(todayDashboard.daily_closeout.completed_at)}` : "Open"}
+                  {todayDashboard?.daily_closeout?.completed_at ? `Saved ${formatDateTime(todayDashboard.daily_closeout.completed_at)}` : "Optional. Two sentences is plenty."}
                 </p>
               </div>
               <div className="grid gap-4 lg:grid-cols-3">
@@ -1678,17 +1706,17 @@ function AppContent() {
                   <textarea className="min-h-24 rounded-md border border-stone-300 px-3 py-2" value={closeoutForm.went_well} onChange={(event) => setCloseoutForm((current) => ({ ...current, went_well: event.target.value }))} />
                 </label>
                 <label className="grid gap-2 text-sm font-medium text-slate-700">
-                  Blockers
+                  Got in the way
                   <textarea className="min-h-24 rounded-md border border-stone-300 px-3 py-2" value={closeoutForm.blockers} onChange={(event) => setCloseoutForm((current) => ({ ...current, blockers: event.target.value }))} />
                 </label>
                 <label className="grid gap-2 text-sm font-medium text-slate-700">
-                  Carry forward
+                  Carry forward gently
                   <textarea className="min-h-24 rounded-md border border-stone-300 px-3 py-2" value={closeoutForm.carried_forward_notes} onChange={(event) => setCloseoutForm((current) => ({ ...current, carried_forward_notes: event.target.value }))} />
                 </label>
               </div>
               <button type="submit" className="mt-4 inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white disabled:bg-stone-400" disabled={isSavingCloseout}>
                 {isSavingCloseout ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
-                Complete day
+                Save closeout
               </button>
             </form>
 
@@ -2563,8 +2591,8 @@ function AppContent() {
         activeView={activeView}
         enabledModules={enabledModuleKeys}
         isMoreOpen={isMobileMoreOpen}
-        reviewCount={coreReviewItems.length}
-        reminderCount={todayDashboard?.overdue_reminders.length ?? 0}
+        reviewCount={peopleFacingReviewItems.length}
+        reminderCount={visibleReminderNudges.length}
         onNavigate={navigate}
         onMoreOpen={() => setIsMobileMoreOpen(true)}
         onMoreClose={() => setIsMobileMoreOpen(false)}
@@ -2648,7 +2676,7 @@ function SearchPage({
         </label>
       </section>
 
-      {error ? <ErrorState title="Search needs attention" message={error} /> : null}
+      {error ? <ErrorState title="Search could not refresh" message={error} /> : null}
       {isSearching ? <LoadingState label="Searching Life Assistant" /> : null}
 
       {!query.trim() ? (
@@ -2747,15 +2775,15 @@ function ActionNotice({
   const isBackendIssue = lower.includes("backend") || lower.includes("api url") || lower.includes("cannot reach");
   const hasTechnicalBackendDetail = isBackendIssue && (lower.includes("api url") || lower.includes("cors_allowed_origins") || lower.includes("vite_api_base_url"));
   const displayMessage = hasTechnicalBackendDetail
-    ? "The app could not complete that API request. Your page can stay open; retry once, then open System if it keeps happening."
+    ? "That request did not make it to the server cleanly. Your page is safe; retry once, then open System if it keeps happening."
     : message;
   const title = canRecoverInPlanner
-    ? "Time conflict"
+    ? "That slot is already busy"
     : isBackendIssue
-      ? "Backend connection issue"
+      ? "Server connection paused"
       : compact
-        ? "Action needs attention"
-        : "This action did not complete";
+        ? "Needs a quick look"
+        : "That did not land";
   const toneClass = isBackendIssue
     ? "border-stone-200 bg-stone-50 text-stone-800"
     : canRecoverInPlanner
@@ -2769,8 +2797,8 @@ function ActionNotice({
         <div className="min-w-0 flex-1">
           <p className="font-semibold">{title}</p>
           <p className="mt-1 text-sm leading-6">{displayMessage}</p>
-          {canRecoverInPlanner ? <p className="mt-1 text-sm leading-6">Open Planner to move one of the blocks, or create a flexible Schedule Request so the Planner can find another slot.</p> : null}
-          {isBackendIssue ? <p className="mt-1 text-sm leading-6">This usually means the frontend loaded but the API request could not complete. Retry once, then check System if it keeps happening.</p> : null}
+          {canRecoverInPlanner ? <p className="mt-1 text-sm leading-6">Nothing changed. Open Planner to move one of the blocks, or create a flexible request and let the Planner find a better pocket.</p> : null}
+          {isBackendIssue ? <p className="mt-1 text-sm leading-6">The app is still open. Retry once; if it keeps happening, System has the technical details.</p> : null}
           {hasTechnicalBackendDetail ? (
             <div className="mt-2">
               <button
@@ -2801,7 +2829,7 @@ function ActionNotice({
                 disabled={isRefreshing}
               >
                 {isRefreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
-                Refresh data
+                Try again
               </button>
             ) : null}
           </div>

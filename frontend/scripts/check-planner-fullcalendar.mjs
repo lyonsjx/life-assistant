@@ -50,7 +50,7 @@ const requiredSnippets = {
     "Generate My Week",
     "Plan Today",
     "New",
-    "Process Pending",
+    "Place Requests",
     "PlannerMoreMenu",
   ],
   settings: [

@@ -327,7 +327,7 @@ export default function PlannerCalendarPage({
       const week = await generateScheduleWeek({ week_start: currentWeekStart });
       setLoadedWeeks((current) => ({ ...current, [week.week_start]: week }));
       await Promise.all([loadVisibleRange(), loadPlannerDrawers()]);
-      setCalendarMessage("Generated this calendar week.");
+      setCalendarMessage("This week has been refreshed.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to generate week."));
     } finally {
@@ -351,7 +351,7 @@ export default function PlannerCalendarPage({
       await createScheduleRequest(buildScheduleRequestPayload(requestForm));
       setShowRequestDrawer(false);
       await loadPlannerDrawers();
-      setCalendarMessage("Schedule request created. Use Process Pending when you want the Planner to place it.");
+      setCalendarMessage("Request saved. Use Place Requests when you want the Planner to fit it in.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to create schedule request."));
     } finally {
@@ -367,7 +367,7 @@ export default function PlannerCalendarPage({
     try {
       await processPendingScheduleRequests();
       await Promise.all([loadVisibleRange(), loadPlannerDrawers(), onRefreshSchedule()]);
-      setCalendarMessage("Pending schedule requests processed.");
+      setCalendarMessage("The Planner placed the requests it could fit.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to process pending requests."));
     } finally {
@@ -384,7 +384,7 @@ export default function PlannerCalendarPage({
       const detected = await detectScheduleConflicts({ start_date: rangeStart ? formatDateKey(rangeStart) : currentWeekStart, end_date: rangeEndKey(rangeEnd) });
       setConflicts(detected);
       setShowConflictsDrawer(true);
-      setCalendarMessage(detected.length ? `Found ${detected.length} conflicts to review.` : "No schedule conflicts found in this range.");
+      setCalendarMessage(detected.length ? `Found ${detected.length} schedule note${detected.length === 1 ? "" : "s"} to review.` : "No schedule notes found in this range.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to detect schedule conflicts."));
     } finally {
@@ -396,7 +396,7 @@ export default function PlannerCalendarPage({
     try {
       await resolveScheduleConflict(conflict.id);
       await loadPlannerDrawers();
-      setCalendarMessage("Conflict resolved.");
+      setCalendarMessage("Schedule note marked handled.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to resolve conflict."));
     }
@@ -406,7 +406,7 @@ export default function PlannerCalendarPage({
     try {
       await dismissScheduleConflict(conflict.id);
       await loadPlannerDrawers();
-      setCalendarMessage("Conflict dismissed.");
+      setCalendarMessage("Schedule note dismissed.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to dismiss conflict."));
     }
@@ -449,7 +449,7 @@ export default function PlannerCalendarPage({
 
       {calendarError ? (
         <ErrorState
-          title="Planner action needs attention"
+          title="Planner needs a quick adjustment"
           message={calendarError}
           actions={
             <>
@@ -465,12 +465,12 @@ export default function PlannerCalendarPage({
                     setShowRequestDrawer(true);
                   }}
                 >
-                  Request a different slot
+                  Ask Planner for another slot
                 </button>
               ) : null}
               {calendarConstraint ? (
                 <button type="button" className="rounded-md border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950 hover:border-amber-500" onClick={() => setShowConflictsDrawer(true)}>
-                  Open conflicts
+                  Open schedule notes
                 </button>
               ) : null}
               <RetryButton onRetry={() => void loadVisibleRange()} isLoading={calendarLoading} label="Refresh calendar" />

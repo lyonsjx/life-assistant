@@ -271,7 +271,7 @@ export default function FitnessSection() {
       setMessage(successMessage);
     } catch (caught) {
       setMessage(null);
-      setError(friendlyErrorMessage(caught, "Fitness action failed"));
+      setError(friendlyErrorMessage(caught, "Fitness could not finish that"));
     } finally {
       setIsSaving(false);
     }
@@ -358,7 +358,7 @@ export default function FitnessSection() {
   return (
     <section className="grid gap-6">
       {confirmationDialog}
-      {error ? <ErrorState title="Fitness needs attention" message={error} actions={<RetryButton onRetry={() => void loadFitness()} isLoading={isLoading} />} /> : null}
+      {error ? <ErrorState title="Fitness could not refresh" message={error} actions={<RetryButton onRetry={() => void loadFitness()} isLoading={isLoading} />} /> : null}
       {warning && !error ? (
         <div className="flex w-fit max-w-3xl items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" role="status" aria-live="polite">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -488,7 +488,7 @@ export default function FitnessSection() {
             title="Planned Runs"
             workouts={runs}
             type="run"
-            onSchedule={(id) => runAction(() => requestRunningWorkoutSchedule(id), "Run schedule request created. Open Planner and run Process Pending when you want it placed on the calendar.")}
+            onSchedule={(id) => runAction(() => requestRunningWorkoutSchedule(id), "Run request saved. Open Planner and choose Place Requests when you want the app to fit it in.")}
             onComplete={(id) => runAction(() => completeRunningWorkout(id), "Run marked complete.")}
             onSkip={(id) => runAction(() => skipRunningWorkout(id), "Run skipped.")}
           />
@@ -529,7 +529,7 @@ export default function FitnessSection() {
             title="Planned Lifts"
             workouts={lifts}
             type="lift"
-            onSchedule={(id) => runAction(() => requestLiftingWorkoutSchedule(id), "Lift schedule request created. Open Planner and run Process Pending when you want it placed on the calendar.")}
+            onSchedule={(id) => runAction(() => requestLiftingWorkoutSchedule(id), "Lift request saved. Open Planner and choose Place Requests when you want the app to fit it in.")}
             onComplete={(id) => runAction(() => completeLiftingWorkout(id), "Lift marked complete.")}
             onSkip={(id) => runAction(() => skipLiftingWorkout(id), "Lift skipped.")}
           />
@@ -761,7 +761,7 @@ export default function FitnessSection() {
               <p className="text-sm text-stone-600">{item.severity} - {formatDateTime(item.created_at)}</p>
             </div>
           )} />
-          <ListPanel title="Fitness Conflicts" empty="No fitness conflicts." items={dashboard?.schedule_conflicts ?? []} render={(item) => (
+          <ListPanel title="Fitness schedule notes" empty="No fitness schedule notes." items={dashboard?.schedule_conflicts ?? []} render={(item) => (
             <div>
               <p className="font-semibold text-slate-950">{item.title}</p>
               <p className="text-sm text-stone-600">{item.severity}</p>

@@ -168,12 +168,12 @@ export default function SchedulingPanel({ weekStart, onScheduleChanged }: { week
 
   return (
     <section className="grid gap-6">
-      {error ? <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div> : null}
+      {error ? <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">{error}</div> : null}
 
       <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <h2 className="text-xl font-semibold">Scheduling Requests</h2>
+            <h2 className="text-xl font-semibold">Requests for the Planner</h2>
             <p className="mt-1 text-sm text-stone-500">{pendingRequests.length} pending, {scheduledRequests.length} scheduled</p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -184,7 +184,7 @@ export default function SchedulingPanel({ weekStart, onScheduleChanged }: { week
               onClick={() => void runAction(() => processPendingScheduleRequests(), true)}
             >
               {isWorking ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
-              Process Pending
+              Place requests
             </button>
             <button
               type="button"
@@ -353,8 +353,8 @@ export default function SchedulingPanel({ weekStart, onScheduleChanged }: { week
       <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <h2 className="text-xl font-semibold">Schedule Conflicts</h2>
-            <p className="mt-1 text-sm text-stone-500">{conflicts.length} open conflicts</p>
+            <h2 className="text-xl font-semibold">Schedule notes</h2>
+            <p className="mt-1 text-sm text-stone-500">{conflicts.length} open note{conflicts.length === 1 ? "" : "s"}</p>
           </div>
           <button
             type="button"
@@ -363,7 +363,7 @@ export default function SchedulingPanel({ weekStart, onScheduleChanged }: { week
             onClick={() => void runAction(() => detectScheduleConflicts({ start_date: weekStart }), false)}
           >
             <AlertTriangle className="h-4 w-4" aria-hidden="true" />
-            Detect Conflicts
+            Check schedule notes
           </button>
         </div>
 

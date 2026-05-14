@@ -947,7 +947,7 @@ export default function FinanceSection() {
         </nav>
       </section>
 
-      {error ? <ErrorState title="Finance needs attention" message={error} actions={<RetryButton onRetry={() => void loadFinance()} isLoading={isLoading} />} /> : null}
+      {error ? <ErrorState title="Finance could not refresh" message={error} actions={<RetryButton onRetry={() => void loadFinance()} isLoading={isLoading} />} /> : null}
       {message && !error ? (
         <div className="inline-flex w-fit items-center gap-2 rounded-md border border-emerald-100 bg-emerald-50 px-3 py-2 text-sm text-emerald-900" role="status" aria-live="polite">
           <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
@@ -993,7 +993,7 @@ export default function FinanceSection() {
                 rows={[
                   { key: "latest", title: "Latest successful import", meta: dashboard?.latest_successful_import_date ?? "Never" },
                   { key: "review", title: "Rows needing review", meta: String(dashboard?.raw_rows_needing_review ?? 0) },
-                  { key: "failed", title: "Failed imports", meta: String(dashboard?.failed_imports ?? 0) },
+                  { key: "failed", title: "Import hiccups", meta: String(dashboard?.failed_imports ?? 0) },
                   { key: "uncategorized", title: "Uncategorized imported transactions", meta: String(dashboard?.uncategorized_imported_transactions ?? 0) },
                 ]}
               />
@@ -1699,7 +1699,7 @@ export default function FinanceSection() {
 
             <Panel title="Failed Imports">
               <SimpleList
-                empty="No failed imports."
+                empty="No import hiccups."
                 rows={failedRuns.map((run) => ({
                   key: String(run.id),
                   title: run.original_filename,

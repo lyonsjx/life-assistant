@@ -38,11 +38,11 @@ export function PlannerMoreMenu({
           </button>
           <button type="button" className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left font-semibold text-slate-700 hover:bg-stone-50" onClick={() => run(onOpenConflicts)}>
             <TriangleAlert className="h-4 w-4" aria-hidden="true" />
-            Conflicts
+            Schedule notes
           </button>
           <button type="button" className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left font-semibold text-slate-700 hover:bg-stone-50" onClick={() => run(onDetectConflicts)}>
             <TriangleAlert className="h-4 w-4" aria-hidden="true" />
-            Detect Conflicts
+            Check schedule notes
           </button>
           <button type="button" className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left font-semibold text-slate-700 hover:bg-stone-50" onClick={() => run(onOpenSettings)}>
             <Settings2 className="h-4 w-4" aria-hidden="true" />

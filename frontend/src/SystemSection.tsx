@@ -497,7 +497,7 @@ export default function SystemSection() {
   return (
     <div className="grid gap-6">
       {confirmationDialog}
-      {error ? <ErrorState title="System action needs attention" message={error} actions={<RetryButton onRetry={() => void loadSystem()} isLoading={isLoading} />} /> : null}
+      {error ? <ErrorState title="System could not refresh" message={error} actions={<RetryButton onRetry={() => void loadSystem()} isLoading={isLoading} />} /> : null}
       {message && !error ? (
         <div className="inline-flex w-fit items-start gap-2 rounded-md border border-emerald-100 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900" role="status" aria-live="polite">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -510,7 +510,7 @@ export default function SystemSection() {
         <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-xl font-semibold">System Health</h2>
-            <p className="mt-1 text-sm text-stone-500">{health?.warnings.length ?? 0} warnings</p>
+            <p className="mt-1 text-sm text-stone-500">Backstage checks for backups, storage, sync, and deployment.</p>
           </div>
           <StatusBadge status={health?.database_reachable ? "database reachable" : "database issue"} />
         </div>
@@ -520,11 +520,11 @@ export default function SystemSection() {
             <p className="mt-1 font-semibold">{formatDateTime(health?.last_successful_backup?.finished_at ?? null)}</p>
           </div>
           <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
-            <p className="text-sm text-stone-500">Failed backups</p>
+            <p className="text-sm text-stone-500">Backup hiccups</p>
             <p className="mt-1 font-semibold">{health?.failed_backup_count ?? 0}</p>
           </div>
           <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
-            <p className="text-sm text-stone-500">Critical review items</p>
+            <p className="text-sm text-stone-500">Technical items needing a look</p>
             <p className="mt-1 font-semibold">{health?.open_critical_review_items ?? 0}</p>
           </div>
           <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
@@ -544,8 +544,8 @@ export default function SystemSection() {
         <div className="mt-5 rounded-lg border border-cyan-100 bg-cyan-50 p-4">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <h3 className="font-semibold text-cyan-950">Developer Access</h3>
-              <p className="mt-1 text-sm text-cyan-900">Use `make dev` and `make mobile-url` from the repository root for local phone access.</p>
+              <h3 className="font-semibold text-cyan-950">Developer access</h3>
+              <p className="mt-1 text-sm text-cyan-900">Local startup and phone testing live here when you are working on the app.</p>
             </div>
             <span className={`w-fit rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${badgeClass(devHealth?.app_status === "ok" ? "completed" : "warning")}`}>
               {devHealth?.app_status ?? "unknown"}
@@ -1000,18 +1000,18 @@ export default function SystemSection() {
 
       <section className="grid gap-6 lg:grid-cols-2">
         <div className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-          <h2 className="text-xl font-semibold">Recent Errors</h2>
+          <h2 className="text-xl font-semibold">Recent technical hiccups</h2>
           <div className="mt-4 grid gap-3">
             {recentErrors.length === 0 ? (
-              <EmptyState title="No recent errors." description="System logs will show here when backend jobs or integrations fail." className="py-5" />
+              <EmptyState title="No recent technical hiccups." description="System logs will show here when backend jobs or integrations need a look." className="py-5" />
             ) : (
               recentErrors.map((log) => (
-                <article key={log.id} className="rounded-lg border border-rose-100 bg-rose-50 p-3">
+                <article key={log.id} className="rounded-lg border border-amber-100 bg-amber-50 p-3">
                   <div className="flex items-start gap-2">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" aria-hidden="true" />
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
                     <div>
-                      <p className="text-sm font-semibold text-rose-900">{log.message}</p>
-                      <p className="mt-1 text-xs text-rose-700">{log.module} - {formatDateTime(log.created_at)}</p>
+                      <p className="text-sm font-semibold text-amber-950">{log.message}</p>
+                      <p className="mt-1 text-xs text-amber-800">{log.module} - {formatDateTime(log.created_at)}</p>
                     </div>
                   </div>
                 </article>
@@ -1136,7 +1136,7 @@ export default function SystemSection() {
               <p className="mt-1 font-semibold">{reviewItems.filter((item) => item.source_module === "calendar").length}</p>
             </div>
             {calendarStatus?.integration?.last_error ? (
-              <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
+              <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
                 <p>{formatCalendarSystemError(calendarStatus.integration.last_error)}</p>
                 <details className="mt-2">
                   <summary className="cursor-pointer font-semibold">Technical details</summary>
@@ -1151,7 +1151,7 @@ export default function SystemSection() {
           <div className="flex items-center justify-between gap-3">
             <div>
               <h2 className="text-xl font-semibold">Reminder Scheduler</h2>
-              <p className="mt-1 text-sm text-stone-500">{overdueReminders.length} overdue reminders</p>
+              <p className="mt-1 text-sm text-stone-500">{overdueReminders.length} waiting from earlier</p>
             </div>
             <button
               type="button"
@@ -1164,13 +1164,13 @@ export default function SystemSection() {
           </div>
           <div className="mt-4 grid gap-3">
             <div className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2">
-              <p className="text-sm text-stone-500">Failed notification events</p>
+              <p className="text-sm text-stone-500">Delivery hiccups</p>
               <p className="mt-1 font-semibold">{notificationEvents.filter((event) => event.status === "failed").length}</p>
             </div>
             {overdueReminders.slice(0, 3).map((reminder) => (
-              <article key={reminder.id} className="rounded-lg border border-rose-100 bg-rose-50 p-3">
-                <p className="text-sm font-semibold text-rose-950">{reminder.title}</p>
-                <p className="mt-1 text-xs text-rose-700">{reminder.source_module} - due {formatDateTime(reminder.due_at)}</p>
+              <article key={reminder.id} className="rounded-lg border border-amber-100 bg-amber-50 p-3">
+                <p className="text-sm font-semibold text-amber-950">{reminder.title}</p>
+                <p className="mt-1 text-xs text-amber-800">{reminder.source_module} - waiting since {formatDateTime(reminder.due_at)}</p>
               </article>
             ))}
           </div>

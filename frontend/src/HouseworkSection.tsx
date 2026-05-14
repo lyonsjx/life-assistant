@@ -251,7 +251,7 @@ function HouseworkSection() {
       if (successMessage) setMessage(successMessage);
       await loadData();
     } catch (caught) {
-      setError(friendlyErrorMessage(caught, "Housework action failed"));
+      setError(friendlyErrorMessage(caught, "Housework could not finish that"));
     } finally {
       setBusy(false);
     }
@@ -383,7 +383,7 @@ function HouseworkSection() {
         {navButton("review", "Review", <CheckCircle2 className="h-4 w-4" aria-hidden="true" />)}
       </div>
 
-      {error ? <ErrorState title="Housework needs attention" message={error} actions={<RetryButton onRetry={() => void loadData()} isLoading={busy} />} /> : null}
+      {error ? <ErrorState title="Housework could not refresh" message={error} actions={<RetryButton onRetry={() => void loadData()} isLoading={busy} />} /> : null}
       {message ? (
         <div className="inline-flex w-fit items-center gap-2 rounded-md border border-emerald-100 bg-emerald-50 px-3 py-2 text-sm text-emerald-900" role="status" aria-live="polite">
           <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
@@ -428,8 +428,8 @@ function HouseworkSection() {
           <Panel title="Schedule Requests">
             <SimpleList items={(dashboard?.schedule_requests ?? []).map((request) => `${request.title} - ${request.status}`)} empty="No pending housework requests." />
           </Panel>
-          <Panel title="Schedule Conflicts">
-            <SimpleList items={(dashboard?.schedule_conflicts ?? []).map((conflict) => `${conflict.title} - ${conflict.severity}`)} empty="No housework conflicts." />
+          <Panel title="Schedule notes">
+            <SimpleList items={(dashboard?.schedule_conflicts ?? []).map((conflict) => `${conflict.title} - ${conflict.severity}`)} empty="No housework schedule notes." />
           </Panel>
         </div>
       ) : null}
@@ -694,7 +694,7 @@ function HouseworkSection() {
               {approvedUnscheduledChunks.map((chunk) => (
                 <div key={chunk.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-stone-200 bg-white p-3">
                   <span>{chunk.title} - {chunk.estimated_minutes} min</span>
-                  <button className={secondaryButtonClass} type="button" onClick={() => runAction(() => scheduleCleaningChunk(chunk.id, todayKey()), "Schedule request created. Open Planner and run Process Pending when you want it placed on the calendar.")}>Request today</button>
+                  <button className={secondaryButtonClass} type="button" onClick={() => runAction(() => scheduleCleaningChunk(chunk.id, todayKey()), "Request saved. Open Planner and choose Place Requests when you want the app to fit it in.")}>Request today</button>
                 </div>
               ))}
             </div>

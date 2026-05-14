@@ -175,7 +175,7 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
   async function selectedReason(defaultReason: string) {
     return prompt({
       title: "Add an optional reason",
-      description: "This note is saved with the review item action so future-you can tell why it was handled.",
+      description: "This is just a breadcrumb for later, not another chore.",
       label: "Reason",
       defaultValue: defaultReason,
       confirmLabel: "Continue",
@@ -253,7 +253,7 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
   return (
     <SectionCard
       title="Review Queue"
-      description="Grouped triage for items that need a decision, follow-up, or a quick check."
+      description="A parking lot for things that need a decision. It is not meant to run your day."
       actions={
         <ActionButtonGroup>
           <Button onClick={() => void load()}>Refresh</Button>
@@ -264,7 +264,7 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
     >
       {promptDialog}
       {confirmationDialog}
-      {error ? <ErrorState title="Review Queue needs attention" message={error} actions={<RetryButton onRetry={() => void load()} isLoading={isLoading} />} /> : null}
+      {error ? <ErrorState title="Review Queue could not refresh" message={error} actions={<RetryButton onRetry={() => void load()} isLoading={isLoading} />} /> : null}
       {feedback && !error ? (
         <div className="inline-flex w-fit items-center gap-2 rounded-md border border-emerald-100 bg-emerald-50 px-3 py-2 text-sm text-emerald-900" role="status" aria-live="polite">
           <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
@@ -279,12 +279,12 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
       ) : null}
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-        <SummaryCard label="Critical" value={summary?.critical_open ?? 0} tone="rose" />
-        <SummaryCard label="Important" value={summary?.important_open ?? 0} tone="amber" />
+        <SummaryCard label="Needs attention" value={summary?.critical_open ?? 0} tone="rose" />
+        <SummaryCard label="Worth checking" value={summary?.important_open ?? 0} tone="amber" />
         <SummaryCard label="Snoozed" value={summary?.snoozed_count ?? 0} />
-        <SummaryCard label="Total open" value={summary?.total_open ?? 0} />
-        <SummaryCard label="Oldest open" value={summary?.oldest_open_item ? formatAge(summary.oldest_open_item.created_at) : "None"} />
-        <SummaryCard label="Suggested next" value={summary?.suggested_next_item?.title ?? "None"} compact />
+        <SummaryCard label="Waiting" value={summary?.total_open ?? 0} />
+        <SummaryCard label="Oldest" value={summary?.oldest_open_item ? formatAge(summary.oldest_open_item.created_at) : "None"} />
+        <SummaryCard label="Start here" value={summary?.suggested_next_item?.title ?? "Nothing urgent"} compact />
       </div>
 
       <div className="grid gap-3 lg:grid-cols-4">
@@ -331,10 +331,10 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
             Clear selection
           </Button>
           <Button size="sm" variant="success" disabled={!selectedIds.size} onClick={() => void bulkResolveSelected()}>
-            Bulk resolve
+            Mark handled
           </Button>
           <Button size="sm" disabled={!selectedIds.size} onClick={() => void bulkDismissSelected()}>
-            Bulk dismiss
+            Dismiss selected
           </Button>
           <Button size="sm" disabled={!selectedIds.size} onClick={() => void bulkSnoozeUntil(tomorrowMorning())}>
             Snooze to tomorrow
@@ -350,7 +350,7 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
       ) : visibleItems.length === 0 ? (
         <EmptyState
           title={textSearch || severity || sourceModule || pinnedOnly || hasActionUrl ? "No items match these filters." : "No open review items."}
-          description={textSearch || severity || sourceModule || pinnedOnly || hasActionUrl ? "Clear filters to widen the queue." : "You can run Insights, check Today, or move into Weekly Review."}
+          description={textSearch || severity || sourceModule || pinnedOnly || hasActionUrl ? "Clear filters to widen the queue." : "The parking lot is clear. Go back to Today and follow the plan."}
           actions={
             <>
               <Button onClick={clearFilters}>Clear filters</Button>
@@ -390,16 +390,16 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
                         {item.action_url ? (
                           <Button onClick={() => openInternalRoute(item.action_url || "/review")}>
                             <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-                            Open Source
+                            Open source
                           </Button>
                         ) : null}
                         <Button variant="success" onClick={() => void resolveItem(item)}>
                           <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                          Resolve
+                          Handled
                         </Button>
                         <Button onClick={() => void dismissItem(item)}>
                           <XCircle className="h-4 w-4" aria-hidden="true" />
-                          Dismiss
+                          Not needed
                         </Button>
                         <Button onClick={() => void runAction("Snoozing review item", () => snoozeCoreReviewItem(item.id, laterToday(), "Later today"))}>
                           <Clock3 className="h-4 w-4" aria-hidden="true" />
@@ -409,10 +409,10 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
                           {item.pinned ? "Unpin" : "Pin"}
                         </Button>
                         <Button onClick={() => void runAction("Creating action item", () => createActionFromReviewItem(item.id))}>
-                          Create Action
+                          Make action
                         </Button>
                         <Button onClick={() => void runAction("Creating schedule request", () => createScheduleRequestFromReviewItem(item.id))}>
-                          Request Time
+                          Ask Planner
                         </Button>
                       </div>
                     </div>

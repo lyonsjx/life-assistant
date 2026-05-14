@@ -286,7 +286,7 @@ export default function CommandPalette({ isOpen, onClose, enabledModules, onNavi
           </button>
         </div>
 
-        {error ? <ErrorState title="Command Palette needs attention" message={error} className="rounded-none border-x-0 border-t-0" /> : null}
+        {error ? <ErrorState title="Command Palette could not refresh" message={error} className="rounded-none border-x-0 border-t-0" /> : null}
         {result ? <div className="border-b border-cyan-100 bg-cyan-50 px-4 py-3 text-sm text-cyan-900">{result.message}</div> : null}
 
         <div className="max-h-[58vh] overflow-y-auto p-3">

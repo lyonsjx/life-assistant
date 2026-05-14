@@ -50,7 +50,7 @@ export default function MobileNavigation({ activeView, isMoreOpen, enabledModule
               >
                 <Icon className="h-5 w-5" aria-hidden="true" />
                 <span>{tab.label}</span>
-                {tab.view === "review" && reviewCount ? <span className="absolute mt-[-36px] ml-8 rounded-full bg-rose-600 px-1.5 text-[10px] text-white">{reviewCount}</span> : null}
+                {tab.view === "review" && reviewCount ? <span className="absolute mt-[-36px] ml-8 rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{reviewCount > 9 ? "9+" : reviewCount}</span> : null}
               </button>
             );
           })}
@@ -102,7 +102,7 @@ export default function MobileNavigation({ activeView, isMoreOpen, enabledModule
                           <Icon className="h-5 w-5 text-cyan-800" aria-hidden="true" />
                           <span>
                             {item.label}
-                            {count ? <span className="ml-2 rounded-full bg-rose-600 px-1.5 text-xs text-white">{count}</span> : null}
+                            {count ? <span className="ml-2 rounded-full bg-amber-500 px-1.5 text-xs text-white">{count > 9 ? "9+" : count}</span> : null}
                           </span>
                         </button>
                       );
