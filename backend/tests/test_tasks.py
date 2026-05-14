@@ -8,7 +8,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
 from app.main import app, build_schedule_week, generate_week_schedule, seed_default_schedule_data, update_time_block
-from app.models import ScheduleTemplate, TimeBlock, TimeBlockUpdate
+from app.models import ReviewItem, ScheduleConflict, ScheduleTemplate, TimeBlock, TimeBlockUpdate
 
 
 @pytest.fixture
@@ -498,6 +498,72 @@ def test_status_only_skip_allows_existing_overlapping_time_block() -> None:
         assert updated.status == "skipped"
         assert updated.google_sync_status == "hidden"
         assert updated.google_sync_error == "Hidden by user in Life Assistant"
+
+
+def test_hiding_time_block_resolves_related_conflict_and_review_item() -> None:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        block = TimeBlock(
+            title="Private event: james.lyons@torontomu.ca",
+            category="calendar",
+            day_of_week=0,
+            date=date(2026, 5, 11),
+            start_time=time(9, 0),
+            end_time=time(10, 0),
+            estimated_minutes=60,
+            priority="medium",
+            rigidity="fixed",
+            recurrence="none",
+            status="scheduled",
+            source_type="google_calendar",
+            google_sync_status="imported",
+            google_calendar_event_id="private-old-3",
+        )
+        session.add(block)
+        session.commit()
+        session.refresh(block)
+
+        conflict = ScheduleConflict(
+            date=block.date,
+            conflict_type="overlap",
+            severity="warning",
+            title="Private event overlaps with work",
+            description="Imported calendar placeholder overlaps with a planned block.",
+            source_module="scheduling",
+            source_object_type="time_block",
+            source_object_id=block.id,
+            related_time_block_id=block.id,
+            status="open",
+        )
+        session.add(conflict)
+        session.commit()
+        session.refresh(conflict)
+        review = ReviewItem(
+            source_module="scheduling",
+            source_object_type="schedule_conflict",
+            source_object_id=conflict.id,
+            title=conflict.title,
+            description=conflict.description,
+            severity="warning",
+            status="open",
+        )
+        session.add(review)
+        session.commit()
+        session.refresh(review)
+
+        updated = update_time_block(block.id or 0, TimeBlockUpdate(status="skipped"), session)
+
+        session.refresh(conflict)
+        session.refresh(review)
+        assert updated.status == "skipped"
+        assert conflict.status == "resolved"
+        assert conflict.resolved_at is not None
+        assert review.status == "resolved"
 
 
 def test_seed_reconciles_existing_default_sleep_time_blocks() -> None:

@@ -879,3 +879,14 @@ Changes applied:
 Validation:
 - `.venv/bin/pytest tests/test_calendar_integration.py tests/test_tasks.py -q` from `backend/`
 - `npm run test:planner && npm run build` from `frontend/`
+
+## Follow-Up Sweep Notes - Calendar Hide Cleanup
+
+Changes applied:
+- Hiding/skipping/cancelling a TimeBlock now resolves open ScheduleConflicts that point at that block and resolves the linked ReviewItem through the existing conflict workflow.
+- This is specifically meant to prevent stale imported Google blocks from continuing to generate conflict/review noise after the user has hidden them from Planner.
+- Generic backend/API failure messages are less implementation-heavy. The UI no longer leads with endpoint paths for ordinary failed actions.
+
+Validation:
+- `.venv/bin/pytest tests/test_tasks.py tests/test_calendar_integration.py -q` from `backend/`
+- `npm run test:states && npm run test:planner` from `frontend/`

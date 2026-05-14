@@ -368,10 +368,10 @@ async function responseErrorMessage(response: Response, path: string) {
   }
   const detail = payloadDetail ?? textDetail;
   if (response.status >= 500) {
-    return detail ? `The backend hit an error while handling ${path}: ${detail}` : `The backend hit an error while handling ${path}. Check the System page or backend logs for details.`;
+    return detail ? `The backend hit an error: ${detail}` : "The backend hit an error. Check the System page or backend logs for details.";
   }
   if (detail) return detail;
-  return `Request to ${path} failed with status ${response.status}.`;
+  return `That request did not finish. The backend returned status ${response.status}.`;
 }
 
 async function probeBackendHealth(): Promise<boolean> {
@@ -501,9 +501,9 @@ async function request<T>(path: string, options?: ApiRequestInit, retry = true):
     window.dispatchEvent(new CustomEvent("life-assistant:api-status", { detail: { backendReachable: backendHealthy } }));
     throw new Error(
       timedOut
-        ? timeoutMessage || "This request timed out. The backend may still be working, but the app stopped waiting so the screen does not spin forever."
+          ? timeoutMessage || "This request timed out. The backend may still be working, but the app stopped waiting so the screen does not spin forever."
         : backendHealthy
-          ? `The backend health check is reachable, but this request did not complete: ${path}. Refresh the page, sign in again if prompted, and retry the action.`
+          ? "The backend is online, but this action did not finish. Refresh the data, sign in again if prompted, and retry."
           : likelyCorsOrNetworkMessage(),
     );
   } finally {

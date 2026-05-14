@@ -59,6 +59,7 @@ from .reminders.service import (
     dismiss_time_block_reminders,
     get_reminder_settings,
 )
+from .scheduling.conflict_detection import resolve_conflict
 from .scheduling.routes import router as scheduling_router
 from .scheduling.seed import seed_default_scheduling_data
 from .search.routes import router as search_router
@@ -140,6 +141,7 @@ from .models import (
     RoutineRead,
     RoutineUpdate,
     ScheduleDay,
+    ScheduleConflict,
     ScheduleGenerateRequest,
     ScheduleRequest,
     ScheduleTemplate,
@@ -1402,6 +1404,27 @@ def update_time_block(
         complete_time_block_reminders(session, db_block)
     elif db_block.status in {"skipped", "cancelled", "archived"}:
         dismiss_time_block_reminders(session, db_block)
+        if db_block.id is not None:
+            related_conflicts = list(
+                session.exec(
+                    select(ScheduleConflict).where(
+                        ScheduleConflict.status == "open",
+                        ScheduleConflict.related_time_block_id == db_block.id,
+                    )
+                ).all()
+            )
+            source_conflicts = list(
+                session.exec(
+                    select(ScheduleConflict).where(
+                        ScheduleConflict.status == "open",
+                        ScheduleConflict.source_object_type == "time_block",
+                        ScheduleConflict.source_object_id == db_block.id,
+                    )
+                ).all()
+            )
+            for conflict in {conflict.id: conflict for conflict in related_conflicts + source_conflicts if conflict.id is not None}.values():
+                resolve_conflict(session, conflict)
+            session.refresh(db_block)
     else:
         create_time_block_reminders(session, db_block)
     return db_block
