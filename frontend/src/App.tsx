@@ -2829,7 +2829,7 @@ function ActionNotice({
 
 function SuccessNotice({ message, onDismiss }: { message: string; onDismiss: () => void }) {
   return (
-    <section className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-950 shadow-sm" role="status" aria-live="polite">
+    <section className="fixed bottom-24 left-3 right-3 z-50 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-950 shadow-lg sm:left-auto sm:right-4 sm:max-w-md md:bottom-4" role="status" aria-live="polite">
       <div className="flex items-start gap-3">
         <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <div className="min-w-0 flex-1">

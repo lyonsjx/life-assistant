@@ -615,6 +615,63 @@ def test_cleanup_imported_blocks_hides_legacy_private_placeholder_without_source
     assert block.google_sync_error == "Private Google Calendar placeholder events are hidden from Planner"
 
 
+def test_cleanup_resolves_conflicts_for_already_hidden_google_blocks(session: Session) -> None:
+    block = TimeBlock(
+        title="Old imported calendar block",
+        category="calendar",
+        date=date(2026, 5, 11),
+        day_of_week=0,
+        start_time=time(9, 0),
+        end_time=time(10, 0),
+        estimated_minutes=60,
+        priority="medium",
+        rigidity="fixed",
+        recurrence="none",
+        status="skipped",
+        source_type="google_calendar",
+        google_sync_status="hidden",
+        google_calendar_event_id="old-hidden-conflict",
+    )
+    session.add(block)
+    session.commit()
+    session.refresh(block)
+    conflict = ScheduleConflict(
+        date=block.date,
+        conflict_type="overlap",
+        severity="warning",
+        title="Old hidden calendar block still conflicts",
+        description="A stale hidden imported block should not keep warning.",
+        source_module="scheduling",
+        source_object_type="time_block",
+        source_object_id=block.id,
+        related_time_block_id=block.id,
+        status="open",
+    )
+    session.add(conflict)
+    session.commit()
+    session.refresh(conflict)
+    review = ReviewItem(
+        source_module="scheduling",
+        source_object_type="schedule_conflict",
+        source_object_id=conflict.id,
+        title=conflict.title,
+        description=conflict.description,
+        severity="warning",
+        status="open",
+    )
+    session.add(review)
+    session.commit()
+    session.refresh(review)
+
+    summary = cleanup_google_calendar_imported_blocks(session)
+
+    session.refresh(conflict)
+    session.refresh(review)
+    assert summary["conflicts_resolved"] == 1
+    assert conflict.status == "resolved"
+    assert review.status == "resolved"
+
+
 def test_planner_import_skips_and_retires_existing_private_google_placeholder(session: Session) -> None:
     busy_event = GoogleBusyEvent(
         google_calendar_id="school-calendar",

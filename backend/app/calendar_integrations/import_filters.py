@@ -7,6 +7,8 @@ from sqlmodel import Session, select
 
 from ..models import CalendarSyncMapping, GoogleBusyEvent, GoogleCalendarImportFilter, ReviewItem, ScheduleConflict, TimeBlock, utc_now
 
+INACTIVE_TIME_BLOCK_STATUSES = {"cancelled", "skipped", "completed", "archived"}
+
 
 def _normalize(value: str | None) -> str:
     return (value or "").strip().casefold()
@@ -148,6 +150,27 @@ def _resolve_conflicts_for_block(session: Session, block: TimeBlock) -> None:
             session.add(review)
 
 
+def resolve_conflicts_for_inactive_time_blocks(session: Session) -> int:
+    resolved_count = 0
+    conflicts = session.exec(
+        select(ScheduleConflict).where(
+            ScheduleConflict.status == "open",
+            (ScheduleConflict.related_time_block_id != None) | (ScheduleConflict.source_object_type == "time_block"),  # noqa: E711
+        )
+    ).all()
+    for conflict in conflicts:
+        block: TimeBlock | None = None
+        if conflict.related_time_block_id is not None:
+            block = session.get(TimeBlock, conflict.related_time_block_id)
+        if block is None and conflict.source_object_type == "time_block" and conflict.source_object_id is not None:
+            block = session.get(TimeBlock, conflict.source_object_id)
+        if block is None or block.status not in INACTIVE_TIME_BLOCK_STATUSES:
+            continue
+        _resolve_conflicts_for_block(session, block)
+        resolved_count += 1
+    return resolved_count
+
+
 def retire_busy_event_for_filter(session: Session, busy_event: GoogleBusyEvent) -> int:
     now = utc_now()
     busy_event.status = "filtered"
@@ -201,7 +224,7 @@ def restore_busy_event_after_filter_change(session: Session, busy_event: GoogleB
 
 
 def apply_google_calendar_import_filters(session: Session) -> dict[str, int]:
-    summary = {"events_filtered": 0, "blocks_cancelled": 0, "events_restored": 0}
+    summary = {"events_filtered": 0, "blocks_cancelled": 0, "events_restored": 0, "conflicts_resolved": 0}
     busy_events = session.exec(select(GoogleBusyEvent)).all()
     for busy_event in busy_events:
         allowed, _ = google_busy_event_allowed_by_import_filters(session, busy_event)
@@ -249,4 +272,5 @@ def retire_unwanted_google_import_blocks(session: Session) -> dict[str, int]:
         _resolve_conflicts_for_block(session, block)
         summary["blocks_cancelled"] += 1
 
+    summary["conflicts_resolved"] += resolve_conflicts_for_inactive_time_blocks(session)
     return summary
