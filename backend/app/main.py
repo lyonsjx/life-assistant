@@ -192,6 +192,7 @@ from .models import (
 PRIORITY_WEIGHT = {"high": 0, "medium": 1, "low": 2}
 DEFAULT_FLEXIBLE_TASK_MINUTES = 45
 FLEXIBLE_BLOCK_BUFFER_MINUTES = 15
+INACTIVE_TIME_BLOCK_STATUSES = ["cancelled", "skipped", "completed", "archived"]
 
 
 def minutes_from_time(value: time) -> int:
@@ -302,7 +303,7 @@ def reconcile_default_sleep_time_blocks(session: Session) -> int:
     routine_windows = {(time(9, 30), time(10, 0)), (time(11, 30), time(12, 0))}
     blocks = session.exec(
         select(TimeBlock).where(
-            TimeBlock.status != "cancelled",
+            TimeBlock.status.notin_(INACTIVE_TIME_BLOCK_STATUSES),
             TimeBlock.title.in_(["Sleep", "AM routine"]),
         )
     ).all()
@@ -353,7 +354,7 @@ def ensure_schedule_template_blocks_for_week(session: Session, requested_week_st
     existing_blocks = list(
         session.exec(
             select(TimeBlock)
-            .where(TimeBlock.date >= week_start, TimeBlock.date <= week_end, TimeBlock.status != "cancelled")
+            .where(TimeBlock.date >= week_start, TimeBlock.date <= week_end, TimeBlock.status.notin_(INACTIVE_TIME_BLOCK_STATUSES))
             .order_by(TimeBlock.date, TimeBlock.start_time)
         ).all()
     )
@@ -850,7 +851,7 @@ def month_bounds(year: int, month: int) -> tuple[date, date]:
 def get_day_blocks(session: Session, target_date: date) -> list[TimeBlock]:
     statement = (
         select(TimeBlock)
-        .where(TimeBlock.date == target_date, TimeBlock.status != "cancelled")
+        .where(TimeBlock.date == target_date, TimeBlock.status.notin_(INACTIVE_TIME_BLOCK_STATUSES))
         .order_by(TimeBlock.start_time, TimeBlock.end_time, TimeBlock.created_at)
     )
     return list(session.exec(statement).all())
@@ -983,7 +984,7 @@ def generate_week_schedule(session: Session, requested_week_start: date) -> Sche
             select(TimeBlock).where(
                 TimeBlock.date >= week_start,
                 TimeBlock.date <= week_end,
-                TimeBlock.status != "cancelled",
+                TimeBlock.status.notin_(INACTIVE_TIME_BLOCK_STATUSES),
                 TimeBlock.source_type == "google_calendar",
             )
         ).all()

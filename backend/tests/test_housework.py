@@ -214,7 +214,7 @@ def test_marking_chunk_complete_updates_planner_block(client: TestClient) -> Non
     housework_blocks = [
         block for day in week["days"] for block in day["time_blocks"] if block["category"] == "housework"
     ]
-    assert housework_blocks[0]["status"] == "completed"
+    assert all(block["source_id"] != chunk_id for block in housework_blocks)
 
 
 def test_completing_all_chunks_completes_parent_job(client: TestClient) -> None:

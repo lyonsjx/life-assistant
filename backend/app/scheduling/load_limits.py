@@ -16,6 +16,7 @@ DEFAULT_CATEGORY_LOAD_LIMITS = [
     CategoryLoadLimitCreate(category="fitness", max_minutes_per_day=180, max_minutes_per_week=600, max_blocks_per_day=None),
     CategoryLoadLimitCreate(category="admin", max_minutes_per_day=60, max_minutes_per_week=180, max_blocks_per_day=None),
 ]
+INACTIVE_TIME_BLOCK_STATUSES = ["cancelled", "skipped", "completed", "archived"]
 
 
 def seed_default_load_limits(session: Session) -> None:
@@ -59,7 +60,7 @@ def category_load_for_day(session: Session, category: str, target_date: date) ->
             select(TimeBlock).where(
                 TimeBlock.category == category,
                 TimeBlock.date == target_date,
-                TimeBlock.status != "cancelled",
+                TimeBlock.status.notin_(INACTIVE_TIME_BLOCK_STATUSES),
             )
         ).all()
     )
@@ -75,7 +76,7 @@ def category_load_for_week(session: Session, category: str, target_date: date) -
                 TimeBlock.category == category,
                 TimeBlock.date >= week_start,
                 TimeBlock.date <= week_end,
-                TimeBlock.status != "cancelled",
+                TimeBlock.status.notin_(INACTIVE_TIME_BLOCK_STATUSES),
             )
         ).all()
     )

@@ -584,6 +584,37 @@ def test_cleanup_imported_blocks_hides_orphaned_private_placeholder(session: Ses
     assert review.status == "resolved"
 
 
+def test_cleanup_imported_blocks_hides_legacy_private_placeholder_without_source_type(session: Session) -> None:
+    block = TimeBlock(
+        title="Private Event",
+        category="calendar",
+        date=date(2026, 5, 11),
+        day_of_week=0,
+        start_time=time(9, 0),
+        end_time=time(10, 0),
+        estimated_minutes=60,
+        priority="medium",
+        rigidity="fixed",
+        recurrence="none",
+        status="scheduled",
+        source_type=None,
+        google_sync_status="imported",
+        google_calendar_event_id="legacy-private",
+        sync_to_google_calendar=False,
+    )
+    session.add(block)
+    session.commit()
+    session.refresh(block)
+
+    summary = cleanup_google_calendar_imported_blocks(session)
+
+    session.refresh(block)
+    assert summary["blocks_cancelled"] == 1
+    assert block.status == "cancelled"
+    assert block.google_sync_status == "filtered"
+    assert block.google_sync_error == "Private Google Calendar placeholder events are hidden from Planner"
+
+
 def test_planner_import_skips_and_retires_existing_private_google_placeholder(session: Session) -> None:
     busy_event = GoogleBusyEvent(
         google_calendar_id="school-calendar",

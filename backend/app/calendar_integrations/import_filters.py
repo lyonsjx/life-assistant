@@ -228,12 +228,18 @@ def retire_unwanted_google_import_blocks(session: Session) -> dict[str, int]:
     now = utc_now()
     orphaned_private_blocks = session.exec(
         select(TimeBlock).where(
-            TimeBlock.source_type == "google_calendar",
             TimeBlock.status != "cancelled",
         )
     ).all()
     for block in orphaned_private_blocks:
         if not _is_private_placeholder(block.title):
+            continue
+        looks_like_imported_google_block = (
+            block.source_type == "google_calendar"
+            or block.google_sync_status in {"imported", "filtered", "stale", "hidden"}
+            or (bool(block.google_calendar_event_id) and not block.sync_to_google_calendar)
+        )
+        if not looks_like_imported_google_block:
             continue
         block.status = "cancelled"
         block.google_sync_status = "filtered"

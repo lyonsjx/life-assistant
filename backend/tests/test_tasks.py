@@ -566,6 +566,105 @@ def test_hiding_time_block_resolves_related_conflict_and_review_item() -> None:
         assert review.status == "resolved"
 
 
+def test_schedule_week_hides_inactive_time_blocks() -> None:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        session.add(
+            TimeBlock(
+                title="Private Event",
+                category="calendar",
+                day_of_week=0,
+                date=date(2026, 5, 11),
+                start_time=time(9, 0),
+                end_time=time(10, 0),
+                estimated_minutes=60,
+                priority="medium",
+                rigidity="fixed",
+                recurrence="none",
+                status="skipped",
+                source_type="google_calendar",
+                google_sync_status="hidden",
+                google_calendar_event_id="private-old-4",
+            )
+        )
+        session.add(
+            TimeBlock(
+                title="Visible block",
+                category="admin",
+                day_of_week=0,
+                date=date(2026, 5, 11),
+                start_time=time(10, 0),
+                end_time=time(10, 30),
+                estimated_minutes=30,
+                priority="medium",
+                rigidity="fixed",
+                recurrence="none",
+                status="scheduled",
+            )
+        )
+        session.commit()
+
+        week = build_schedule_week(session, date(2026, 5, 11))
+
+        titles = [block.title for day in week.days for block in day.time_blocks]
+        assert "Visible block" in titles
+        assert "Private Event" not in titles
+
+
+def test_generate_week_ignores_hidden_google_blocks_when_placing_templates() -> None:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        session.add(
+            TimeBlock(
+                title="Private Event",
+                category="calendar",
+                day_of_week=0,
+                date=date(2026, 5, 11),
+                start_time=time(9, 0),
+                end_time=time(10, 0),
+                estimated_minutes=60,
+                priority="medium",
+                rigidity="fixed",
+                recurrence="none",
+                status="skipped",
+                source_type="google_calendar",
+                google_sync_status="hidden",
+                google_calendar_event_id="private-old-5",
+            )
+        )
+        session.add(
+            ScheduleTemplate(
+                title="Real 9 AM plan",
+                category="admin",
+                day_of_week=0,
+                start_time=time(9, 0),
+                end_time=time(10, 0),
+                estimated_minutes=60,
+                priority="medium",
+                rigidity="fixed",
+                recurrence="weekly",
+                status="active",
+            )
+        )
+        session.commit()
+
+        week = generate_week_schedule(session, date(2026, 5, 11))
+
+        monday_titles = [block.title for block in week.days[0].time_blocks]
+        assert "Real 9 AM plan" in monday_titles
+        assert "Private Event" not in monday_titles
+
+
 def test_seed_reconciles_existing_default_sleep_time_blocks() -> None:
     test_engine = create_engine(
         "sqlite://",
