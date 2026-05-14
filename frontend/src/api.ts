@@ -1567,15 +1567,12 @@ export async function uploadFinanceImportFile(file: File, accountId?: number | n
   body.append("file", file);
   body.append("account_mode", accountId ? "selected" : accountMode);
   if (accountId) body.append("account_id", String(accountId));
-  const response = await fetch(`${API_BASE_URL}/finance/imports/upload`, {
+  return request<FinanceImportRun>("/finance/imports/upload", {
     method: "POST",
-    headers: authHeaders(false),
     body,
+    timeoutMs: 90_000,
+    timeoutMessage: "The finance upload is still taking too long. The file may be large or the parser may be stuck; refresh Finance before trying again.",
   });
-  if (!response.ok) {
-    throw new Error(await responseErrorMessage(response, "/finance/imports/upload"));
-  }
-  return (await response.json()) as FinanceImportRun;
 }
 
 export function cleanupFinanceImports(): Promise<FinanceCleanupResult> {

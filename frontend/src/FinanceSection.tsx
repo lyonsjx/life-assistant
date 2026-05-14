@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { friendlyErrorMessage } from "./errorHandling";
 import type { FormEvent, ReactNode } from "react";
 import { CheckCircle2, Loader2, Plus } from "lucide-react";
@@ -246,6 +246,7 @@ export default function FinanceSection() {
   const [reviewTypeFilter, setReviewTypeFilter] = useState("");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadAccountId, setUploadAccountId] = useState("");
+  const uploadFileInputRef = useRef<HTMLInputElement | null>(null);
   const [transactionQuery, setTransactionQuery] = useState("");
   const [transactionStatusFilter, setTransactionStatusFilter] = useState("");
   const [transactionAccountFilter, setTransactionAccountFilter] = useState("");
@@ -525,13 +526,21 @@ export default function FinanceSection() {
 
   async function uploadImportFile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!uploadFile) return;
+    if (!uploadFile) {
+      setMessage(null);
+      setError("Choose a CSV, OFX, QFX, or PDF file before importing. I opened the file picker for you.");
+      uploadFileInputRef.current?.click();
+      return;
+    }
     setIsSaving(true);
     try {
       const accountId = uploadAccountId ? Number(uploadAccountId) : null;
       const run = await uploadFinanceImportFile(uploadFile, accountId, accountId ? "selected" : "auto");
       setUploadFile(null);
       setUploadAccountId("");
+      if (uploadFileInputRef.current) {
+        uploadFileInputRef.current.value = "";
+      }
       setSelectedRunId(run.id);
       setImportRuns((runs) => [run, ...runs]);
       await loadFinance();
@@ -1489,16 +1498,29 @@ export default function FinanceSection() {
                 <FormField id="finance-upload-file" label="Bank export or statement file" required helperText="Upload CSV, OFX, QFX, or PDF files downloaded from your bank.">
                   <input
                     id="finance-upload-file"
+                    ref={uploadFileInputRef}
                     className={inputClass}
                     type="file"
                     accept=".csv,.ofx,.qfx,.pdf"
                     aria-describedby={fieldDescribedBy("finance-upload-file", "Upload CSV, OFX, QFX, or PDF files downloaded from your bank.")}
-                    onChange={(event) => setUploadFile(event.target.files?.[0] ?? null)}
+                    onChange={(event) => {
+                      setUploadFile(event.target.files?.[0] ?? null);
+                      if (event.target.files?.[0]) {
+                        setError(null);
+                      }
+                    }}
                   />
                 </FormField>
-                <button type="submit" className={buttonClass} disabled={!uploadFile || isSaving}>
+                {uploadFile ? (
+                  <p className="rounded-md border border-cyan-100 bg-cyan-50 px-3 py-2 text-sm text-cyan-950">
+                    Ready to import: <span className="font-semibold">{uploadFile.name}</span>
+                  </p>
+                ) : (
+                  <p className="text-sm text-stone-500">No file selected yet.</p>
+                )}
+                <button type="submit" className={buttonClass} disabled={isSaving}>
                   {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                  Upload and import
+                  {uploadFile ? "Upload and import" : "Choose file to import"}
                 </button>
               </form>
             </Panel>
