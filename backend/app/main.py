@@ -1340,11 +1340,12 @@ def update_time_block(
 
     time_fields_changed = bool({"date", "start_time", "end_time"}.intersection(update_data))
     activating_block = "status" in update_data and before_status in {"cancelled", "skipped"} and db_block.status not in {"cancelled", "skipped"}
+    deactivating_block = "status" in update_data and db_block.status in {"completed", "skipped", "cancelled", "archived"}
 
-    if minutes_from_time(db_block.end_time) <= minutes_from_time(db_block.start_time):
+    if not deactivating_block and minutes_from_time(db_block.end_time) <= minutes_from_time(db_block.start_time):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Time block end_time must be after start_time")
 
-    if (time_fields_changed or activating_block) and db_block.status not in {"cancelled", "skipped"}:
+    if not deactivating_block and (time_fields_changed or activating_block) and db_block.status not in {"cancelled", "skipped"}:
         sibling_blocks = [
             block
             for block in get_day_blocks(session, db_block.date)

@@ -311,7 +311,7 @@ export default function PlannerCalendarPage({
     } catch (caught) {
       const message = friendlyErrorMessage(caught, "Unable to move time block.");
       setCalendarError(message);
-      if (message.toLowerCase().includes("time is already taken")) {
+      if (message.toLowerCase().includes("already has") || message.toLowerCase().includes("already taken")) {
         setCalendarConstraint({ blockTitle: block.title, attemptedDate: formatDateKey(arg.event.start), attemptedTime: dateToTime(arg.event.start) });
       }
       arg.revert();
@@ -349,9 +349,18 @@ export default function PlannerCalendarPage({
     setCalendarConstraint(null);
     try {
       await createScheduleRequest(buildScheduleRequestPayload(requestForm));
+      let placementAttempted = true;
+      try {
+        await processPendingScheduleRequests({
+          start_date: rangeStart ? formatDateKey(rangeStart) : currentWeekStart,
+          end_date: rangeEndKey(rangeEnd),
+        });
+      } catch {
+        placementAttempted = false;
+      }
       setShowRequestDrawer(false);
-      await loadPlannerDrawers();
-      setCalendarMessage("Request saved. Use Place Requests when you want the Planner to fit it in.");
+      await Promise.all([loadVisibleRange(), loadPlannerDrawers(), onRefreshSchedule()]);
+      setCalendarMessage(placementAttempted ? "Request saved. The Planner tried to place it right away." : "Request saved. It is parked in Requests until the Planner can place it.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to create schedule request."));
     } finally {

@@ -30,7 +30,7 @@ export function friendlyErrorMessage(caught: unknown, fallback = "That did not l
 
   if (lower.includes("time block overlaps") || lower.includes("overlaps with")) {
     const target = normalizeOverlapTarget(message);
-    return `That spot is already taken by ${target}. Nothing changed. Try another time, shorten this block, or let the Planner find a new pocket for it.`;
+    return `That time already has ${target}. I left everything unchanged. Open Planner and choose another pocket, or let the Planner place a flexible request for you.`;
   }
 
   if (lower.includes("authentication required") || lower.includes("session expired") || lower.includes("needs login")) {
@@ -42,7 +42,7 @@ export function friendlyErrorMessage(caught: unknown, fallback = "That did not l
   }
 
   if (lower.includes("timed out")) {
-    return "That took longer than expected, so the screen stopped waiting. The app did not assume success; refresh and try again when you are ready.";
+    return "That took longer than expected, so I stopped waiting instead of pretending it worked. Refresh once and try again when you are ready.";
   }
 
   if (lower.includes("backend health check is reachable")) {

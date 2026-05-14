@@ -535,6 +535,40 @@ def test_status_only_skip_allows_existing_overlapping_time_block() -> None:
         assert updated.google_sync_error == "Hidden by user in Life Assistant"
 
 
+def test_status_only_skip_allows_old_overnight_block_shape() -> None:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        block = TimeBlock(
+            title="Late work carryover",
+            category="calendar",
+            day_of_week=4,
+            date=date(2026, 5, 15),
+            start_time=time(22, 0),
+            end_time=time(3, 30),
+            estimated_minutes=330,
+            priority="medium",
+            rigidity="fixed",
+            recurrence="none",
+            status="scheduled",
+            source_type="google_calendar",
+            google_sync_status="imported",
+            google_calendar_event_id="overnight-old-shape",
+        )
+        session.add(block)
+        session.commit()
+        session.refresh(block)
+
+        updated = update_time_block(block.id or 0, TimeBlockUpdate(status="skipped"), session)
+
+        assert updated.status == "skipped"
+        assert updated.google_sync_status == "hidden"
+
+
 def test_hiding_time_block_resolves_related_conflict_and_review_item() -> None:
     test_engine = create_engine(
         "sqlite://",

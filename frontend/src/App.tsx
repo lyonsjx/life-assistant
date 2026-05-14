@@ -144,7 +144,43 @@ const priorityClass: Record<string, string> = {
   high: "bg-rose-50 text-rose-700 ring-rose-200",
 };
 
-const technicalReviewModules = new Set(["deployment", "system", "calendar", "reminders", "backup", "backups", "settings", "insights"]);
+const technicalReviewModules = new Set([
+  "assistant",
+  "auth",
+  "backup",
+  "backups",
+  "calendar",
+  "deployment",
+  "finance",
+  "garmin",
+  "google_calendar",
+  "insights",
+  "reminders",
+  "security",
+  "settings",
+  "system",
+]);
+const technicalReminderModules = new Set(["assistant", "auth", "backup", "backups", "calendar", "deployment", "finance", "garmin", "insights", "reminders", "security", "settings", "system"]);
+const todayReviewModules = new Set(["fitness", "housework", "meals", "planner", "scheduling"]);
+
+function isTodayFacingReviewItem(item: ReviewItem) {
+  const module = item.source_module.toLowerCase();
+  if (technicalReviewModules.has(module)) return false;
+  return todayReviewModules.has(module);
+}
+
+function isTodayFacingReminder(reminder: Reminder) {
+  const module = reminder.source_module.toLowerCase();
+  if (technicalReminderModules.has(module)) return false;
+  const title = reminder.title.toLowerCase();
+  return !["failed", "stale", "error", "auth", "token", "sync"].some((word) => title.includes(word));
+}
+
+function tuckedCountText(count: number) {
+  if (count <= 0) return "No wall of alerts.";
+  if (count <= 3) return `${count} more parked`;
+  return "More parked safely";
+}
 
 function formatDate(value: string | null) {
   if (!value) {
@@ -441,26 +477,29 @@ function AppContent() {
 
   const nextTodayBlock = activeTodayBlocks[0] ?? null;
   const criticalSystemIssueCount = todayDashboard?.system_health_summary.open_critical_review_items ?? 0;
-  const peopleFacingReviewItems = useMemo(
-    () => (todayDashboard?.open_review_items ?? []).filter((item) => !technicalReviewModules.has(item.source_module.toLowerCase())),
+  const todayFacingReviewItems = useMemo(
+    () => (todayDashboard?.open_review_items ?? []).filter(isTodayFacingReviewItem),
     [todayDashboard],
   );
+  const parkedReviewCount = Math.max(0, (todayDashboard?.open_review_items.length ?? 0) - todayFacingReviewItems.length);
   const visibleReminderNudges = useMemo(() => {
     const byId = new Map<number, Reminder>();
     for (const reminder of todayDashboard?.reminders_today ?? []) {
       if (reminder.status === "snoozed") continue;
+      if (!isTodayFacingReminder(reminder)) continue;
       byId.set(reminder.id, reminder);
     }
     for (const reminder of todayDashboard?.overdue_reminders ?? []) {
       if (reminder.status === "snoozed" || byId.has(reminder.id)) continue;
+      if (!isTodayFacingReminder(reminder)) continue;
       byId.set(reminder.id, reminder);
     }
-    return Array.from(byId.values()).slice(0, 4);
+    return Array.from(byId.values()).slice(0, 3);
   }, [todayDashboard]);
   const totalReminderNudges = useMemo(() => {
     const ids = new Set<number>();
     for (const reminder of [...(todayDashboard?.overdue_reminders ?? []), ...(todayDashboard?.reminders_today ?? [])]) {
-      if (reminder.status !== "snoozed") ids.add(reminder.id);
+      if (reminder.status !== "snoozed" && isTodayFacingReminder(reminder)) ids.add(reminder.id);
     }
     return ids.size;
   }, [todayDashboard]);
@@ -469,8 +508,8 @@ function AppContent() {
   const nextFitnessText = todayDashboard?.next_fitness_block
     ? `${todayDashboard.next_fitness_block.title} is on deck`
     : (todayDashboard?.fitness_today.length ?? 0) > 0
-      ? "Fitness is planned today"
-      : "No workout scheduled yet";
+      ? "Workout is planned; Planner is finding the slot"
+      : "No workout on deck";
   const latestStepsRecord = todayDashboard?.garmin_summary?.latest_steps as Record<string, unknown> | null | undefined;
   const latestStepsText = typeof latestStepsRecord?.steps === "number" ? `${latestStepsRecord.steps.toLocaleString()} steps latest` : "Steps appear after Garmin sync";
 
@@ -1219,7 +1258,7 @@ function AppContent() {
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
                   <p className="text-xs font-semibold uppercase text-stone-500">Nudges</p>
                   <p className="mt-1 font-semibold text-slate-950">{visibleReminderNudges.length ? `${visibleReminderNudges.length} next` : "Quiet for now"}</p>
-                  <p className="mt-1 text-xs text-stone-500">{tuckedAwayReminderCount ? `${tuckedAwayReminderCount} tucked into Reminders` : "No wall of alerts."}</p>
+                  <p className="mt-1 text-xs text-stone-500">{tuckedCountText(tuckedAwayReminderCount)}</p>
                 </div>
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
                   <p className="text-xs font-semibold uppercase text-stone-500">Body / workout</p>
@@ -1238,8 +1277,8 @@ function AppContent() {
                   <p className="text-stone-500">next</p>
                 </div>
                 <div>
-                  <p className="font-semibold text-slate-950">{peopleFacingReviewItems.length}</p>
-                  <p className="text-stone-500">later</p>
+                  <p className="font-semibold text-slate-950">{todayFacingReviewItems.length}</p>
+                  <p className="text-stone-500">optional</p>
                 </div>
                 <div>
                   <p className="font-semibold text-slate-950">{visibleReminderNudges.length}</p>
@@ -1460,39 +1499,33 @@ function AppContent() {
                 )}
               </section>
 
-              {peopleFacingReviewItems.length ? <details className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-                <summary className="cursor-pointer list-none">
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              {todayFacingReviewItems.length || parkedReviewCount ? (
+                <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
-                      <h2 className="text-xl font-semibold">Later, when you have bandwidth</h2>
+                      <h2 className="text-xl font-semibold">Parked for later</h2>
                       <p className="mt-1 text-sm text-stone-500">
-                        {peopleFacingReviewItems.length} personal item{peopleFacingReviewItems.length === 1 ? "" : "s"} parked here. You do not need to handle this to follow today’s plan.
+                        Review items live here now instead of shouting over the day plan. Open them when you actually have review time.
                       </p>
                     </div>
-                    <span className="w-fit rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-xs font-semibold text-slate-700">Open when ready</span>
-                  </div>
-                </summary>
-                <div className="mt-4 grid gap-3">
-                    {peopleFacingReviewItems.slice(0, 3).map((item) => (
-                      <article key={item.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
-                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                          <div>
-                            <p className="font-semibold text-slate-950">{item.title}</p>
-                            <p className="mt-1 text-sm text-stone-600">{item.source_module} · {item.severity}</p>
-                          </div>
-                          <div className="flex gap-2">
-                            <button type="button" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800" onClick={() => void handleReviewStatus(item, "resolved")}>Handled</button>
-                            <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void handleReviewStatus(item, "dismissed")}>Not needed</button>
-                          </div>
-                        </div>
-                      </article>
-                    ))}
-                    {peopleFacingReviewItems.length > 3 ? <p className="text-sm text-stone-500">{peopleFacingReviewItems.length - 3} more items are parked in the Review Queue.</p> : null}
-                    <button type="button" className="w-fit rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => navigate("review")}>
+                    <button type="button" className="w-fit rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800" onClick={() => navigate("review")}>
                       Open Review Queue
                     </button>
-                </div>
-              </details> : null}
+                  </div>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                      <p className="text-xs font-semibold uppercase text-stone-500">Useful today</p>
+                      <p className="mt-1 text-lg font-semibold text-slate-950">{todayFacingReviewItems.length ? `${todayFacingReviewItems.length} optional note${todayFacingReviewItems.length === 1 ? "" : "s"}` : "Nothing urgent"}</p>
+                      <p className="mt-1 text-xs text-stone-500">These are kept out of the main schedule unless you choose to review.</p>
+                    </div>
+                    <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                      <p className="text-xs font-semibold uppercase text-stone-500">Behind the scenes</p>
+                      <p className="mt-1 text-lg font-semibold text-slate-950">{parkedReviewCount ? `${parkedReviewCount} parked` : "Quiet"}</p>
+                      <p className="mt-1 text-xs text-stone-500">System, sync, finance, and setup chores stay off the landing page.</p>
+                    </div>
+                  </div>
+                </section>
+              ) : null}
             </section>
 
             <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
@@ -1523,7 +1556,7 @@ function AppContent() {
                   Why the Reminders page may show more
                 </summary>
                 <p className="mt-2 text-sm text-stone-600">
-                  Today is showing the most useful few. The Reminders page has the full list: {(todayDashboard?.reminders_today.length ?? 0)} scheduled for today, {(todayDashboard?.overdue_reminders.length ?? 0)} waiting from earlier, and {(todayDashboard?.snoozed_reminders.length ?? 0)} snoozed.
+                  Today only shows a small, human-sized set of reminders. The full Reminders page keeps the backlog parked so it does not turn the landing page into an alarm panel.
                 </p>
               </details>
             </section>
@@ -1552,7 +1585,7 @@ function AppContent() {
               <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
                 <p className="text-sm text-stone-500">Nudges</p>
                 <p className="mt-1 text-2xl font-semibold">{visibleReminderNudges.length}</p>
-                <p className="mt-1 text-xs text-stone-500">{tuckedAwayReminderCount ? `${tuckedAwayReminderCount} more tucked away` : "quiet enough"}</p>
+                <p className="mt-1 text-xs text-stone-500">{tuckedAwayReminderCount ? tuckedCountText(tuckedAwayReminderCount) : "quiet enough"}</p>
               </div>
               <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
                 <p className="text-sm text-stone-500">Calendar</p>
@@ -1564,7 +1597,7 @@ function AppContent() {
               <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
                 <p className="text-sm text-stone-500">Behind the scenes</p>
                 <p className="mt-1 text-2xl font-semibold">{criticalSystemIssueCount ? "Needs a look" : "Quiet"}</p>
-                <p className="mt-1 text-xs text-stone-500">{criticalSystemIssueCount ? "technical item tucked below" : "nothing urgent"}</p>
+                <p className="mt-1 text-xs text-stone-500">{criticalSystemIssueCount ? "technical item in System" : "nothing urgent"}</p>
               </div>
               <button
                 type="button"
@@ -2591,7 +2624,7 @@ function AppContent() {
         activeView={activeView}
         enabledModules={enabledModuleKeys}
         isMoreOpen={isMobileMoreOpen}
-        reviewCount={peopleFacingReviewItems.length}
+        reviewCount={todayFacingReviewItems.length}
         reminderCount={visibleReminderNudges.length}
         onNavigate={navigate}
         onMoreOpen={() => setIsMobileMoreOpen(true)}
@@ -2771,14 +2804,14 @@ function ActionNotice({
 }) {
   const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
   const lower = message.toLowerCase();
-  const canRecoverInPlanner = lower.includes("time is already taken") || lower.includes("already taken by");
+  const canRecoverInPlanner = lower.includes("already has") || lower.includes("already taken") || lower.includes("overlaps with");
   const isBackendIssue = lower.includes("backend") || lower.includes("api url") || lower.includes("cannot reach");
   const hasTechnicalBackendDetail = isBackendIssue && (lower.includes("api url") || lower.includes("cors_allowed_origins") || lower.includes("vite_api_base_url"));
   const displayMessage = hasTechnicalBackendDetail
     ? "That request did not make it to the server cleanly. Your page is safe; retry once, then open System if it keeps happening."
     : message;
   const title = canRecoverInPlanner
-    ? "That slot is already busy"
+    ? "That time is already busy"
     : isBackendIssue
       ? "Server connection paused"
       : compact
