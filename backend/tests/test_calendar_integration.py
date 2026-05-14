@@ -12,6 +12,7 @@ from app.calendar_integrations.google_busy_import import import_google_busy_even
 from app.calendar_integrations.google_client import GoogleCalendarClient
 from app.calendar_integrations.google_event_import import import_all_busy_events_as_time_blocks, import_busy_event_as_time_block
 from app.calendar_integrations.google_oauth import decrypt_token, encrypt_token, get_google_oauth_config
+from app.calendar_integrations.routes import delete_google_calendar_import_filter
 from app.calendar_integrations.google_sync import delete_google_event_for_time_block, sync_selected_time_blocks, sync_time_block_to_google
 from app.calendar_integrations.import_filters import apply_google_calendar_import_filters
 from app.models import CalendarIntegration, CalendarSyncMapping, GoogleBusyEvent, GoogleCalendarImportFilter, ReviewItem, ScheduleConflict, SystemLog, TimeBlock
@@ -779,6 +780,39 @@ def test_disabling_calendar_import_filter_restores_filtered_planner_blocks(sessi
     assert restored_block.status == "scheduled"
     assert restored_block.google_sync_status == "imported"
     assert restored_block.google_sync_error is None
+
+
+def test_deleting_calendar_import_filter_rechecks_filtered_planner_blocks(session: Session) -> None:
+    busy_event = GoogleBusyEvent(
+        google_calendar_id="city-pool",
+        google_event_id="corey-delete-filter",
+        calendar_name="City Pool Schedule",
+        summary="Corey lane swim",
+        status="confirmed",
+        start_time=datetime(2026, 5, 11, 7, 0),
+        end_time=datetime(2026, 5, 11, 8, 0),
+    )
+    session.add(busy_event)
+    session.commit()
+    session.refresh(busy_event)
+    import_all_busy_events_as_time_blocks(session)
+
+    import_filter = GoogleCalendarImportFilter(calendar_name="City Pool Schedule", title_contains="Lumps")
+    session.add(import_filter)
+    session.commit()
+    session.refresh(import_filter)
+    apply_google_calendar_import_filters(session)
+    filtered_block = session.exec(select(TimeBlock).where(TimeBlock.google_calendar_event_id == "corey-delete-filter")).one()
+    assert filtered_block.status == "cancelled"
+
+    delete_google_calendar_import_filter(import_filter.id or 0, session)
+
+    session.refresh(busy_event)
+    session.refresh(filtered_block)
+    assert busy_event.status == "confirmed"
+    assert filtered_block.status == "scheduled"
+    assert filtered_block.google_sync_status == "imported"
+    assert filtered_block.google_sync_error is None
 
 
 def test_calendar_import_filter_cleans_stored_events_not_returned_by_latest_pull(session: Session) -> None:

@@ -376,6 +376,8 @@ def delete_google_calendar_import_filter(filter_id: int, session: Session = Depe
     before = GoogleCalendarImportFilterRead.model_validate(import_filter).model_dump()
     session.delete(import_filter)
     session.commit()
+    apply_google_calendar_import_filters(session)
+    session.commit()
     record_audit_log(
         session,
         actor="user",

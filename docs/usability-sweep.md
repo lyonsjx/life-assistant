@@ -791,3 +791,12 @@ Validation:
 
 Remaining friction:
 - Busy-cache import calendar summaries still show only the first per-calendar error. A later pass could add the same grouped message treatment inside each calendar row.
+
+## Follow-Up Sweep Notes - Calendar Filter Deletion Consistency
+
+Changes applied:
+- Deleting a Google Calendar import filter now rechecks existing imported Planner blocks, matching the behavior of creating or toggling a filter.
+- This keeps filter behavior predictable: disable/delete restores matching imported blocks, while create/enable hides non-matching imported blocks.
+
+Validation:
+- `backend/.venv/bin/pytest tests/test_calendar_integration.py -q`
