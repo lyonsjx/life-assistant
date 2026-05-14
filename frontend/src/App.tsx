@@ -1196,33 +1196,35 @@ function AppContent() {
                   </button>
                 </div>
               </div>
-              <form onSubmit={handleCaptureSubmit} className="mt-4 flex flex-col gap-3 lg:flex-row lg:items-center">
-                <label className="sr-only" htmlFor="quick-capture">
-                  Quick capture
+              <form onSubmit={handleCaptureSubmit} className="mt-4 grid gap-3 lg:grid-cols-[1fr_14rem_auto] lg:items-end">
+                <label className="grid gap-1 text-sm font-semibold text-slate-700" htmlFor="quick-capture">
+                  What do you want to capture?
+                  <input
+                    id="quick-capture"
+                    className="min-h-11 rounded-md border border-stone-300 px-3 py-2 text-base font-normal text-slate-900 outline-none transition placeholder:text-stone-400 focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                    value={capture}
+                    onChange={(event) => setCapture(event.target.value)}
+                    placeholder="Capture a thought, reminder, link, or decision"
+                  />
+                  <span className="text-xs font-normal text-stone-500">No need to sort it perfectly. You can review it later.</span>
                 </label>
-                <input
-                  id="quick-capture"
-                  className="min-h-11 flex-1 rounded-md border border-stone-300 px-3 py-2 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-                  value={capture}
-                  onChange={(event) => setCapture(event.target.value)}
-                  placeholder="Capture a thought, reminder, link, or decision"
-                />
-                <label className="sr-only" htmlFor="capture-type">
-                  Capture type
+                <label className="grid gap-1 text-sm font-semibold text-slate-700" htmlFor="capture-type">
+                  Capture as
+                  <select
+                    id="capture-type"
+                    className="min-h-11 rounded-md border border-stone-300 px-3 py-2 text-base font-normal text-slate-900 outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                    value={captureType}
+                    onChange={(event) => setCaptureType(event.target.value)}
+                  >
+                    <option value="note">Note</option>
+                    <option value="action">Action</option>
+                    <option value="schedule">Schedule request</option>
+                    <option value="task">Task</option>
+                    <option value="idea">Idea</option>
+                    <option value="link">Link</option>
+                  </select>
+                  <span className="text-xs font-normal text-stone-500">Schedule requests wait for Planner; actions go to your task list.</span>
                 </label>
-                <select
-                  id="capture-type"
-                  className="min-h-11 rounded-md border border-stone-300 px-3 py-2 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
-                  value={captureType}
-                  onChange={(event) => setCaptureType(event.target.value)}
-                >
-                  <option value="note">Note</option>
-                  <option value="action">Action</option>
-                  <option value="schedule">Schedule request</option>
-                  <option value="task">Task</option>
-                  <option value="idea">Idea</option>
-                  <option value="link">Link</option>
-                </select>
                 <button
                   type="submit"
                   className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:cursor-not-allowed disabled:bg-stone-400"

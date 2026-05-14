@@ -129,6 +129,7 @@ Findings:
 - Fixed partially by replacing separate setup and insights panels with a single `Today Brief`.
 - Schedule/action errors were too red and too generic.
 - Quick capture is useful, but `Capture type` could use visible helper text for `Schedule request` vs `Action`.
+- Added visible Quick Capture labels and helper text explaining that schedule requests wait for Planner while actions go to the task list.
 - Header metric cards are now clickable and include short helper labels.
 - Common actions now show short success feedback instead of only mutating the list silently.
 
