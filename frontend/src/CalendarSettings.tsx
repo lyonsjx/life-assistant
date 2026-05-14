@@ -66,6 +66,25 @@ function formatCalendarError(value: string) {
   return value;
 }
 
+function splitCalendarMessage(value: string) {
+  const [first, ...rest] = value.split(": ");
+  const reason = rest.length ? rest.join(": ").trim() : value.trim();
+  const label = rest.length ? first.trim() : null;
+  return { label, reason: reason || value };
+}
+
+function groupCalendarMessages(messages: string[]) {
+  const groups = new Map<string, { reason: string; labels: string[]; messages: string[] }>();
+  for (const message of messages) {
+    const { label, reason } = splitCalendarMessage(message);
+    const current = groups.get(reason) ?? { reason, labels: [], messages: [] };
+    if (label) current.labels.push(label);
+    current.messages.push(message);
+    groups.set(reason, current);
+  }
+  return Array.from(groups.values()).sort((a, b) => b.messages.length - a.messages.length || a.reason.localeCompare(b.reason));
+}
+
 export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => void | Promise<void> }) {
   const { confirm, confirmationDialog } = useConfirmDialog();
   const [status, setStatus] = useState<GoogleCalendarStatus | null>(null);
@@ -467,15 +486,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
             <Pill>Deleted {syncResult.deleted}</Pill>
             <Pill>Errors {syncResult.errors.length}</Pill>
           </div>
-          {syncResult.errors.length ? (
-            <div className="mt-4 grid gap-2">
-              {syncResult.errors.map((message) => (
-                <p key={message} className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
-                  {message}
-                </p>
-              ))}
-            </div>
-          ) : null}
+          {syncResult.errors.length ? <GroupedCalendarMessages messages={syncResult.errors} tone="error" /> : null}
         </section>
       ) : null}
 
@@ -491,15 +502,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
             <Pill>Skipped {plannerImportResult.skipped}</Pill>
             <Pill>Errors {plannerImportResult.errors.length}</Pill>
           </div>
-          {plannerImportResult.errors.length ? (
-            <div className="mt-4 grid gap-2">
-              {plannerImportResult.errors.slice(0, 5).map((message) => (
-                <p key={message} className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                  {message}
-                </p>
-              ))}
-            </div>
-          ) : null}
+          {plannerImportResult.errors.length ? <GroupedCalendarMessages messages={plannerImportResult.errors} tone="warning" /> : null}
           {plannerImportResult.calendars.length ? <CalendarImportSummaries calendars={plannerImportResult.calendars} /> : null}
         </section>
       ) : null}
@@ -599,6 +602,36 @@ function CalendarImportSummaries({ calendars }: { calendars: GooglePlannerImport
           </p>
           {calendar.errors.length ? <p className="mt-1 text-rose-700">{calendar.errors[0]}</p> : null}
         </div>
+      ))}
+    </div>
+  );
+}
+
+function GroupedCalendarMessages({ messages, tone }: { messages: string[]; tone: "warning" | "error" }) {
+  const groups = groupCalendarMessages(messages);
+  const toneClass = tone === "error" ? "border-rose-200 bg-rose-50 text-rose-900" : "border-amber-200 bg-amber-50 text-amber-950";
+  return (
+    <div className="mt-4 grid gap-2">
+      {groups.map((group) => (
+        <details key={group.reason} className={`rounded-md border px-3 py-2 text-sm ${toneClass}`}>
+          <summary className="cursor-pointer font-semibold">
+            {group.messages.length} skipped: {group.reason}
+          </summary>
+          {group.labels.length ? (
+            <p className="mt-2 leading-5 opacity-85">
+              Examples: {group.labels.slice(0, 4).join(", ")}
+              {group.labels.length > 4 ? `, and ${group.labels.length - 4} more` : ""}
+            </p>
+          ) : null}
+          <div className="mt-2 grid gap-1">
+            {group.messages.slice(0, 12).map((message) => (
+              <p key={message} className="rounded border border-current/15 bg-white/60 px-2 py-1 text-xs leading-5">
+                {message}
+              </p>
+            ))}
+            {group.messages.length > 12 ? <p className="text-xs opacity-75">{group.messages.length - 12} more similar messages hidden.</p> : null}
+          </div>
+        </details>
       ))}
     </div>
   );

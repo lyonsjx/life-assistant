@@ -779,3 +779,15 @@ Validation:
 
 Remaining friction:
 - The Google import result panel still lists every skipped item inline. For noisy calendars, a grouped "why skipped" summary would be easier to scan.
+
+## Follow-Up Sweep Notes - Calendar Import Result Noise
+
+Changes applied:
+- Google Calendar sync/import errors are now grouped by reason instead of rendering a long wall of repeated skipped-item notices.
+- Each grouped notice shows example event titles and keeps the detailed per-event messages inside an expandable section.
+
+Validation:
+- `npm run build` from `frontend/`
+
+Remaining friction:
+- Busy-cache import calendar summaries still show only the first per-calendar error. A later pass could add the same grouped message treatment inside each calendar row.
