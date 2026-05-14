@@ -222,7 +222,7 @@ function siteStepProgress(active: "create" | "discover" | "load" | "done" | "fai
   return [
     { label: "Create import run", status: active === "create" ? "running" : active === "failed" ? "failed" : "done" },
     { label: "Check robots.txt and discover recipe URLs", status: active === "create" ? "pending" : active === "discover" ? "running" : active === "failed" ? "failed" : "done" },
-    { label: "Load candidates and previews", status: active === "load" ? "running" : active === "done" ? "done" : active === "failed" ? "failed" : "pending" },
+    { label: "Load candidate list", status: active === "load" ? "running" : active === "done" ? "done" : active === "failed" ? "failed" : "pending" },
   ];
 }
 
@@ -230,7 +230,7 @@ function failedSiteStepProgress(failedStep: "create" | "discover" | "load"): Imp
   return [
     { label: "Create import run", status: failedStep === "create" ? "failed" : "done" },
     { label: "Check robots.txt and discover recipe URLs", status: failedStep === "discover" ? "failed" : failedStep === "load" ? "done" : "pending" },
-    { label: "Load candidates and previews", status: failedStep === "load" ? "failed" : "pending" },
+    { label: "Load candidate list", status: failedStep === "load" ? "failed" : "pending" },
   ];
 }
 
@@ -1076,7 +1076,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         operation: "site-discovery",
         state: "running",
         title: "Loading discovered candidates",
-        detail: `Found ${run.candidate_urls_found} candidate URL${run.candidate_urls_found === 1 ? "" : "s"}. Loading details now.`,
+        detail: `Found ${run.candidate_urls_found} candidate URL${run.candidate_urls_found === 1 ? "" : "s"}. Loading the candidate list now; previews are parsed in the next step.`,
         runId: run.id,
         steps: siteStepProgress("load"),
       });
@@ -2933,7 +2933,7 @@ function SiteImportRunSummary({ run, candidates, items }: { run: RecipeSiteImpor
 
 function MaxPagesGuidance({ run, items, currentMaxPages }: { run: RecipeSiteImportRun | null; items: RecipeBulkImportItem[]; currentMaxPages: number | null }) {
   if (!run || run.sitemap_total_urls_found === 0) {
-    return <p className="mt-3 text-xs leading-5">No sitemap inventory yet. Run discovery once with 50 or 100 pages, then this panel will show how large the catalogue is.</p>;
+    return <p className="mt-3 text-xs leading-5">No sitemap inventory yet. With auto-count enabled, discovery will inspect the sitemap and choose the candidate page count for this run. If the backend times out on a huge site, switch auto-count off and retry a smaller manual batch.</p>;
   }
 
   const totalUrls = run.sitemap_total_urls_found;

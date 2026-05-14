@@ -257,6 +257,23 @@ Findings:
 Recommended next fixes:
 - Add an explicit `already imported blocks affected by filters` maintenance action so calendar filter changes can clean up old noisy imports without requiring manual Planner deletion.
 - Show calendar source names directly on Planner block detail cards for imported Google events.
+
+### Recipe Import Follow-Up
+
+Reviewed surfaces:
+- single URL import progress
+- site discovery progress
+- max-pages/auto-count helper text
+- bulk preview step labels
+
+Findings:
+- Site discovery progress said `Load candidates and previews` before previews were actually parsed, which made the workflow feel like it had skipped or failed a hidden step.
+- Changed the discovery step to `Load candidate list` and clarified that preview parsing is the next step.
+- Reworded the auto-count helper so it no longer tells the user to guess 50 or 100 pages when auto-count is enabled.
+
+Recommended next fixes:
+- Add a `Refresh import run` button directly inside the progress panel for timed-out discovery/previews.
+- Split Recipe Imports into a guided source/discover/preview/import stepper once the current mechanics settle.
 - Core actions are clear.
 - Rules/settings are dense and not always connected to what the user sees today.
 - `Trigger due reminders` sounds operational rather than user-facing.
