@@ -238,6 +238,25 @@ Findings:
 Recommended next fixes:
 - Add a small Garmin connection explainer that distinguishes `Save Garmin Login`, `Sync Garmin`, `Disconnect`, and `Clear Saved Login`.
 - Add a `last imported day` tooltip on steps/VO2 cards so stale Garmin data is obvious without feeling like an error.
+
+### Calendar Settings Follow-Up
+
+Reviewed surfaces:
+- Google connect/reconnect controls
+- Planner-to-Google sync
+- Google-to-Planner pull
+- read-only busy cache refresh
+- import filters
+- saved Google error display
+
+Findings:
+- Calendar actions changed data but often relied on result panels or reloads instead of a short success confirmation.
+- Added action feedback for disconnect, sync, busy-cache refresh, event pull, single-event import, app-calendar repair, and import-filter changes.
+- Reframed persisted Google error details as historical diagnostics instead of a red current-crisis panel.
+
+Recommended next fixes:
+- Add an explicit `already imported blocks affected by filters` maintenance action so calendar filter changes can clean up old noisy imports without requiring manual Planner deletion.
+- Show calendar source names directly on Planner block detail cards for imported Google events.
 - Core actions are clear.
 - Rules/settings are dense and not always connected to what the user sees today.
 - `Trigger due reminders` sounds operational rather than user-facing.

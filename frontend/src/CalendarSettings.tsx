@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { friendlyErrorMessage } from "./errorHandling";
 import type { ReactNode } from "react";
-import { CalendarCheck, CalendarPlus, ExternalLink, Loader2, RefreshCw, Unplug } from "lucide-react";
+import { CalendarCheck, CalendarPlus, CheckCircle2, ExternalLink, Loader2, RefreshCw, Unplug } from "lucide-react";
 
 import {
   createGoogleCalendarImportFilter,
@@ -80,6 +80,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
 
   async function loadCalendar() {
     setIsLoading(true);
@@ -116,9 +117,11 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
     if (!confirmed) return;
     setIsSaving(true);
     setError(null);
+    setMessage(null);
     try {
       await disconnectGoogleCalendar();
       await loadCalendar();
+      setMessage("Google Calendar disconnected. Existing Planner blocks stayed in Life Assistant.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to disconnect Google Calendar"));
     } finally {
@@ -129,11 +132,13 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
   async function handleSyncNow() {
     setIsSaving(true);
     setError(null);
+    setMessage(null);
     try {
       const result = await syncGoogleCalendar();
       setSyncResult(result);
       await loadCalendar();
       await onAfterSync?.();
+      setMessage("Planner blocks synced to the Life Assistant Google calendar.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to sync Google Calendar"));
     } finally {
@@ -144,11 +149,13 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
   async function handleImportBusy() {
     setIsSaving(true);
     setError(null);
+    setMessage(null);
     try {
       const result = await importGoogleBusyEvents();
       setBusyImportResult(result);
       await loadCalendar();
       await onAfterSync?.();
+      setMessage("Read-only Google busy cache refreshed. Use Pull Google Events to Planner when you want fixed blocks.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to import Google busy events"));
     } finally {
@@ -159,11 +166,13 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
   async function handlePullExternalEventsToPlanner() {
     setIsSaving(true);
     setError(null);
+    setMessage(null);
     try {
       const result = await importGoogleExternalEventsToPlanner();
       setPlannerImportResult(result);
       await loadCalendar();
       await onAfterSync?.();
+      setMessage("Google events pulled into Planner. Existing imported blocks were updated instead of duplicated.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to pull Google events into Planner"));
     } finally {
@@ -180,10 +189,12 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
     if (!confirmed) return;
     setIsSaving(true);
     setError(null);
+    setMessage(null);
     try {
       await importGoogleBusyEventAsTimeBlock(event.id);
       await loadCalendar();
       await onAfterSync?.();
+      setMessage(`"${event.summary ?? "Google calendar event"}" was added to Planner.`);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to add Google event to Planner"));
     } finally {
@@ -194,9 +205,11 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
   async function handleFixCalendar() {
     setIsSaving(true);
     setError(null);
+    setMessage(null);
     try {
       await fixGoogleLifeAssistantCalendar();
       await loadCalendar();
+      setMessage("Life Assistant Google calendar checked and repaired if needed.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to verify the Life Assistant calendar"));
     } finally {
@@ -207,6 +220,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
   async function handleCreateImportFilter() {
     setIsSaving(true);
     setError(null);
+    setMessage(null);
     try {
       await createGoogleCalendarImportFilter({
         calendar_name: filterCalendarName.trim(),
@@ -216,6 +230,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       setFilterCalendarName("");
       setFilterTitleContains("");
       await loadCalendar();
+      setMessage("Import filter saved. It will apply to future Google event pulls.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to create Google Calendar import filter"));
     } finally {
@@ -226,9 +241,11 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
   async function handleToggleImportFilter(importFilter: GoogleCalendarImportFilter) {
     setIsSaving(true);
     setError(null);
+    setMessage(null);
     try {
       await updateGoogleCalendarImportFilter(importFilter.id, { enabled: !importFilter.enabled });
       await loadCalendar();
+      setMessage(`Import filter ${importFilter.enabled ? "disabled" : "enabled"}. Future pulls will use the updated filter list.`);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to update Google Calendar import filter"));
     } finally {
@@ -246,9 +263,11 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
     if (!confirmed) return;
     setIsSaving(true);
     setError(null);
+    setMessage(null);
     try {
       await deleteGoogleCalendarImportFilter(importFilter.id);
       await loadCalendar();
+      setMessage("Import filter deleted. Future pulls may import more events from that calendar.");
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to delete Google Calendar import filter"));
     } finally {
@@ -259,6 +278,7 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
   async function handleConnect() {
     setIsSaving(true);
     setError(null);
+    setMessage(null);
     try {
       const authorizationUrl = await getGoogleCalendarConnectUrl();
       window.location.assign(authorizationUrl);
@@ -323,6 +343,13 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
           </div>
         ) : null}
         {error ? <ErrorState title="Calendar needs attention" message={error} actions={<RetryButton onRetry={() => void loadCalendar()} isLoading={isLoading} />} className="mt-5" /> : null}
+        {message && !error ? (
+          <div className="mt-5 inline-flex max-w-3xl items-start gap-2 rounded-md border border-emerald-100 bg-emerald-50 px-3 py-2 text-sm text-emerald-900" role="status" aria-live="polite">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{message}</span>
+            <button type="button" className="ml-2 font-semibold underline underline-offset-2" onClick={() => setMessage(null)}>Dismiss</button>
+          </div>
+        ) : null}
         {integration?.status === "error" ? (
           <div className="mt-5 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             Google Calendar is still connected, but the last operation failed. You can retry sync/import without reconnecting.
@@ -420,8 +447,8 @@ export default function CalendarSettings({ onAfterSync }: { onAfterSync?: () => 
       </section>
 
       {integration?.last_error ? (
-        <section className="rounded-lg border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">
-          <h3 className="mb-2 font-semibold">Last error</h3>
+        <section className="rounded-lg border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950">
+          <h3 className="mb-2 font-semibold">Saved Google error details</h3>
           <p>{formatCalendarError(integration.last_error)}</p>
           <details className="mt-3">
             <summary className="cursor-pointer font-semibold">Technical details</summary>
