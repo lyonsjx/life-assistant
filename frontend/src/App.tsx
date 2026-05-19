@@ -291,6 +291,74 @@ function getWeekDays(anchorDate = new Date()) {
   });
 }
 
+type TodayLoadPhase = "initial" | "deferred";
+type TodayLoadTiming = {
+  endpoint: string;
+  phase: TodayLoadPhase;
+  started_at_ms: number;
+  ended_at_ms: number;
+  ms: number;
+  ok: boolean;
+};
+
+function isTodayLoadMeasurementEnabled() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("measureTodayLoad") === "1" || window.localStorage.getItem("lifeAssistant.measureTodayLoad") === "1";
+  } catch {
+    return false;
+  }
+}
+
+function recordTodayLoadTiming(entry: TodayLoadTiming) {
+  if (!isTodayLoadMeasurementEnabled()) return;
+  const target = window as Window & { __lifeAssistantTodayTimings?: TodayLoadTiming[] };
+  target.__lifeAssistantTodayTimings = [...(target.__lifeAssistantTodayTimings ?? []), entry];
+  console.info("life-assistant:today-load", entry);
+}
+
+async function timedTodayLoad<T>(endpoint: string, phase: TodayLoadPhase, callback: () => Promise<T>): Promise<T> {
+  const shouldMeasure = isTodayLoadMeasurementEnabled();
+  const startedAt = shouldMeasure ? performance.now() : 0;
+  try {
+    const result = await callback();
+    if (shouldMeasure) {
+      const endedAt = performance.now();
+      recordTodayLoadTiming({
+        endpoint,
+        phase,
+        started_at_ms: Math.round(startedAt * 10) / 10,
+        ended_at_ms: Math.round(endedAt * 10) / 10,
+        ms: Math.round((endedAt - startedAt) * 10) / 10,
+        ok: true,
+      });
+    }
+    return result;
+  } catch (error) {
+    if (shouldMeasure) {
+      const endedAt = performance.now();
+      recordTodayLoadTiming({
+        endpoint,
+        phase,
+        started_at_ms: Math.round(startedAt * 10) / 10,
+        ended_at_ms: Math.round(endedAt * 10) / 10,
+        ms: Math.round((endedAt - startedAt) * 10) / 10,
+        ok: false,
+      });
+    }
+    throw error;
+  }
+}
+
+function scheduleIdleWork(callback: () => void) {
+  const requestIdle = (window as Window & { requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number }).requestIdleCallback;
+  if (requestIdle) {
+    requestIdle(callback, { timeout: 1200 });
+    return;
+  }
+  window.setTimeout(callback, 250);
+}
+
 function isInboxItemProcessed(item: InboxItem) {
   const status = item.status.toLowerCase();
   return status === "processed" || status === "done" || Boolean(item.processed_at);
@@ -427,45 +495,22 @@ function AppContent() {
         inboxList,
         habitList,
         weekLogs,
-        reviewSummary,
         todaySummary,
-        dashboardReviewSummary,
-        scheduleSummary,
-        actions,
-        reviewItems,
-        systemLogs,
         modules,
       ] = await Promise.all([
-        getTasks(),
-        getInboxItems(),
-        getHabits(),
-        getCurrentWeekHabitLogs(),
-        getWeeklyReview(),
-        getTodayDashboard(todayKey),
-        getDashboardWeeklyReview(weekDays[0].key),
-        getScheduleWeek(weekDays[0].key),
-        getCoreActions({ status_filter: "suggested" }),
-        getCoreReviewItems({ status_filter: "open" }),
-        getSystemLog({ level: "error", limit: 10 }),
-        getModuleSettings(),
+        timedTodayLoad("getTasks", "initial", () => getTasks()),
+        timedTodayLoad("getInboxItems", "initial", () => getInboxItems()),
+        timedTodayLoad("getHabits", "initial", () => getHabits()),
+        timedTodayLoad("getCurrentWeekHabitLogs", "initial", () => getCurrentWeekHabitLogs()),
+        timedTodayLoad("getTodayDashboard", "initial", () => getTodayDashboard(todayKey)),
+        timedTodayLoad("getModuleSettings", "initial", () => getModuleSettings()),
       ]);
       setTasks(taskList);
       setInboxItems(inboxList);
       setHabits(habitList);
       setHabitLogs(weekLogs);
-      setWeeklyReview(reviewSummary);
       setTodayDashboard(todaySummary);
-      setDashboardWeeklyReview(dashboardReviewSummary);
-      setScheduleWeek(scheduleSummary);
-      setCoreActions(actions);
-      setCoreReviewItems(reviewItems);
-      setCoreSystemLogs(systemLogs);
       setModuleSettings(modules);
-      setWeeklyReviewForm({
-        reflection: dashboardReviewSummary.existing_weekly_review?.reflection ?? reviewSummary.latest_review?.reflection ?? "",
-        priorities_next_week:
-          dashboardReviewSummary.existing_weekly_review?.priorities_next_week ?? reviewSummary.latest_review?.priorities_next_week ?? "",
-      });
       setCheckInForm({
         mood_score: String(todaySummary.daily_check_in?.mood_score ?? 7),
         energy_score: String(todaySummary.daily_check_in?.energy_score ?? 7),
@@ -478,10 +523,48 @@ function AppContent() {
         blockers: todaySummary.daily_closeout?.blockers ?? "",
         carried_forward_notes: todaySummary.daily_closeout?.carried_forward_notes ?? "",
       });
+      scheduleIdleWork(() => {
+        void loadDeferredTodayData();
+      });
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to load your workspace"));
     } finally {
       setIsLoading(false);
+    }
+  }
+
+  async function loadDeferredTodayData() {
+    try {
+      const [
+        reviewSummary,
+        dashboardReviewSummary,
+        scheduleSummary,
+        actions,
+        reviewItems,
+        systemLogs,
+      ] = await Promise.all([
+        timedTodayLoad("getWeeklyReview", "deferred", () => getWeeklyReview()),
+        timedTodayLoad("getDashboardWeeklyReview", "deferred", () => getDashboardWeeklyReview(weekDays[0].key)),
+        timedTodayLoad("getScheduleWeek", "deferred", () => getScheduleWeek(weekDays[0].key)),
+        timedTodayLoad("getCoreActions", "deferred", () => getCoreActions({ status_filter: "suggested" })),
+        timedTodayLoad("getCoreReviewItems", "deferred", () => getCoreReviewItems({ status_filter: "open" })),
+        timedTodayLoad("getSystemLog", "deferred", () => getSystemLog({ level: "error", limit: 10 })),
+      ]);
+      setWeeklyReview(reviewSummary);
+      setDashboardWeeklyReview(dashboardReviewSummary);
+      setScheduleWeek(scheduleSummary);
+      setCoreActions(actions);
+      setCoreReviewItems(reviewItems);
+      setCoreSystemLogs(systemLogs);
+      setWeeklyReviewForm({
+        reflection: dashboardReviewSummary.existing_weekly_review?.reflection ?? reviewSummary.latest_review?.reflection ?? "",
+        priorities_next_week:
+          dashboardReviewSummary.existing_weekly_review?.priorities_next_week ?? reviewSummary.latest_review?.priorities_next_week ?? "",
+      });
+    } catch (caught) {
+      if (activeView !== "today") {
+        setError(friendlyErrorMessage(caught, "Unable to load supporting workspace data"));
+      }
     }
   }
 
