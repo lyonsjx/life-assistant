@@ -81,7 +81,7 @@ import { AuthProvider, useAuth } from "./AuthContext";
 import CommandPalette from "./CommandPalette";
 import MobileNavigation from "./MobileNavigation";
 import { InstallPrompt, OfflineBanner, UpdateAvailablePrompt } from "./PwaStatus";
-import { EmptyState, ErrorState, LoadingState, ModuleDisabledState } from "./components/ui";
+import { CollapsibleSection, EmptyState, ErrorState, LoadingState, ModuleDisabledState } from "./components/ui";
 import {
   breadcrumbsForPath,
   isModuleRouteEnabled,
@@ -631,6 +631,7 @@ function AppContent() {
     () => (todayDashboard?.open_review_items ?? []).filter(isTodayFacingReviewItem),
     [todayDashboard],
   );
+  const urgentTodayReviewItems = useMemo(() => todayFacingReviewItems.slice(0, 3), [todayFacingReviewItems]);
   const parkedReviewCount = Math.max(0, (todayDashboard?.open_review_items.length ?? 0) - todayFacingReviewItems.length);
   const visibleReminderNudges = useMemo(() => {
     const byId = new Map<number, Reminder>();
@@ -655,6 +656,20 @@ function AppContent() {
   }, [todayDashboard]);
   const tuckedAwayReminderCount = Math.max(0, totalReminderNudges - visibleReminderNudges.length);
   const activeTodayConflictCount = todayDashboard?.conflicts_for_today.length ?? 0;
+  const todayScheduleSummary = activeTodayBlocks.length
+    ? `${activeTodayBlocks.length} block${activeTodayBlocks.length === 1 ? "" : "s"} left · next: ${nextTodayBlock?.title ?? "open space"}`
+    : "No blocks yet · Plan Today can build the path";
+  const todayReviewSummary = urgentTodayReviewItems.length
+    ? `${urgentTodayReviewItems.length} personal item${urgentTodayReviewItems.length === 1 ? "" : "s"} to decide`
+    : parkedReviewCount
+      ? `${parkedReviewCount} parked for later`
+      : "No personal review item is asking for attention";
+  const todayReminderSummary = visibleReminderNudges.length
+    ? `${visibleReminderNudges.length} nudge${visibleReminderNudges.length === 1 ? "" : "s"} shown · ${tuckedCountText(tuckedAwayReminderCount)}`
+    : "No high-priority reminders right now";
+  const autopilotSummary = todayDashboard?.daily_autopilot
+    ? `${todayDashboard.daily_autopilot.handled_today.length} handled · ${todayDashboard.daily_autopilot.queued_or_pending.length} queued · ${todayDashboard.daily_autopilot.needs_user_action.length} need you`
+    : "Routine status appears after Today loads";
   const nextFitnessText = todayDashboard?.next_fitness_block
     ? `${todayDashboard.next_fitness_block.title} is on deck`
     : (todayDashboard?.fitness_today.length ?? 0) > 0
@@ -680,6 +695,12 @@ function AppContent() {
     () => coreSystemLogs.filter((log) => ["finance", "calendar"].includes(log.module)).slice(0, 4),
     [coreSystemLogs],
   );
+  const moduleCardsSummary = `${todayDashboard?.meals_today.length ?? 0} meals · ${todayDashboard?.housework_today.length ?? 0} housework · ${todayDashboard?.finance_reminders.length ?? 0} finance · ${nextFitnessText}`;
+  const systemSignalsSummary = criticalSystemIssueCount
+    ? `${criticalSystemIssueCount} technical item${criticalSystemIssueCount === 1 ? "" : "s"} parked in System`
+    : failedImportOrSyncLogs.length
+      ? `${failedImportOrSyncLogs.length} sync/import note${failedImportOrSyncLogs.length === 1 ? "" : "s"} tucked away`
+      : "System quiet";
 
   function isModuleEnabled(moduleKey: string) {
     const module = moduleSettings.find((item) => item.module_key === moduleKey);
@@ -1425,14 +1446,6 @@ function AppContent() {
 
 	            {error ? <ActionNotice message={error} onDismiss={() => setError(null)} onRefresh={() => void loadData()} isRefreshing={isLoading} compact onOpenPlanner={() => navigate("planner")} /> : null}
 
-	            {todayDashboard?.daily_autopilot ? (
-	              <DailyAutopilotCard
-	                autopilot={todayDashboard.daily_autopilot}
-	                onOpenPlanner={() => navigate("planner")}
-	                onOpenReview={() => navigate("review")}
-	                onOpenSystem={() => navigate("system")}
-	              />
-	            ) : null}
 
 	            <section className="sticky top-2 z-20 rounded-lg border border-cyan-100 bg-white/95 p-3 shadow-sm backdrop-blur md:hidden">
               <div className="grid grid-cols-3 gap-2 text-center text-xs">
@@ -1451,49 +1464,13 @@ function AppContent() {
               </div>
             </section>
 
-            <section className="grid gap-6 lg:grid-cols-[1fr_340px]">
-              <form onSubmit={handleDailyCheckInSubmit} className="order-2 h-fit rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-                <div className="mb-4">
-                  <h2 className="text-lg font-semibold">Optional check-in</h2>
-                  <p className="mt-1 text-sm text-stone-500">Skip this unless it helps. It gives the Planner more context; it is not homework.</p>
-                </div>
-                <div className="grid gap-3">
-                  <div className="grid grid-cols-3 gap-3">
-                    <label className="grid gap-1 text-sm font-medium text-slate-700">
-                      Mood
-                      <input type="number" min={1} max={10} className="rounded-md border border-stone-300 px-3 py-2" value={checkInForm.mood_score} onChange={(event) => setCheckInForm((current) => ({ ...current, mood_score: event.target.value }))} />
-                      <span className="text-xs font-normal text-stone-500">1 low, 10 great.</span>
-                    </label>
-                    <label className="grid gap-1 text-sm font-medium text-slate-700">
-                      Energy
-                      <input type="number" min={1} max={10} className="rounded-md border border-stone-300 px-3 py-2" value={checkInForm.energy_score} onChange={(event) => setCheckInForm((current) => ({ ...current, energy_score: event.target.value }))} />
-                      <span className="text-xs font-normal text-stone-500">Used as a planning signal.</span>
-                    </label>
-                    <label className="grid gap-1 text-sm font-medium text-slate-700">
-                      Sleep
-                      <input type="number" min={1} max={10} className="rounded-md border border-stone-300 px-3 py-2" value={checkInForm.sleep_quality_score} onChange={(event) => setCheckInForm((current) => ({ ...current, sleep_quality_score: event.target.value }))} />
-                      <span className="text-xs font-normal text-stone-500">Subjective quality.</span>
-                    </label>
-                  </div>
-                  <label className="grid gap-1 text-sm font-medium text-slate-700">
-                    Today focus
-                    <input className="rounded-md border border-stone-300 px-3 py-2" value={checkInForm.focus_text} onChange={(event) => setCheckInForm((current) => ({ ...current, focus_text: event.target.value }))} placeholder="What matters most today?" />
-                    <span className="text-xs font-normal text-stone-500">One sentence is enough.</span>
-                  </label>
-                  <button type="submit" className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white disabled:bg-stone-400" disabled={isSavingCheckIn}>
-                    {isSavingCheckIn ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
-                    Save check-in
-                  </button>
-                </div>
-              </form>
-
-              <section className="order-1 rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
                 <div className="mb-4 flex items-center justify-between">
                   <div>
-                    <h2 className="text-xl font-semibold">Just follow this</h2>
+                    <h2 className="text-xl font-semibold">Today schedule</h2>
                     <p className="mt-1 text-sm text-stone-500">The day is meant to run from here, not from a pile of settings.</p>
                   </div>
-                  <span className="rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-sm text-stone-600">{activeTodayConflictCount ? `${activeTodayConflictCount} note${activeTodayConflictCount === 1 ? "" : "s"}` : "Clear"}</span>
+                  <span className="rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-sm text-stone-600">{activeTodayConflictCount ? `${activeTodayConflictCount} note${activeTodayConflictCount === 1 ? "" : "s"}` : todayScheduleSummary}</span>
                 </div>
                 {!activeTodayBlocks.length ? (
                   <div className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-8 text-center text-stone-600">
@@ -1539,9 +1516,113 @@ function AppContent() {
                   </div>
                 )}
               </section>
-            </section>
+
 
             <section className="grid gap-6 lg:grid-cols-2">
+              <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h2 className="text-xl font-semibold">Needs you today</h2>
+                    <p className="mt-1 text-sm text-stone-500">Only personal decisions that matter today. Everything else stays parked.</p>
+                  </div>
+                  <span className="w-fit rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-sm text-stone-600">{todayReviewSummary}</span>
+                </div>
+                {!urgentTodayReviewItems.length ? (
+                  <p className="mt-4 rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-6 text-center text-sm text-stone-600">No personal review item is asking for attention right now.</p>
+                ) : (
+                  <div className="mt-4 grid gap-3">
+                    {urgentTodayReviewItems.map((item) => (
+                      <article key={item.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                          <div>
+                            <p className="font-semibold text-slate-950">{item.title}</p>
+                            <p className="mt-1 text-sm text-stone-600">{item.source_module} · {item.severity}</p>
+                          </div>
+                          <div className="flex gap-2">
+                            <button type="button" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800" onClick={() => void handleReviewStatus(item, "resolved")}>Handled</button>
+                            <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void handleReviewStatus(item, "dismissed")}>Park it</button>
+                          </div>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+                <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h2 className="text-xl font-semibold">Today reminders</h2>
+                    <p className="mt-1 text-sm text-stone-500">A tiny, high-priority set. The backlog stays out of sight.</p>
+                  </div>
+                  <button type="button" className="w-fit rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => navigate("reminders")}>
+                    Open Reminders
+                  </button>
+                </div>
+                {!visibleReminderNudges.length ? (
+                  <p className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-6 text-center text-sm text-stone-600">No immediate nudges. Nice and quiet.</p>
+                ) : (
+                  <div className="grid gap-3">
+                    {visibleReminderNudges.map((reminder) => (
+                      <article key={reminder.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                        <p className="font-semibold text-slate-950">{reminder.title}</p>
+                        <p className="mt-1 text-sm text-stone-600">{reminder.source_module} · {reminder.priority}</p>
+                        <p className="mt-1 text-xs text-stone-500">{reminder.trigger_at ? formatDateTime(reminder.trigger_at) : reminder.due_at ? `Due ${formatDateTime(reminder.due_at)}` : "No trigger time"}</p>
+                      </article>
+                    ))}
+                  </div>
+                )}
+                <p className="mt-3 text-xs text-stone-500">{todayReminderSummary}</p>
+              </section>
+            </section>
+
+
+            {todayDashboard?.daily_autopilot ? (
+              <CollapsibleSection storageKey="daily-autopilot" title="Daily Autopilot" summary={autopilotSummary} defaultOpen={false} bodyClassName="p-0">
+                <DailyAutopilotCard
+                  autopilot={todayDashboard.daily_autopilot}
+                  onOpenPlanner={() => navigate("planner")}
+                  onOpenReview={() => navigate("review")}
+                  onOpenSystem={() => navigate("system")}
+                />
+              </CollapsibleSection>
+            ) : null}
+
+            <CollapsibleSection storageKey="daily-check-in" title="Daily Check-In" summary="Optional context for mood, energy, sleep, and focus." defaultOpen={false}>
+              <form onSubmit={handleDailyCheckInSubmit} className="grid gap-3">
+                <div className="grid gap-3">
+                  <div className="grid grid-cols-3 gap-3">
+                    <label className="grid gap-1 text-sm font-medium text-slate-700">
+                      Mood
+                      <input type="number" min={1} max={10} className="rounded-md border border-stone-300 px-3 py-2" value={checkInForm.mood_score} onChange={(event) => setCheckInForm((current) => ({ ...current, mood_score: event.target.value }))} />
+                      <span className="text-xs font-normal text-stone-500">1 low, 10 great.</span>
+                    </label>
+                    <label className="grid gap-1 text-sm font-medium text-slate-700">
+                      Energy
+                      <input type="number" min={1} max={10} className="rounded-md border border-stone-300 px-3 py-2" value={checkInForm.energy_score} onChange={(event) => setCheckInForm((current) => ({ ...current, energy_score: event.target.value }))} />
+                      <span className="text-xs font-normal text-stone-500">Used as a planning signal.</span>
+                    </label>
+                    <label className="grid gap-1 text-sm font-medium text-slate-700">
+                      Sleep
+                      <input type="number" min={1} max={10} className="rounded-md border border-stone-300 px-3 py-2" value={checkInForm.sleep_quality_score} onChange={(event) => setCheckInForm((current) => ({ ...current, sleep_quality_score: event.target.value }))} />
+                      <span className="text-xs font-normal text-stone-500">Subjective quality.</span>
+                    </label>
+                  </div>
+                  <label className="grid gap-1 text-sm font-medium text-slate-700">
+                    Today focus
+                    <input className="rounded-md border border-stone-300 px-3 py-2" value={checkInForm.focus_text} onChange={(event) => setCheckInForm((current) => ({ ...current, focus_text: event.target.value }))} placeholder="What matters most today?" />
+                    <span className="text-xs font-normal text-stone-500">One sentence is enough.</span>
+                  </label>
+                  <button type="submit" className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white disabled:bg-stone-400" disabled={isSavingCheckIn}>
+                    {isSavingCheckIn ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
+                    Save check-in
+                  </button>
+                </div>
+              </form>
+            </CollapsibleSection>
+
+            <CollapsibleSection storageKey="module-cards" title="Meals, money, body, and home" summary={moduleCardsSummary} defaultOpen={false}>
+              <section className="grid gap-6 lg:grid-cols-2">
               <section className="rounded-lg border border-emerald-100 bg-white p-5 shadow-sm">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
@@ -1621,17 +1702,10 @@ function AppContent() {
               </section>
             </section>
 
-            <details className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
-              <summary className="cursor-pointer list-none">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <h2 className="text-lg font-semibold">Quick Capture</h2>
-                    <p className="mt-1 text-sm text-stone-500">Open when you need to drop in a task, note, reminder, or schedule request.</p>
-                  </div>
-                  <span className="w-fit rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700">Open capture</span>
-                </div>
-              </summary>
-              <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            </CollapsibleSection>
+
+            <CollapsibleSection storageKey="quick-capture" title="Quick Capture" summary="Drop in a task, note, reminder, or schedule request when you need it." defaultOpen={false}>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div>
                   <p className="text-sm font-semibold text-slate-800">Drop something here without deciding where it belongs yet.</p>
                   <p className="mt-1 text-sm text-stone-500">No need to sort it perfectly. You can review it later.</p>
@@ -1713,9 +1787,11 @@ function AppContent() {
                   Capture
                 </button>
               </form>
-            </details>
 
-            <section className="grid gap-6 lg:grid-cols-2">
+            </CollapsibleSection>
+
+            <CollapsibleSection storageKey="review-overflow" title="Extra wins and review overflow" summary={todayReviewSummary} defaultOpen={false}>
+              <section className="grid gap-6 lg:grid-cols-2">
               <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
                 <div className="mb-4">
                   <h2 className="text-xl font-semibold">Small wins</h2>
@@ -1772,7 +1848,10 @@ function AppContent() {
               ) : null}
             </section>
 
-            <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            </CollapsibleSection>
+
+            <CollapsibleSection storageKey="reminder-overflow" title="Reminder details" summary={todayReminderSummary} defaultOpen={false}>
+              <section>
               <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-xl font-semibold">Gentle nudges</h2>
@@ -1805,7 +1884,10 @@ function AppContent() {
               </details>
             </section>
 
-            <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            </CollapsibleSection>
+
+            <CollapsibleSection storageKey="module-snapshots" title="All module snapshots" summary={moduleCardsSummary} defaultOpen={false}>
+              <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
                 <p className="text-sm text-stone-500">Meals</p>
                 <p className="mt-1 text-2xl font-semibold">{todayDashboard?.meals_today.length ?? 0}</p>
@@ -1854,7 +1936,10 @@ function AppContent() {
               </button>
             </section>
 
-            <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            </CollapsibleSection>
+
+            <CollapsibleSection storageKey="habit-checkoffs" title="Habit checkoffs" summary={`${todayHabitCount}/${habits.length} checked off today`} defaultOpen={false}>
+              <section>
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="text-xl font-semibold">Habit checkoffs</h2>
                 <span className="text-sm text-stone-500">
@@ -1892,20 +1977,10 @@ function AppContent() {
               )}
             </section>
 
-            <details className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-              <summary className="cursor-pointer list-none">
-                <div>
-                  <h2 className="text-xl font-semibold">Technical backstage</h2>
-                  <p className="mt-1 text-sm text-stone-500">
-                    {criticalSystemIssueCount
-                      ? "A technical item may need attention, but it is not part of your day plan."
-                      : failedImportOrSyncLogs.length
-                        ? "Recent technical hiccups are tucked in here instead of taking over Today."
-                      : "Quiet by default. Open only when you want to check the machinery."}
-                  </p>
-                </div>
-              </summary>
-              <div className="mt-5">
+            </CollapsibleSection>
+
+            <CollapsibleSection storageKey="system-signals" title="System Signals" summary={systemSignalsSummary} defaultOpen={false}>
+              <div>
                 <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <h3 className="text-lg font-semibold">Backstage details</h3>
@@ -1968,9 +2043,11 @@ function AppContent() {
                 </div>
               </div>
               </div>
-            </details>
 
-            <form onSubmit={handleDailyCloseoutSubmit} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+            </CollapsibleSection>
+
+            <CollapsibleSection storageKey="daily-closeout" title="End-of-day closeout" summary={todayDashboard?.daily_closeout?.completed_at ? `Saved ${formatDateTime(todayDashboard.daily_closeout.completed_at)}` : "Optional wrap-up when the day is done"} defaultOpen={false}>
+              <form onSubmit={handleDailyCloseoutSubmit} className="grid gap-4">
               <div className="mb-5">
                 <h2 className="text-xl font-semibold">Wrap the day</h2>
                 <p className="mt-1 text-sm text-stone-500">
@@ -1997,7 +2074,10 @@ function AppContent() {
               </button>
             </form>
 
-            <section className="grid gap-6 lg:grid-cols-[380px_1fr]">
+            </CollapsibleSection>
+
+            <CollapsibleSection storageKey="task-workspace" title="Task workspace" summary={`${openTaskCount} open task${openTaskCount === 1 ? "" : "s"} · ${unprocessedInboxItems.length} inbox item${unprocessedInboxItems.length === 1 ? "" : "s"}`} defaultOpen={false}>
+              <section className="grid gap-6 lg:grid-cols-[380px_1fr]">
               <form onSubmit={handleTaskSubmit} className="h-fit rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
                 <div className="mb-5">
                   <h2 className="text-xl font-semibold">Create Task</h2>
@@ -2132,6 +2212,7 @@ function AppContent() {
                 )}
               </section>
             </section>
+            </CollapsibleSection>
           </>
         ) : activeView === "inbox" ? (
           <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
