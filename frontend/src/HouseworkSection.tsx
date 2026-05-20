@@ -25,6 +25,7 @@ import {
   createHomeZone,
   createHouseworkSupply,
   generateAssessmentJobs,
+  generateRoomCleaningJobInventory,
   generateHouseworkDay,
   generateHouseworkWeek,
   getCleaningChunks,
@@ -45,6 +46,7 @@ import {
   skipCleaningChunk,
   skipCleaningJob,
   splitCleaningJob,
+  updateCleaningJob,
   updateHouseworkSettings,
   uploadHomePhoto,
 } from "./api";
@@ -183,6 +185,8 @@ function HouseworkSection() {
   const [photoZoneId, setPhotoZoneId] = useState("");
   const [photoNotes, setPhotoNotes] = useState("");
   const [analysisSummary, setAnalysisSummary] = useState("");
+  const [reviewRoomFilterId, setReviewRoomFilterId] = useState<number | null>(null);
+  const [inventoryGeneratingRoomId, setInventoryGeneratingRoomId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -229,6 +233,14 @@ function HouseworkSection() {
   }, []);
 
   const suggestedJobs = useMemo(() => jobs.filter((job) => job.status === "suggested"), [jobs]);
+  const suggestedJobsForReview = useMemo(
+    () => (reviewRoomFilterId ? suggestedJobs.filter((job) => job.room_id === reviewRoomFilterId) : suggestedJobs),
+    [reviewRoomFilterId, suggestedJobs],
+  );
+  const inventoryAssessmentPhotoIds = useMemo(
+    () => new Set(assessments.filter((assessment) => assessment.assessment_source === "vision_inventory").map((assessment) => assessment.photo_id)),
+    [assessments],
+  );
   const approvedUnscheduledChunks = useMemo(
     () => chunks.filter((chunk) => ["approved", "skipped"].includes(chunk.status) && !chunk.schedule_request_id && !chunk.planner_time_block_id),
     [chunks],
@@ -241,8 +253,29 @@ function HouseworkSection() {
     () => supplies.filter((supply) => supply.staple && supply.low_stock_threshold !== null && (supply.quantity ?? 0) <= supply.low_stock_threshold),
     [supplies],
   );
+  const selectedPhotoRoom = photoRoomId ? rooms.find((room) => room.id === Number(photoRoomId)) ?? null : null;
+  const eligibleInventoryPhotos = useMemo(
+    () =>
+      photoRoomId
+        ? photos.filter(
+            (photo) =>
+              photo.room_id === Number(photoRoomId) &&
+              !["deleted", "archived"].includes(photo.status) &&
+              !inventoryAssessmentPhotoIds.has(photo.id),
+          )
+        : [],
+    [inventoryAssessmentPhotoIds, photoRoomId, photos],
+  );
+  const selectedRoomHasInventory = useMemo(
+    () =>
+      Boolean(
+        photoRoomId &&
+          assessments.some((assessment) => assessment.room_id === Number(photoRoomId) && assessment.assessment_source === "vision_inventory"),
+      ),
+    [assessments, photoRoomId],
+  );
 
-  async function runAction(action: () => Promise<unknown>, successMessage?: string) {
+  async function runAction(action: () => Promise<unknown>, successMessage?: string): Promise<boolean> {
     setBusy(true);
     setError(null);
     setMessage(null);
@@ -250,8 +283,10 @@ function HouseworkSection() {
       await action();
       if (successMessage) setMessage(successMessage);
       await loadData();
+      return true;
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Housework could not finish that"));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -326,6 +361,10 @@ function HouseworkSection() {
       setError("Choose a photo first.");
       return;
     }
+    if (photoFile.size > 10 * 1024 * 1024) {
+      setError("Choose a photo that is 10 MB or smaller.");
+      return;
+    }
     await runAction(
       async () => {
         const result = await uploadHomePhoto({
@@ -341,6 +380,46 @@ function HouseworkSection() {
     );
     setPhotoFile(null);
     setPhotoNotes("");
+  }
+
+  async function handleGenerateInventoryForRoom(roomId: number, photoIds: number[]) {
+    if (!photoIds.length) {
+      setError("Add at least one new room photo before generating jobs.");
+      return;
+    }
+    setInventoryGeneratingRoomId(roomId);
+    const ok = await runAction(
+      () => generateRoomCleaningJobInventory(roomId, photoIds.slice(0, 5)),
+      `Generated cleaning job suggestions for ${roomName(rooms, roomId)}.`,
+    );
+    setInventoryGeneratingRoomId(null);
+    if (ok) {
+      setReviewRoomFilterId(roomId);
+      setActiveView("review");
+    }
+  }
+
+  async function approveSuggestedJob(job: CleaningJob, patch?: Partial<CleaningJob>) {
+    await runAction(async () => {
+      if (patch && Object.keys(patch).length) {
+        await updateCleaningJob(job.id, patch);
+      }
+      await approveCleaningJob(job.id);
+    }, "Cleaning job approved for rotation.");
+  }
+
+  async function dismissSuggestedJob(job: CleaningJob) {
+    await runAction(() => updateCleaningJob(job.id, { status: "dismissed" }), "Suggested job dismissed.");
+  }
+
+  async function approveAllSuggestedJobsInRoom(roomId: number) {
+    const roomJobs = suggestedJobs.filter((job) => job.room_id === roomId);
+    if (!roomJobs.length) return;
+    await runAction(async () => {
+      for (const job of roomJobs) {
+        await approveCleaningJob(job.id);
+      }
+    }, `Approved ${roomJobs.length} suggested job${roomJobs.length === 1 ? "" : "s"} for ${roomName(rooms, roomId)}.`);
   }
 
   async function handleAnalyzePhoto(photo: HomePhoto) {
@@ -483,6 +562,17 @@ function HouseworkSection() {
                       <span key={zone.id} className="rounded-full bg-cyan-50 px-3 py-1 text-xs text-cyan-800">{zone.name}</span>
                     ))}
                   </div>
+                  <button
+                    className={`${secondaryButtonClass} mt-4`}
+                    type="button"
+                    onClick={() => {
+                      setPhotoRoomId(String(room.id));
+                      setPhotoZoneId("");
+                      setActiveView("photos");
+                    }}
+                  >
+                    <Camera className="h-4 w-4" aria-hidden="true" /> Upload photos and generate jobs
+                  </button>
                 </div>
               ))}
             </div>
@@ -536,6 +626,28 @@ function HouseworkSection() {
                 <Upload className="h-4 w-4" /> Save locally
               </button>
             </form>
+            {selectedPhotoRoom ? (
+              <div className="mt-4 rounded-lg border border-cyan-100 bg-cyan-50 p-4">
+                <p className="font-semibold text-cyan-950">{selectedRoomHasInventory ? "Add jobs from new photos" : "Generate cleaning jobs for this room"}</p>
+                <p className="mt-1 text-sm text-cyan-900">
+                  {eligibleInventoryPhotos.length
+                    ? `${eligibleInventoryPhotos.length} new photo${eligibleInventoryPhotos.length === 1 ? "" : "s"} ready. The AI will suggest recurring jobs; you approve them before they enter rotation.`
+                    : "No new photos are waiting for inventory generation in this room."}
+                </p>
+                <button
+                  className={`${buttonClass} mt-3`}
+                  type="button"
+                  disabled={busy || !eligibleInventoryPhotos.length || inventoryGeneratingRoomId === selectedPhotoRoom.id}
+                  onClick={() => void handleGenerateInventoryForRoom(selectedPhotoRoom.id, eligibleInventoryPhotos.map((photo) => photo.id).slice(0, 5))}
+                >
+                  {inventoryGeneratingRoomId === selectedPhotoRoom.id ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ClipboardCheck className="h-4 w-4" aria-hidden="true" />}
+                  {selectedRoomHasInventory ? "Add jobs from new photos" : "Generate cleaning jobs"}
+                </button>
+                {eligibleInventoryPhotos.length > 5 ? (
+                  <p className="mt-2 text-xs text-cyan-900">This run will use the first 5 new photos. Run it again for the next batch.</p>
+                ) : null}
+              </div>
+            ) : null}
           </Panel>
           <Panel title="Photo Gallery">
             <div className="mb-3 grid gap-2">
@@ -615,7 +727,7 @@ function HouseworkSection() {
           </Panel>
           <Panel title="Cleaning Jobs">
             <div className="grid gap-3">
-              {jobs.map((job) => (
+              {jobs.filter((job) => job.status !== "dismissed").map((job) => (
                 <JobCard
                   key={job.id}
                   job={job}
@@ -768,21 +880,18 @@ function HouseworkSection() {
               ))}
             </div>
           </Panel>
-          <Panel title="Suggested Jobs">
-            <div className="grid gap-3">
-              {suggestedJobs.map((job) => (
-                <JobCard
-                  key={job.id}
-                  job={job}
-                  rooms={rooms}
-                  onApprove={() => runAction(() => approveCleaningJob(job.id), "Cleaning job approved.")}
-                  onComplete={() => runAction(() => completeCleaningJob(job.id), "Cleaning job completed.")}
-                  onSkip={() => runAction(() => skipCleaningJob(job.id), "Cleaning job skipped.")}
-                  onSplit={() => runAction(() => splitCleaningJob(job.id, settings?.default_chunk_minutes), "Cleaning job split into chunks.")}
-                />
-              ))}
-              {!suggestedJobs.length ? <p className="text-sm text-stone-500">No suggested jobs waiting.</p> : null}
-            </div>
+          <Panel title="Review suggested jobs">
+            <SuggestedJobReview
+              jobs={suggestedJobsForReview}
+              allSuggestedJobs={suggestedJobs}
+              rooms={rooms}
+              roomFilterId={reviewRoomFilterId}
+              onRoomFilterChange={setReviewRoomFilterId}
+              onApprove={(job, patch) => void approveSuggestedJob(job, patch)}
+              onApproveAll={(roomId) => void approveAllSuggestedJobsInRoom(roomId)}
+              onDismiss={(job) => void dismissSuggestedJob(job)}
+              busy={busy}
+            />
           </Panel>
           <Panel title="Templates">
             <button className={secondaryButtonClass} type="button" onClick={() => runAction(() => seedCleaningTemplates(), "Default templates seeded.")} disabled={busy}>
@@ -861,6 +970,202 @@ function ChunkList({
           </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+const cadenceOptions = [
+  { value: "FREQ=DAILY", label: "Every day" },
+  { value: "FREQ=WEEKLY", label: "Every week" },
+  { value: "FREQ=WEEKLY;INTERVAL=2", label: "Every 2 weeks" },
+  { value: "FREQ=MONTHLY", label: "Every month" },
+  { value: "FREQ=MONTHLY;INTERVAL=3", label: "Every 3 months" },
+];
+
+function recurrenceSummary(value: string | null) {
+  return cadenceOptions.find((option) => option.value === value)?.label.toLowerCase() ?? "as needed";
+}
+
+function SuggestedJobReview({
+  jobs,
+  allSuggestedJobs,
+  rooms,
+  roomFilterId,
+  onRoomFilterChange,
+  onApprove,
+  onApproveAll,
+  onDismiss,
+  busy,
+}: {
+  jobs: CleaningJob[];
+  allSuggestedJobs: CleaningJob[];
+  rooms: HomeRoom[];
+  roomFilterId: number | null;
+  onRoomFilterChange: (roomId: number | null) => void;
+  onApprove: (job: CleaningJob, patch?: Partial<CleaningJob>) => void;
+  onApproveAll: (roomId: number) => void;
+  onDismiss: (job: CleaningJob) => void;
+  busy: boolean;
+}) {
+  const groups = useMemo(() => {
+    const grouped = new Map<number | null, CleaningJob[]>();
+    for (const job of jobs) {
+      const key = job.room_id ?? null;
+      grouped.set(key, [...(grouped.get(key) ?? []), job]);
+    }
+    return Array.from(grouped.entries());
+  }, [jobs]);
+
+  return (
+    <div className="grid gap-4">
+      <div className="rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm text-slate-700">
+        These jobs stay out of rotation until you approve them. Edit anything that feels too big or too frequent, then approve the room once.
+      </div>
+      <FormField id="housework-suggested-room-filter" label="Room filter" optional helperText="Use this after generating jobs for one room.">
+        <select
+          id="housework-suggested-room-filter"
+          className={inputClass}
+          value={roomFilterId ?? ""}
+          onChange={(event) => onRoomFilterChange(event.target.value ? Number(event.target.value) : null)}
+        >
+          <option value="">All rooms</option>
+          {rooms.map((room) => (
+            <option key={room.id} value={room.id}>
+              {room.name} ({allSuggestedJobs.filter((job) => job.room_id === room.id).length})
+            </option>
+          ))}
+        </select>
+      </FormField>
+      {!groups.length ? (
+        <EmptyState title="No suggested jobs waiting." description="Upload room photos, generate jobs, and they will appear here for approval." className="py-5" />
+      ) : null}
+      {groups.map(([roomId, roomJobs]) => (
+        <div key={roomId ?? "general"} className="rounded-lg border border-stone-200 bg-white p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-semibold text-slate-950">{roomName(rooms, roomId)}</h3>
+              <p className="text-sm text-stone-500">{roomJobs.length} suggested recurring job{roomJobs.length === 1 ? "" : "s"}</p>
+            </div>
+            {roomId ? (
+              <button className={buttonClass} type="button" disabled={busy} onClick={() => onApproveAll(roomId)}>
+                Approve all in this room
+              </button>
+            ) : null}
+          </div>
+          <div className="mt-4 grid gap-3">
+            {roomJobs.map((job) => (
+              <SuggestedJobReviewRow
+                key={job.id}
+                job={job}
+                onApprove={(patch) => onApprove(job, patch)}
+                onDismiss={() => onDismiss(job)}
+                busy={busy}
+              />
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SuggestedJobReviewRow({
+  job,
+  onApprove,
+  onDismiss,
+  busy,
+}: {
+  job: CleaningJob;
+  onApprove: (patch?: Partial<CleaningJob>) => void;
+  onDismiss: () => void;
+  busy: boolean;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(job.title);
+  const [description, setDescription] = useState(job.description ?? "");
+  const [estimatedMinutes, setEstimatedMinutes] = useState(String(job.estimated_minutes));
+  const [minimumChunkMinutes, setMinimumChunkMinutes] = useState(String(job.minimum_chunk_minutes));
+  const [maximumChunkMinutes, setMaximumChunkMinutes] = useState(String(job.maximum_chunk_minutes));
+  const [recurrenceRule, setRecurrenceRule] = useState(job.recurrence_rule ?? "FREQ=WEEKLY");
+
+  const patch: Partial<CleaningJob> = {
+    title: title.trim(),
+    description: description.trim() || null,
+    estimated_minutes: Number(estimatedMinutes),
+    minimum_chunk_minutes: Number(minimumChunkMinutes),
+    maximum_chunk_minutes: Number(maximumChunkMinutes),
+    recurrence_rule: recurrenceRule,
+  };
+
+  return (
+    <div className="rounded-lg border border-stone-200 bg-white p-4">
+      {!editing ? (
+        <>
+          <div className="flex flex-wrap justify-between gap-3">
+            <div>
+              <p className="font-semibold text-slate-950">{job.title}</p>
+              <p className="text-sm text-stone-500">
+                {recurrenceSummary(job.recurrence_rule)} - {job.estimated_minutes} min - chunks {job.minimum_chunk_minutes}-{job.maximum_chunk_minutes} min
+              </p>
+              {job.description ? <p className="mt-2 text-sm text-stone-600">{job.description}</p> : null}
+            </div>
+            <span className="h-fit rounded-full bg-cyan-50 px-3 py-1 text-xs font-semibold text-cyan-800">{job.source.replace("_", " ")}</span>
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button className={buttonClass} type="button" disabled={busy} onClick={() => onApprove()}>
+              Approve
+            </button>
+            <button className={secondaryButtonClass} type="button" disabled={busy} onClick={() => setEditing(true)}>
+              Edit
+            </button>
+            <button className={secondaryButtonClass} type="button" disabled={busy} onClick={onDismiss}>
+              Dismiss
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="grid gap-3">
+          <FormField id={`suggested-job-title-${job.id}`} label="Job title" required helperText="Keep this action-shaped and specific.">
+            <input id={`suggested-job-title-${job.id}`} className={inputClass} value={title} onChange={(event) => setTitle(event.target.value)} />
+          </FormField>
+          <FormField id={`suggested-job-description-${job.id}`} label="Description" optional helperText="A short reminder of what this job includes.">
+            <textarea id={`suggested-job-description-${job.id}`} className={inputClass} value={description} onChange={(event) => setDescription(event.target.value)} />
+          </FormField>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField id={`suggested-job-recurrence-${job.id}`} label="Cadence" helperText="This controls how often the scheduler rotates the job back in.">
+              <select id={`suggested-job-recurrence-${job.id}`} className={inputClass} value={recurrenceRule} onChange={(event) => setRecurrenceRule(event.target.value)}>
+                {cadenceOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+            <FormField id={`suggested-job-estimated-${job.id}`} label="Estimated minutes" helperText="The total job size before it is split into chunks.">
+              <input id={`suggested-job-estimated-${job.id}`} className={inputClass} type="number" min={5} max={120} value={estimatedMinutes} onChange={(event) => setEstimatedMinutes(event.target.value)} />
+            </FormField>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField id={`suggested-job-min-${job.id}`} label="Minimum chunk minutes" helperText="Smallest useful scheduled slice.">
+              <input id={`suggested-job-min-${job.id}`} className={inputClass} type="number" min={5} max={30} value={minimumChunkMinutes} onChange={(event) => setMinimumChunkMinutes(event.target.value)} />
+            </FormField>
+            <FormField id={`suggested-job-max-${job.id}`} label="Maximum chunk minutes" helperText="Largest chunk the scheduler should place at once.">
+              <input id={`suggested-job-max-${job.id}`} className={inputClass} type="number" min={10} max={60} value={maximumChunkMinutes} onChange={(event) => setMaximumChunkMinutes(event.target.value)} />
+            </FormField>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button className={buttonClass} type="button" disabled={busy || !title.trim()} onClick={() => onApprove(patch)}>
+              Save and approve
+            </button>
+            <button className={secondaryButtonClass} type="button" disabled={busy} onClick={() => setEditing(false)}>
+              Cancel
+            </button>
+            <button className={secondaryButtonClass} type="button" disabled={busy} onClick={onDismiss}>
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

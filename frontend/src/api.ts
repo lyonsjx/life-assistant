@@ -1265,6 +1265,13 @@ export function rejectAssessment(assessmentId: number): Promise<HomePhotoAssessm
   return request<HomePhotoAssessment>(`/housework/assessments/${assessmentId}/reject`, { method: "POST" });
 }
 
+export function generateRoomCleaningJobInventory(roomId: number, photoIds?: number[] | null): Promise<CleaningJob[]> {
+  return request<CleaningJob[]>(`/housework/rooms/${roomId}/generate-job-inventory`, {
+    method: "POST",
+    body: JSON.stringify({ photo_ids: photoIds ?? null }),
+  });
+}
+
 export function getCleaningJobs(params?: { status_filter?: string; room_id?: number; max_minutes?: number }): Promise<CleaningJob[]> {
   const search = new URLSearchParams();
   if (params?.status_filter) search.set("status_filter", params.status_filter);
