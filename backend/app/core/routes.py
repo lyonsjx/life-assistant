@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from fastapi.responses import FileResponse
 from sqlmodel import Session, select
 
@@ -67,6 +67,7 @@ from ..models import (
 from .action_items import complete_action_item, create_action_item, skip_action_item, update_action_item
 from .audit_log import record_audit_log
 from .backups import cleanup_old_backups, create_database_backup, create_files_backup, create_full_backup, delete_backup, get_backup_settings, list_backups, run_backup, validate_backup_archive
+from .demo_seed import clear_demo_day_of_life_result, seed_demo_day_of_life_result
 from .exports import create_json_export, list_exports
 from .feature_flags import seed_default_feature_flags, update_feature_flag
 from .health_checks import get_core_health
@@ -95,15 +96,20 @@ from .review_queue import (
 from .restores import list_restores, restore_from_backup, validate_restore_archive
 from .smoke_tests import (
     DemoDataResult,
-    DemoSeedRequest,
     SmokeCheckResult,
-    clear_demo_data,
     run_smoke_checks,
-    seed_demo_data,
 )
+from ..config import app_env
 
 
 router = APIRouter(prefix="/core", tags=["core"])
+
+
+def require_local_demo_confirmation(x_demo_confirm: str | None) -> None:
+    if app_env() == "production":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Demo data tools are disabled in production.")
+    if (x_demo_confirm or "").lower() != "yes":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Demo data tools require X-Demo-Confirm: yes.")
 
 
 def get_action_or_404(session: Session, action_id: int) -> ActionItem:
@@ -573,19 +579,21 @@ def core_smoke_run(session: Session = Depends(get_session)) -> SmokeCheckResult:
 
 
 @router.post("/demo-data/seed", response_model=DemoDataResult)
-def core_seed_demo_data(request: DemoSeedRequest | None = None, session: Session = Depends(get_session)) -> DemoDataResult:
-    try:
-        return seed_demo_data(session, request)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+def core_seed_demo_data(
+    x_demo_confirm: str | None = Header(default=None, alias="X-Demo-Confirm"),
+    session: Session = Depends(get_session),
+) -> DemoDataResult:
+    require_local_demo_confirmation(x_demo_confirm)
+    return seed_demo_day_of_life_result(session)
 
 
 @router.post("/demo-data/clear", response_model=DemoDataResult)
-def core_clear_demo_data(request: DemoSeedRequest | None = None, session: Session = Depends(get_session)) -> DemoDataResult:
-    try:
-        return clear_demo_data(session, request)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+def core_clear_demo_data(
+    x_demo_confirm: str | None = Header(default=None, alias="X-Demo-Confirm"),
+    session: Session = Depends(get_session),
+) -> DemoDataResult:
+    require_local_demo_confirmation(x_demo_confirm)
+    return clear_demo_day_of_life_result(session)
 
 
 @router.post("/backups/restore", response_model=RestoreRunRead)

@@ -2593,6 +2593,7 @@ export function runSmokeCheck(): Promise<SmokeCheckResult> {
 export function seedDemoData(confirm = false): Promise<DemoDataResult> {
   return request<DemoDataResult>("/core/demo-data/seed", {
     method: "POST",
+    headers: confirm ? { "X-Demo-Confirm": "yes" } : undefined,
     body: JSON.stringify({ confirm }),
   });
 }
@@ -2600,6 +2601,7 @@ export function seedDemoData(confirm = false): Promise<DemoDataResult> {
 export function clearDemoData(confirm = false): Promise<DemoDataResult> {
   return request<DemoDataResult>("/core/demo-data/clear", {
     method: "POST",
+    headers: confirm ? { "X-Demo-Confirm": "yes" } : undefined,
     body: JSON.stringify({ confirm }),
   });
 }

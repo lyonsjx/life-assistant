@@ -3190,6 +3190,7 @@ function AppContent() {
             }}
             openSystem={() => navigate("system")}
             openCalendar={() => navigate("calendar")}
+            onDemoDataChange={loadData}
           />
         ) : (
           <SystemSection />

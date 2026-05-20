@@ -6,6 +6,7 @@ import { Archive, CheckCircle2, Loader2, RotateCw, ShieldCheck, ToggleLeft, Togg
 import {
   addAllowedOrigin,
   changePassword,
+  clearDemoData,
   completeOnboarding,
   completeOnboardingStep,
   createScheduleAnchor,
@@ -35,6 +36,7 @@ import {
   runDatabaseBackup,
   runFullBackup,
   runSetupChecks,
+  seedDemoData,
   seedAllSettingsDefaults,
   seedScheduleAnchors,
   skipOnboardingStep,
@@ -52,6 +54,7 @@ import type {
   AuthSession,
   AuthStatus,
   DataSummary,
+  DemoDataResult,
   EnergyProfile,
   FeatureFlag,
   ModuleSetting,
@@ -91,6 +94,7 @@ type Props = {
   onModulesChange?: (modules: ModuleSetting[]) => void;
   openSystem?: () => void;
   openCalendar?: () => void;
+  onDemoDataChange?: () => void | Promise<void>;
   initialTab?: SettingsView;
 };
 
@@ -157,7 +161,7 @@ function timeValue(value: string) {
   return value.length >= 5 ? value.slice(0, 5) : value;
 }
 
-export default function SettingsSection({ onModulesChange, openSystem, openCalendar, initialTab = "dashboard" }: Props) {
+export default function SettingsSection({ onModulesChange, openSystem, openCalendar, onDemoDataChange, initialTab = "dashboard" }: Props) {
   const { confirm, confirmationDialog } = useConfirmDialog();
   const [activeTab, setActiveTab] = useState<SettingsView>(initialTab);
   const [showAdvancedSettings, setShowAdvancedSettings] = useState(() => {
@@ -187,6 +191,7 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
   const [isLoading, setIsLoading] = useState(true);
   const [activeJob, setActiveJob] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [demoResult, setDemoResult] = useState<DemoDataResult | null>(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -293,6 +298,39 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
       await seedAllSettingsDefaults();
       setMessage("Default settings and module seed data verified.");
       await loadSettings();
+    });
+  }
+
+  async function handleLoadDemoDayOfLife() {
+    const confirmed = await confirm({
+      title: "Load demo day-of-life?",
+      description: "This adds fake demo-marked records across Today, Planner, habits, reminders, meals, finance, fitness, insights, and housework. It is local-only and will not overwrite personal records.",
+      confirmLabel: "Load demo data",
+    });
+    if (!confirmed) return;
+    await withJob("demo-seed", async () => {
+      const result = await seedDemoData(true);
+      setDemoResult(result);
+      setMessage(result.message || "Demo day-of-life loaded.");
+      await loadSettings();
+      await onDemoDataChange?.();
+    });
+  }
+
+  async function handleClearDemoDayOfLife() {
+    const confirmed = await confirm({
+      title: "Clear demo day-of-life?",
+      description: "Only records marked with [Demo] or demo-mode metadata will be removed. Real personal records are left alone.",
+      confirmLabel: "Clear demo data",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    await withJob("demo-clear", async () => {
+      const result = await clearDemoData(true);
+      setDemoResult(result);
+      setMessage(result.message || "Demo data cleared.");
+      await loadSettings();
+      await onDemoDataChange?.();
     });
   }
 
@@ -500,6 +538,44 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
                       {tabLabelByKey.get(key) ?? key}
                     </button>
                   ))}
+                </div>
+                <div className="mt-4 rounded-lg border border-cyan-100 bg-white p-4">
+                  <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+                    <div>
+                      <h3 className="font-semibold text-slate-950">Demo data</h3>
+                      <p className="mt-1 text-sm text-stone-600">
+                        Load one coherent fake day so a fresh local app feels alive across Today, Planner, meals, finance, fitness, habits, and reminders.
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap gap-2">
+                      <Button
+                        onClick={() => void handleLoadDemoDayOfLife()}
+                        disabled={activeJob !== null}
+                        icon={activeJob === "demo-seed" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
+                      >
+                        Load demo day-of-life
+                      </Button>
+                      <Button
+                        variant="destructive"
+                        onClick={() => void handleClearDemoDayOfLife()}
+                        disabled={activeJob !== null}
+                        icon={activeJob === "demo-clear" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Archive className="h-4 w-4" aria-hidden="true" />}
+                      >
+                        Clear demo data
+                      </Button>
+                    </div>
+                  </div>
+                  {demoResult ? (
+                    <div className="mt-3 rounded-md border border-stone-200 bg-stone-50 p-3 text-sm">
+                      <p className="font-semibold text-slate-900">{demoResult.message}</p>
+                      {Object.keys(demoResult.created).length ? (
+                        <p className="mt-2 text-stone-600">Loaded: {Object.entries(demoResult.created).map(([key, value]) => `${key.replace(/_/g, " ")} ${value}`).join(", ")}</p>
+                      ) : null}
+                      {Object.keys(demoResult.deleted).length ? (
+                        <p className="mt-2 text-stone-600">Cleared: {Object.entries(demoResult.deleted).map(([key, value]) => `${key.replace(/_/g, " ")} ${value}`).join(", ")}</p>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               </div>
             ) : null}
