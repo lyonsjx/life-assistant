@@ -244,6 +244,7 @@ import type {
   ReminderSnoozeRequest,
   ReminderUpdate,
   RestoreRun,
+  ReviewBulkActionSummary,
   ReviewItem,
   ReviewItemUpdate,
   ReviewQueueGrouped,
@@ -2369,24 +2370,24 @@ export function unpinCoreReviewItem(reviewId: number): Promise<ReviewItem> {
   return request<ReviewItem>(`/core/review/${reviewId}/unpin`, { method: "POST" });
 }
 
-export function bulkResolveReviewItems(reviewItemIds: number[], reason?: string): Promise<ReviewItem[]> {
-  return request<ReviewItem[]>("/core/review/bulk-resolve", {
+export function bulkResolveReviewItems(reviewItemIds: number[], reason?: string): Promise<ReviewBulkActionSummary> {
+  return request<ReviewBulkActionSummary>("/core/review/bulk/resolve", {
     method: "POST",
-    body: JSON.stringify({ review_item_ids: reviewItemIds, reason: reason || null }),
+    body: JSON.stringify({ item_ids: reviewItemIds, reason: reason || null }),
   });
 }
 
-export function bulkDismissReviewItems(reviewItemIds: number[], reason?: string): Promise<ReviewItem[]> {
-  return request<ReviewItem[]>("/core/review/bulk-dismiss", {
+export function bulkDismissReviewItems(reviewItemIds: number[], reason?: string): Promise<ReviewBulkActionSummary> {
+  return request<ReviewBulkActionSummary>("/core/review/bulk/dismiss", {
     method: "POST",
-    body: JSON.stringify({ review_item_ids: reviewItemIds, reason: reason || null }),
+    body: JSON.stringify({ item_ids: reviewItemIds, reason: reason || null }),
   });
 }
 
-export function bulkSnoozeReviewItems(reviewItemIds: number[], snoozedUntil: string, reason?: string): Promise<ReviewItem[]> {
-  return request<ReviewItem[]>("/core/review/bulk-snooze", {
+export function bulkSnoozeReviewItems(reviewItemIds: number[], snoozedUntil: string, reason?: string): Promise<ReviewBulkActionSummary> {
+  return request<ReviewBulkActionSummary>("/core/review/bulk/snooze", {
     method: "POST",
-    body: JSON.stringify({ review_item_ids: reviewItemIds, snoozed_until: snoozedUntil, reason: reason || null }),
+    body: JSON.stringify({ item_ids: reviewItemIds, snooze_until: snoozedUntil, reason: reason || null }),
   });
 }
 

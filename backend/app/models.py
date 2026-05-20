@@ -4343,6 +4343,25 @@ class ReviewItemBulkRequest(SQLModel):
     snoozed_until: datetime | None = None
 
 
+class ReviewItemBulkActionRequest(SQLModel):
+    item_ids: list[int] = Field(default_factory=list)
+    reason: str | None = Field(default=None, max_length=500)
+    snooze_until: datetime | None = None
+
+
+class ReviewItemBulkActionFailure(SQLModel):
+    item_id: int
+    reason: str
+
+
+class ReviewItemBulkActionSummary(SQLModel):
+    resolved: int = 0
+    dismissed: int = 0
+    snoozed: int = 0
+    affected_ids: list[int] = Field(default_factory=list)
+    failed: list[ReviewItemBulkActionFailure] = Field(default_factory=list)
+
+
 class ReviewItemCreateActionRequest(SQLModel):
     title: str | None = Field(default=None, max_length=200)
     notes: str | None = Field(default=None, max_length=2000)

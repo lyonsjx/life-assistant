@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { friendlyErrorMessage } from "./errorHandling";
 import { ArrowUpRight, CheckCircle2, Clock3, Loader2, Pin, Search, XCircle } from "lucide-react";
 
@@ -16,8 +16,9 @@ import {
   snoozeCoreReviewItem,
   unpinCoreReviewItem,
 } from "./api";
+import { BulkActionBar } from "./components/data/BulkActionBar";
 import { ActionButtonGroup, Button, CategoryBadge, EmptyState, ErrorState, LoadingState, RetryButton, SectionCard, SeverityBadge, useConfirmDialog, useTextPromptDialog } from "./components/ui";
-import type { ReviewItem, ReviewQueueGrouped, ReviewQueueSummary } from "./types";
+import type { ReviewBulkActionSummary, ReviewItem, ReviewQueueGrouped, ReviewQueueSummary } from "./types";
 
 type Props = {
   onChanged?: () => void | Promise<void>;
@@ -75,12 +76,17 @@ function nextWeek() {
   return date.toISOString();
 }
 
-function nextWeeklyReview() {
+function nextMonth() {
   const date = new Date();
-  const daysUntilSunday = (7 - date.getDay()) % 7 || 7;
-  date.setDate(date.getDate() + daysUntilSunday);
-  date.setHours(18, 0, 0, 0);
+  date.setMonth(date.getMonth() + 1);
+  date.setHours(9, 0, 0, 0);
   return date.toISOString();
+}
+
+function snoozeDateForChoice(choice: string) {
+  if (choice === "one_week") return nextWeek();
+  if (choice === "next_month") return nextMonth();
+  return tomorrowMorning();
 }
 
 function openInternalRoute(route: string) {
@@ -102,9 +108,11 @@ function completedLabel(label: string) {
 export default function ReviewQueuePanel({ onChanged }: Props) {
   const { prompt, promptDialog } = useTextPromptDialog();
   const { confirm, confirmationDialog } = useConfirmDialog();
+  const selectAllVisibleRef = useRef<HTMLInputElement>(null);
   const [summary, setSummary] = useState<ReviewQueueSummary | null>(null);
   const [grouped, setGrouped] = useState<ReviewQueueGrouped | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [bulkSnoozeChoice, setBulkSnoozeChoice] = useState("one_day");
   const [sourceModule, setSourceModule] = useState("");
   const [severity, setSeverity] = useState("");
   const [status, setStatus] = useState("open");
@@ -158,7 +166,14 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
   const groups = grouped?.groups ?? {};
   const visibleItems = useMemo(() => Object.values(groups).flat(), [groups]);
   const sourceModules = useMemo(() => Object.keys(summary?.by_source_module ?? {}).sort(), [summary]);
-  const selectedItems = visibleItems.filter((item) => selectedIds.has(item.id));
+  const allVisibleSelected = visibleItems.length > 0 && visibleItems.every((item) => selectedIds.has(item.id));
+  const someVisibleSelected = visibleItems.some((item) => selectedIds.has(item.id));
+
+  useEffect(() => {
+    if (selectAllVisibleRef.current) {
+      selectAllVisibleRef.current.indeterminate = someVisibleSelected && !allVisibleSelected;
+    }
+  }, [allVisibleSelected, someVisibleSelected]);
 
   async function afterMutation() {
     await load();
@@ -173,6 +188,24 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
       await action();
       await afterMutation();
       setFeedback(completedLabel(label));
+    } catch (caught) {
+      setFeedback(null);
+      setError(friendlyErrorMessage(caught, `${label} failed`));
+    } finally {
+      setBusyLabel(null);
+    }
+  }
+
+  async function runBulkAction(label: string, action: () => Promise<ReviewBulkActionSummary>, countKey: "resolved" | "dismissed" | "snoozed") {
+    setBusyLabel(label);
+    setError(null);
+    setFeedback(null);
+    try {
+      const summary = await action();
+      const updatedCount = summary[countKey];
+      const failureNote = summary.failed.length ? ` ${summary.failed.length} could not be updated.` : "";
+      await afterMutation();
+      setFeedback(`${updatedCount} review item${updatedCount === 1 ? "" : "s"} ${countKey}.${failureNote}`);
     } catch (caught) {
       setFeedback(null);
       setError(friendlyErrorMessage(caught, `${label} failed`));
@@ -200,8 +233,15 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
     });
   }
 
-  function selectAllVisible() {
-    setSelectedIds(new Set(visibleItems.map((item) => item.id)));
+  function toggleAllVisible(checked: boolean) {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      for (const item of visibleItems) {
+        if (checked) next.add(item.id);
+        else next.delete(item.id);
+      }
+      return next;
+    });
   }
 
   function clearFilters() {
@@ -217,37 +257,34 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
     setHasActionUrl(false);
   }
 
+  async function confirmBulkAction(actionLabel: string, count: number, destructive = false) {
+    return confirm({
+      title: `${actionLabel} ${count} selected review item${count === 1 ? "" : "s"}?`,
+      description: "This only changes the review queue items you selected. Source records stay unchanged unless you open them and act there.",
+      confirmLabel: actionLabel,
+      destructive,
+    });
+  }
+
   async function bulkSnoozeUntil(when: string) {
     const ids = [...selectedIds];
     if (!ids.length) return;
-    const reason = await selectedReason("Deferred from Review Queue");
-    await runAction("Snoozing selected review items", () => bulkSnoozeReviewItems(ids, when, reason));
+    if (!(await confirmBulkAction("Snooze selected", ids.length))) return;
+    await runBulkAction("Snoozing selected review items", () => bulkSnoozeReviewItems(ids, when, "Bulk snoozed from Review Queue"), "snoozed");
   }
 
   async function bulkResolveSelected() {
-    if (!(await confirmBulkImportantItems("resolve"))) return;
-    const reason = await selectedReason("Handled");
-    await runAction("Resolving selected review items", () => bulkResolveReviewItems([...selectedIds], reason));
+    const ids = [...selectedIds];
+    if (!ids.length) return;
+    if (!(await confirmBulkAction("Resolve selected", ids.length))) return;
+    await runBulkAction("Resolving selected review items", () => bulkResolveReviewItems(ids, "Bulk resolved from Review Queue"), "resolved");
   }
 
   async function bulkDismissSelected() {
-    if (!(await confirmBulkImportantItems("dismiss"))) return;
-    const reason = await selectedReason("Not relevant");
-    await runAction("Dismissing selected review items", () => bulkDismissReviewItems([...selectedIds], reason));
-  }
-
-  async function confirmBulkImportantItems(action: "resolve" | "dismiss") {
-    const importantCount = selectedItems.filter((item) => ["critical", "important"].includes(item.severity)).length;
-    if (!importantCount) return true;
-    return confirm({
-      title: `${action === "resolve" ? "Resolve" : "Dismiss"} ${importantCount} important review item${importantCount === 1 ? "" : "s"}?`,
-      description:
-        action === "resolve"
-          ? "These items will leave the open queue as handled. Source records are not changed unless you use their source action."
-          : "These items will leave the open queue as dismissed. This does not fix the underlying source issue.",
-      confirmLabel: action === "resolve" ? "Resolve selected" : "Dismiss selected",
-      destructive: action === "dismiss",
-    });
+    const ids = [...selectedIds];
+    if (!ids.length) return;
+    if (!(await confirmBulkAction("Dismiss selected", ids.length, true))) return;
+    await runBulkAction("Dismissing selected review items", () => bulkDismissReviewItems(ids, "Bulk dismissed from Review Queue"), "dismissed");
   }
 
   async function resolveItem(item: ReviewItem) {
@@ -348,29 +385,21 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
       </div>
 
       <div className="flex flex-col gap-3 rounded-md border border-stone-200 bg-stone-50 p-3 lg:flex-row lg:items-center lg:justify-between">
+        <label className="flex min-h-10 items-center gap-2 text-sm font-semibold text-slate-800">
+          <input
+            ref={selectAllVisibleRef}
+            type="checkbox"
+            className="h-5 w-5"
+            checked={allVisibleSelected}
+            disabled={!visibleItems.length}
+            onChange={(event) => toggleAllVisible(event.target.checked)}
+          />
+          Select all visible
+        </label>
         <p className="text-sm text-stone-600">
-          {selectedIds.size} selected {selectedItems.length ? `of ${visibleItems.length} visible` : ""}
+          {visibleItems.length} visible in this preset
+          {selectedIds.size ? ` • ${selectedIds.size} selected` : ""}
         </p>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={selectAllVisible} disabled={!visibleItems.length}>
-            Select visible
-          </Button>
-          <Button size="sm" onClick={() => setSelectedIds(new Set())} disabled={!selectedIds.size}>
-            Clear selection
-          </Button>
-          <Button size="sm" variant="success" disabled={!selectedIds.size} onClick={() => void bulkResolveSelected()}>
-            Mark handled
-          </Button>
-          <Button size="sm" disabled={!selectedIds.size} onClick={() => void bulkDismissSelected()}>
-            Dismiss selected
-          </Button>
-          <Button size="sm" disabled={!selectedIds.size} onClick={() => void bulkSnoozeUntil(tomorrowMorning())}>
-            Snooze to tomorrow
-          </Button>
-          <Button size="sm" disabled={!selectedIds.size} onClick={() => void bulkSnoozeUntil(nextWeeklyReview())}>
-            Snooze to weekly review
-          </Button>
-        </div>
       </div>
 
       {isLoading ? (
@@ -451,6 +480,32 @@ export default function ReviewQueuePanel({ onChanged }: Props) {
           ))}
         </div>
       )}
+      <div className="sticky bottom-4 z-30">
+        <BulkActionBar selectedCount={selectedIds.size} onClearSelection={() => setSelectedIds(new Set())}>
+          <Button size="sm" variant="success" onClick={() => void bulkResolveSelected()} disabled={Boolean(busyLabel)}>
+            Resolve selected
+          </Button>
+          <Button size="sm" onClick={() => void bulkDismissSelected()} disabled={Boolean(busyLabel)}>
+            Dismiss selected
+          </Button>
+          <label className="flex min-h-10 items-center gap-2 rounded-md border border-cyan-200 bg-white px-3 text-sm font-semibold text-cyan-950">
+            Snooze
+            <select
+              aria-label="Bulk snooze duration"
+              className="rounded border border-cyan-200 bg-white px-2 py-1 text-sm"
+              value={bulkSnoozeChoice}
+              onChange={(event) => setBulkSnoozeChoice(event.target.value)}
+            >
+              <option value="one_day">1 day</option>
+              <option value="one_week">1 week</option>
+              <option value="next_month">Next month</option>
+            </select>
+          </label>
+          <Button size="sm" onClick={() => void bulkSnoozeUntil(snoozeDateForChoice(bulkSnoozeChoice))} disabled={Boolean(busyLabel)}>
+            Snooze selected
+          </Button>
+        </BulkActionBar>
+      </div>
     </SectionCard>
   );
 }

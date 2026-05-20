@@ -1234,6 +1234,14 @@ export type ReviewQueueGrouped = {
   total: number;
 };
 
+export type ReviewBulkActionSummary = {
+  resolved: number;
+  dismissed: number;
+  snoozed: number;
+  affected_ids: number[];
+  failed: { item_id: number; reason: string }[];
+};
+
 export type AuditLog = {
   id: number;
   actor: string;

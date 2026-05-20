@@ -11,6 +11,9 @@ from ..models import (
     FinanceImportRun,
     ReviewItem,
     ReviewItemAction,
+    ReviewItemBulkActionFailure,
+    ReviewItemBulkActionRequest,
+    ReviewItemBulkActionSummary,
     ReviewItemBulkRequest,
     ReviewItemCreate,
     ReviewItemCreateActionRequest,
@@ -529,6 +532,78 @@ def bulk_snooze_review_items(session: Session, payload: ReviewItemBulkRequest) -
     if missing:
         record_system_log(session, level="warning", module="core", message="Review queue bulk snooze skipped missing items", details={"missing": missing})
     return updated
+
+
+def bulk_resolve_review_items_with_summary(session: Session, payload: ReviewItemBulkActionRequest) -> ReviewItemBulkActionSummary:
+    return bulk_review_action_with_summary(session, payload, action="resolve")
+
+
+def bulk_dismiss_review_items_with_summary(session: Session, payload: ReviewItemBulkActionRequest) -> ReviewItemBulkActionSummary:
+    return bulk_review_action_with_summary(session, payload, action="dismiss")
+
+
+def bulk_snooze_review_items_with_summary(session: Session, payload: ReviewItemBulkActionRequest) -> ReviewItemBulkActionSummary:
+    if payload.snooze_until is None:
+        raise ValueError("snooze_until is required for bulk snooze.")
+    return bulk_review_action_with_summary(session, payload, action="snooze")
+
+
+def bulk_review_action_with_summary(session: Session, payload: ReviewItemBulkActionRequest, *, action: str) -> ReviewItemBulkActionSummary:
+    affected_ids: list[int] = []
+    failed: list[ReviewItemBulkActionFailure] = []
+    for review_id in payload.item_ids:
+        item = session.get(ReviewItem, review_id)
+        if item is None:
+            failed.append(ReviewItemBulkActionFailure(item_id=review_id, reason="Review item not found"))
+            continue
+        try:
+            if action == "resolve":
+                updated = resolve_review_item(session, item, reason=payload.reason)
+            elif action == "dismiss":
+                updated = dismiss_review_item(session, item, reason=payload.reason)
+            elif action == "snooze":
+                updated = snooze_review_item(
+                    session,
+                    item,
+                    ReviewItemSnoozeRequest(snoozed_until=payload.snooze_until, reason=payload.reason),
+                )
+            else:
+                failed.append(ReviewItemBulkActionFailure(item_id=review_id, reason=f"Unsupported bulk action: {action}"))
+                continue
+            if updated.id is not None:
+                affected_ids.append(updated.id)
+        except Exception as exc:  # pragma: no cover - defensive; item-level partial success matters here.
+            failed.append(ReviewItemBulkActionFailure(item_id=review_id, reason=str(exc)))
+    summary = ReviewItemBulkActionSummary(affected_ids=affected_ids, failed=failed)
+    if action == "resolve":
+        summary.resolved = len(affected_ids)
+    elif action == "dismiss":
+        summary.dismissed = len(affected_ids)
+    elif action == "snooze":
+        summary.snoozed = len(affected_ids)
+    record_audit_log(
+        session,
+        actor="user",
+        module="core",
+        action=f"bulk_{action}_review_items",
+        object_type="review_item",
+        after={
+            "requested_ids": payload.item_ids,
+            "affected_ids": affected_ids,
+            "failed": [failure.model_dump() for failure in failed],
+            "reason": payload.reason,
+            "snooze_until": payload.snooze_until.isoformat() if payload.snooze_until else None,
+        },
+    )
+    if failed:
+        record_system_log(
+            session,
+            level="warning",
+            module="core",
+            message="Review queue bulk action had partial failures",
+            details={"action": action, "failed": [failure.model_dump() for failure in failed]},
+        )
+    return summary
 
 
 def bulk_update_review_items(session: Session, payload: ReviewItemBulkRequest, *, status: str, reason_field: str, action_type: str) -> list[ReviewItem]:

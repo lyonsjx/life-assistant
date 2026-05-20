@@ -36,6 +36,8 @@ from ..models import (
     MobileHealthSummary,
     ProductionHealthSummary,
     ReviewItem,
+    ReviewItemBulkActionRequest,
+    ReviewItemBulkActionSummary,
     ReviewItemBulkRequest,
     ReviewItemCreateActionRequest,
     ReviewItemCreateScheduleRequest,
@@ -72,8 +74,11 @@ from .migration_safety import create_migration_backup_run, list_migration_runs, 
 from .production import build_production_health
 from .review_queue import (
     bulk_dismiss_review_items,
+    bulk_dismiss_review_items_with_summary,
     bulk_resolve_review_items,
+    bulk_resolve_review_items_with_summary,
     bulk_snooze_review_items,
+    bulk_snooze_review_items_with_summary,
     create_action_from_review_item,
     create_review_item_from_payload,
     create_schedule_request_from_review_item,
@@ -207,6 +212,24 @@ def grouped_review_items(
 @router.post("/review", response_model=ReviewItemRead, status_code=status.HTTP_201_CREATED)
 def create_review_item(review: ReviewItemCreate, session: Session = Depends(get_session)) -> ReviewItem:
     return create_review_item_from_payload(session, review)
+
+
+@router.post("/review/bulk/resolve", response_model=ReviewItemBulkActionSummary)
+def bulk_resolve_review_summary(payload: ReviewItemBulkActionRequest, session: Session = Depends(get_session)) -> ReviewItemBulkActionSummary:
+    return bulk_resolve_review_items_with_summary(session, payload)
+
+
+@router.post("/review/bulk/dismiss", response_model=ReviewItemBulkActionSummary)
+def bulk_dismiss_review_summary(payload: ReviewItemBulkActionRequest, session: Session = Depends(get_session)) -> ReviewItemBulkActionSummary:
+    return bulk_dismiss_review_items_with_summary(session, payload)
+
+
+@router.post("/review/bulk/snooze", response_model=ReviewItemBulkActionSummary)
+def bulk_snooze_review_summary(payload: ReviewItemBulkActionRequest, session: Session = Depends(get_session)) -> ReviewItemBulkActionSummary:
+    try:
+        return bulk_snooze_review_items_with_summary(session, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.patch("/review/{review_id}", response_model=ReviewItemRead)
