@@ -158,3 +158,14 @@ Deferred but important:
 - Let users attach existing tags during initial create, and create a new tag inline only when needed.
 - Add a lightweight ingredient parse preview for bulk pasted ingredients.
 - Move nutrition/source/image fields behind an advanced/details section for faster fallback entry.
+
+## Phase 2 Fix Status
+
+- Fixed: Added an explicit `Add recipe` fallback CTA on the Meals dashboard and a manual fallback button on failed import reviews.
+- Fixed: Updated manual recipe defaults to a faster baseline: 4 servings, 15 minutes prep, 30 minutes cook, 45 minutes total, easy difficulty, and other meal type.
+- Fixed: Added initial recipe tagging to the create form, including existing tag selection and simple custom tags created during save.
+
+Deferred:
+
+- Instruction paste is still newline-based; numbered blob splitting remains the next manual-entry improvement.
+- Ingredient parse preview remains deferred.

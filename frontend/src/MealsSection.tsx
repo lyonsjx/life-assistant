@@ -355,6 +355,19 @@ function estimateRecipeYield(maxPages: number, run: RecipeSiteImportRun | null, 
   return Math.max(1, Math.round(maxPages * rate));
 }
 
+function splitRecipeTagNames(value: string) {
+  const seen = new Set<string>();
+  return value
+    .split(/[,\n]/)
+    .map((name) => name.trim())
+    .filter((name) => {
+      const key = name.toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
 const initialRecipe: NewRecipe = {
   title: "",
   description: "",
@@ -365,13 +378,13 @@ const initialRecipe: NewRecipe = {
   source_site_name: null,
   source_import_run_id: null,
   image_url: null,
-  servings: 2,
-  prep_minutes: null,
-  cook_minutes: null,
-  total_minutes: null,
-  difficulty: "unknown",
+  servings: 4,
+  prep_minutes: 15,
+  cook_minutes: 30,
+  total_minutes: 45,
+  difficulty: "easy",
   cuisine: "",
-  meal_type: "dinner",
+  meal_type: "other",
   health_score: null,
   calories_per_serving: null,
   protein_grams: null,
@@ -553,6 +566,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [instructionEdit, setInstructionEdit] = useState<Record<number, string>>({});
   const [tagForm, setTagForm] = useState(initialTag);
   const [tagToAdd, setTagToAdd] = useState("");
+  const [recipeTagIds, setRecipeTagIds] = useState<number[]>([]);
+  const [recipeNewTagNames, setRecipeNewTagNames] = useState("");
   const [importUrl, setImportUrl] = useState("");
   const [recipeFilters, setRecipeFilters] = useState({
     search: "",
@@ -819,7 +834,28 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     setRecipeForm(editable);
     setIngredientLines("");
     setInstructionLines("");
+    setRecipeTagIds([]);
+    setRecipeNewTagNames("");
     setView("recipes");
+  }
+
+  function startManualRecipeCreate(overrides: Partial<NewRecipe> = {}) {
+    setEditingRecipeId(null);
+    setRecipeForm({ ...initialRecipe, ...overrides });
+    setIngredientLines("");
+    setInstructionLines("");
+    setRecipeTagIds([]);
+    setRecipeNewTagNames("");
+    setView("recipes");
+    window.setTimeout(() => {
+      const titleInput = document.getElementById("meal-recipe-title") as HTMLInputElement | null;
+      titleInput?.scrollIntoView({ behavior: "smooth", block: "center" });
+      titleInput?.focus();
+    }, 0);
+  }
+
+  function toggleRecipeCreateTag(tagId: number, checked: boolean) {
+    setRecipeTagIds((current) => (checked ? Array.from(new Set([...current, tagId])) : current.filter((id) => id !== tagId)));
   }
 
   async function saveRecipe(event: FormEvent<HTMLFormElement>) {
@@ -852,10 +888,20 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         for (const [index, step] of steps.entries()) {
           await createRecipeInstruction(saved.id, { recipe_id: saved.id, step_number: index + 1, instruction_text: step });
         }
+        const createdTagIds: number[] = [];
+        for (const tagName of splitRecipeTagNames(recipeNewTagNames)) {
+          const tag = await createRecipeTag({ name: tagName, tag_type: "custom" });
+          createdTagIds.push(tag.id);
+        }
+        for (const tagId of Array.from(new Set([...recipeTagIds, ...createdTagIds]))) {
+          await addRecipeTag(saved.id, tagId);
+        }
       }
       setRecipeForm(initialRecipe);
       setIngredientLines("");
       setInstructionLines("");
+      setRecipeTagIds([]);
+      setRecipeNewTagNames("");
       setEditingRecipeId(null);
       setSelectedRecipeId(saved.id);
       await loadMeals(selectedPlanId, selectedGroceryListId, saved.id);
@@ -1799,6 +1845,17 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
 
       {view === "dashboard" ? (
         <section className="grid gap-6">
+          <div className="flex flex-col gap-3 rounded-lg border border-cyan-100 bg-cyan-50 p-4 text-sm text-cyan-950 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="text-base font-semibold text-slate-950">Need to add one by hand?</h3>
+              <p className="mt-1 text-cyan-900">Paste ingredients and steps into a fast manual recipe form when a site import is blocked or you are working from a cookbook.</p>
+            </div>
+            <button type="button" className={buttonClass} onClick={() => startManualRecipeCreate()}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Add recipe
+            </button>
+          </div>
+
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
             <MetricCard label="Planned today" value={String(dashboard?.todays_meals.length ?? 0)} />
             <MetricCard label="Upcoming meals" value={String(dashboard?.upcoming_planned_meals.length ?? 0)} />
@@ -1930,7 +1987,12 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
 
       {view === "recipes" ? (
         <section className="grid gap-6 xl:grid-cols-[420px_1fr]">
-          <Panel title={editingRecipeId ? "Edit Recipe" : "Manual Recipe"}>
+          <Panel title={editingRecipeId ? "Edit Recipe" : "Add Recipe Manually"}>
+            {!editingRecipeId ? (
+              <p className="mb-4 text-sm leading-6 text-stone-600">
+                Fast fallback for blocked imports, cookbook recipes, and quick ideas. Defaults are prefilled so you can paste the useful parts and move on.
+              </p>
+            ) : null}
             <form onSubmit={saveRecipe} className="grid gap-3">
               <FormField id="meal-recipe-title" label="Recipe title" required>
                 <input id="meal-recipe-title" className={inputClass} placeholder="Example: Turkey chili" value={recipeForm.title} onChange={(event) => setRecipeForm({ ...recipeForm, title: event.target.value })} />
@@ -1981,6 +2043,34 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                   <FormField id="meal-recipe-instructions" label="Instructions" helperText="Enter one step per line.">
                     <textarea id="meal-recipe-instructions" className={`${inputClass} min-h-28`} placeholder="Example: Simmer for 20 minutes" value={instructionLines} onChange={(event) => setInstructionLines(event.target.value)} />
                   </FormField>
+                  <FormField id="meal-recipe-tags" label="Recipe tags" optional helperText="Pick existing tags now, or create simple custom tags with the recipe.">
+                    <div id="meal-recipe-tags" className="grid gap-3 rounded-md border border-stone-200 bg-stone-50 p-3" aria-describedby={fieldDescribedBy("meal-recipe-tags", "Pick existing tags now, or create simple custom tags with the recipe.")}>
+                      {tags.length ? (
+                        <div className="flex flex-wrap gap-2">
+                          {tags.map((tag) => (
+                            <label key={tag.id} className="inline-flex min-h-10 items-center gap-2 rounded-full border border-stone-200 bg-white px-3 py-2 text-sm font-medium text-slate-700">
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 rounded border-stone-300 text-cyan-800 focus:ring-cyan-700"
+                                checked={recipeTagIds.includes(tag.id)}
+                                onChange={(event) => toggleRecipeCreateTag(tag.id, event.target.checked)}
+                              />
+                              {tag.name}
+                            </label>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-sm text-stone-500">No saved tags yet. Add a couple below and they will be created with this recipe.</p>
+                      )}
+                      <textarea
+                        className={`${inputClass} min-h-20 bg-white`}
+                        aria-label="New recipe tags"
+                        placeholder="New tags, separated by commas or lines. Example: freezer, high protein"
+                        value={recipeNewTagNames}
+                        onChange={(event) => setRecipeNewTagNames(event.target.value)}
+                      />
+                    </div>
+                  </FormField>
                 </>
               ) : null}
               <Checkbox label="Favorite" checked={recipeForm.favorite} onChange={(checked) => setRecipeForm({ ...recipeForm, favorite: checked })} />
@@ -1993,6 +2083,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                     onClick={() => {
                       setEditingRecipeId(null);
                       setRecipeForm(initialRecipe);
+                      setRecipeTagIds([]);
+                      setRecipeNewTagNames("");
                     }}
                   >
                     Cancel
@@ -2761,7 +2853,14 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 {selectedImport.run.error_message ? <StatusLine label="Error" value={selectedImport.run.error_message} /> : null}
                 {selectedImport.run.status === "failed" ? (
                   <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-950">
-                    This import did not produce parsed recipe metadata, so there is nothing to approve. If the error says the site refused automated access, the source site blocked the backend fetch even though the page may open in your browser.
+                    <p>This import did not produce parsed recipe metadata, so there is nothing to approve. If the error says the site refused automated access, the source site blocked the backend fetch even though the page may open in your browser.</p>
+                    <button
+                      type="button"
+                      className={`${secondaryButtonClass} mt-3 border-amber-300 bg-white text-amber-950 hover:border-amber-500 hover:text-amber-950`}
+                      onClick={() => startManualRecipeCreate({ source_url: selectedImport.run.source_url, title: selectedImport.run.extracted_title ?? "" })}
+                    >
+                      Add recipe manually instead
+                    </button>
                   </div>
                 ) : null}
                 {selectedImport.raw?.parsed_ingredients_json ? <JsonPreview title="Parsed ingredients" value={selectedImport.raw.parsed_ingredients_json} /> : null}
