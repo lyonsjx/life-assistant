@@ -262,6 +262,9 @@ import type {
   ScheduleConflict,
   ScheduleGenerateRequest,
   ScheduleRequest,
+  ScheduleSlotPlacementRequest,
+  ScheduleSlotProposal,
+  ScheduleSlotSearchRequest,
   ScheduleRequestUpdate,
   ScheduleTemplate,
   ScheduleWeek,
@@ -900,6 +903,20 @@ export function processPendingScheduleRequests(params?: { start_date?: string; e
   if (params?.start_date) query.set("start_date", params.start_date);
   if (params?.end_date) query.set("end_date", params.end_date);
   return request<SchedulingProcessResult>(`/scheduling/requests/process-pending${query.size ? `?${query}` : ""}`, { method: "POST" });
+}
+
+export function findScheduleSlot(payload: ScheduleSlotSearchRequest): Promise<ScheduleSlotProposal> {
+  return request<ScheduleSlotProposal>("/scheduling/find-slot", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function placeScheduleSlot(payload: ScheduleSlotPlacementRequest): Promise<TimeBlock> {
+  return request<TimeBlock>("/scheduling/place-at-slot", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 export function generateSchedulingWeek(payload: ScheduleGenerateRequest): Promise<SchedulingProcessResult> {

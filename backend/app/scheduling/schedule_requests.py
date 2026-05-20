@@ -127,16 +127,17 @@ def block_has_overlap(session: Session, target_date: date, start_time: time, end
     return None
 
 
-def convert_request_to_time_block(
+def create_time_block_from_request_fields(
     session: Session,
     request: ScheduleRequest,
     *,
     target_date: date,
     start_time: time,
     end_time: time,
+    source_schedule_request_id: int | None = None,
+    audit_action: str | None = None,
+    actor: str = "system",
 ) -> TimeBlock:
-    if request.id is None:
-        raise ValueError("ScheduleRequest must be saved before scheduling")
     if minutes_from_time(end_time) <= minutes_from_time(start_time):
         raise ValueError("Time block end_time must be after start_time")
     overlapping = block_has_overlap(session, target_date, start_time, end_time)
@@ -146,7 +147,6 @@ def convert_request_to_time_block(
             f"({overlapping.start_time.strftime('%H:%M')}-{overlapping.end_time.strftime('%H:%M')})"
         )
 
-    before = request.model_dump()
     weekly_plan = get_or_create_weekly_plan(session, target_date)
     daily_plan = get_or_create_daily_plan(session, weekly_plan, target_date)
     sync_to_google = should_sync_time_block_by_default(
@@ -158,9 +158,9 @@ def convert_request_to_time_block(
     block = TimeBlock(
         weekly_plan_id=weekly_plan.id,
         daily_plan_id=daily_plan.id,
-        source_schedule_request_id=request.id,
-        source_type=request.source_object_type or "schedule_request",
-        source_id=request.source_object_id or request.id,
+        source_schedule_request_id=source_schedule_request_id,
+        source_type=request.source_object_type or ("schedule_request" if source_schedule_request_id is not None else request.source_module),
+        source_id=request.source_object_id or source_schedule_request_id,
         title=request.title,
         category=request.requested_category,
         day_of_week=target_date.weekday(),
@@ -178,6 +178,66 @@ def convert_request_to_time_block(
     session.add(block)
     session.commit()
     session.refresh(block)
+
+    try:
+        from ..reminders.service import create_time_block_reminders
+
+        create_time_block_reminders(session, block)
+    except Exception:
+        pass
+
+    if audit_action:
+        record_audit_log(
+            session,
+            actor=actor,
+            module=request.source_module,
+            action=audit_action,
+            object_type="time_block",
+            object_id=block.id,
+            after={"request": request.model_dump(), "time_block": block.model_dump()},
+        )
+    return block
+
+
+def create_one_off_time_block_from_request(
+    session: Session,
+    request: ScheduleRequest,
+    *,
+    target_date: date,
+    start_time: time,
+    end_time: time,
+) -> TimeBlock:
+    return create_time_block_from_request_fields(
+        session,
+        request,
+        target_date=target_date,
+        start_time=start_time,
+        end_time=end_time,
+        audit_action="place_time_block_from_slot",
+        actor="user",
+    )
+
+
+def convert_request_to_time_block(
+    session: Session,
+    request: ScheduleRequest,
+    *,
+    target_date: date,
+    start_time: time,
+    end_time: time,
+) -> TimeBlock:
+    if request.id is None:
+        raise ValueError("ScheduleRequest must be saved before scheduling")
+
+    before = request.model_dump()
+    block = create_time_block_from_request_fields(
+        session,
+        request,
+        target_date=target_date,
+        start_time=start_time,
+        end_time=end_time,
+        source_schedule_request_id=request.id,
+    )
 
     if request.recurrence_rule:
         request.generated_time_block_id = request.generated_time_block_id or block.id
@@ -209,12 +269,6 @@ def convert_request_to_time_block(
             link_generated_time_block(session, request)
         except Exception:
             pass
-    try:
-        from ..reminders.service import create_time_block_reminders
-
-        create_time_block_reminders(session, block)
-    except Exception:
-        pass
     record_audit_log(
         session,
         actor="system",

@@ -9,6 +9,7 @@ import {
   createScheduleRequest,
   detectScheduleConflicts,
   dismissScheduleConflict,
+  findScheduleSlot,
   generateScheduleWeek,
   getOpenScheduleConflicts,
   getScheduleRequests,
@@ -37,7 +38,7 @@ import { RequestsDrawer } from "./components/planner/RequestsDrawer";
 import { buildScheduleRequestPayload, ScheduleRequestDrawer, type ScheduleRequestForm } from "./components/planner/ScheduleRequestDrawer";
 import { TimeBlockDetailDrawer } from "./components/planner/TimeBlockDetailDrawer";
 import { TimeBlockEditDrawer, type TimeBlockEditForm } from "./components/planner/TimeBlockEditDrawer";
-import type { ScheduleConflict, ScheduleRequest, ScheduleWeek, TimeBlock } from "./types";
+import type { ScheduleConflict, ScheduleRequest, ScheduleSlotProposal, ScheduleSlotSearchRequest, ScheduleWeek, TimeBlock } from "./types";
 
 type WeekDay = {
   key: string;
@@ -69,6 +70,16 @@ type PlannerCalendarPageProps = {
   onSyncTimeBlock: (block: TimeBlock) => Promise<void>;
   onDeleteGoogleEvent: (block: TimeBlock) => Promise<void>;
   onNavigate: (view: string) => void;
+};
+
+type PlannerSlotRecovery = {
+  blockTitle: string;
+  attemptedDate: string;
+  attemptedTime: string;
+  request: ScheduleSlotSearchRequest;
+  existingBlockId: number;
+  proposal?: ScheduleSlotProposal | null;
+  reason?: string | null;
 };
 
 function mobileDefaultView(): PlannerViewName {
@@ -110,6 +121,30 @@ function rangeEndKey(end: Date | null) {
   const copy = new Date(end);
   copy.setDate(copy.getDate() - 1);
   return formatDateKey(copy);
+}
+
+function recoveryForMovedBlock(block: TimeBlock, start: Date, end: Date): PlannerSlotRecovery {
+  const attemptedDate = formatDateKey(start);
+  const estimatedMinutes = Math.max(15, Math.round((end.getTime() - start.getTime()) / 60_000) || block.estimated_minutes || 30);
+  return {
+    blockTitle: block.title,
+    attemptedDate,
+    attemptedTime: dateToTime(start),
+    existingBlockId: block.id,
+    request: {
+      title: block.title,
+      estimated_minutes: estimatedMinutes,
+      requested_category: block.category || "general",
+      rigidity: block.rigidity || "flexible",
+      earliest_date: attemptedDate,
+      latest_date: attemptedDate,
+      preferred_window: "any",
+      source_module: "planner",
+      source_object_type: block.source_type,
+      source_object_id: block.source_id,
+      priority: block.priority || "medium",
+    },
+  };
 }
 
 export default function PlannerCalendarPage({
@@ -159,7 +194,7 @@ export default function PlannerCalendarPage({
   const [schedulerRunning, setSchedulerRunning] = useState(false);
   const [calendarError, setCalendarError] = useState<string | null>(null);
   const [calendarMessage, setCalendarMessage] = useState<string | null>(null);
-  const [calendarConstraint, setCalendarConstraint] = useState<{ blockTitle: string; attemptedDate: string; attemptedTime: string } | null>(null);
+  const [calendarConstraint, setCalendarConstraint] = useState<PlannerSlotRecovery | null>(null);
   const [defaultView, setDefaultView] = useState<PlannerViewName>(mobileDefaultView);
   const [dayStart, setDayStart] = useState("06:00");
   const [dayEnd, setDayEnd] = useState("23:59");
@@ -315,9 +350,69 @@ export default function PlannerCalendarPage({
       const message = friendlyErrorMessage(caught, "Unable to move time block.");
       setCalendarError(message);
       if (message.toLowerCase().includes("already has") || message.toLowerCase().includes("already taken")) {
-        setCalendarConstraint({ blockTitle: block.title, attemptedDate: formatDateKey(arg.event.start), attemptedTime: dateToTime(arg.event.start) });
+        setCalendarConstraint(recoveryForMovedBlock(block, arg.event.start, end));
       }
       arg.revert();
+    }
+  }
+
+  async function handleFindConstraintSlot() {
+    if (!calendarConstraint) return;
+    try {
+      const proposal = await findScheduleSlot(calendarConstraint.request);
+      setCalendarConstraint((current) => (current ? { ...current, proposal, reason: proposal.found ? null : proposal.reason || "No open slot fits inside that allowed date window." } : current));
+    } catch (caught) {
+      setCalendarConstraint((current) => (current ? { ...current, proposal: null, reason: friendlyErrorMessage(caught, "I could not check the calendar for another slot.") } : current));
+    }
+  }
+
+  async function handleConfirmConstraintSlot() {
+    if (!calendarConstraint?.proposal?.found || !calendarConstraint.proposal.target_date || !calendarConstraint.proposal.start_time || !calendarConstraint.proposal.end_time) return;
+    try {
+      await updateTimeBlock(calendarConstraint.existingBlockId, {
+        date: calendarConstraint.proposal.target_date,
+        start_time: calendarConstraint.proposal.start_time,
+        end_time: calendarConstraint.proposal.end_time,
+      });
+      await loadVisibleRange();
+      await onRefreshSchedule();
+      setCalendarMessage(`Placed "${calendarConstraint.blockTitle}" ${calendarConstraint.proposal.label ?? "in the open slot"}.`);
+      setCalendarError(null);
+      setCalendarConstraint(null);
+    } catch (caught) {
+      setCalendarConstraint((current) => (current ? { ...current, reason: friendlyErrorMessage(caught, "That slot is not available anymore.") } : current));
+    }
+  }
+
+  async function handleCreateFlexibleFromConstraint() {
+    if (!calendarConstraint) return;
+    try {
+      await createScheduleRequest({
+        title: calendarConstraint.request.title,
+        description: "Created after a time overlap. The Planner can place this wherever it fits.",
+        source_module: calendarConstraint.request.source_module ?? "planner",
+        source_object_type: calendarConstraint.request.source_object_type ?? null,
+        source_object_id: calendarConstraint.request.source_object_id ?? null,
+        requested_category: calendarConstraint.request.requested_category ?? "general",
+        estimated_minutes: calendarConstraint.request.estimated_minutes,
+        priority: calendarConstraint.request.priority ?? "medium",
+        rigidity: "flexible",
+        earliest_date: calendarConstraint.request.earliest_date ?? calendarConstraint.attemptedDate,
+        latest_date: calendarConstraint.request.latest_date ?? calendarConstraint.attemptedDate,
+        preferred_days: null,
+        preferred_time_of_day: null,
+        avoid_before_time: null,
+        avoid_after_time: null,
+        recurrence_rule: null,
+        status: "pending",
+        notes: "Created from overlap recovery.",
+      });
+      await loadPlannerDrawers();
+      setCalendarMessage("Created a flexible request. The Planner can place it when there is room.");
+      setCalendarError(null);
+      setCalendarConstraint(null);
+    } catch (caught) {
+      setCalendarConstraint((current) => (current ? { ...current, reason: friendlyErrorMessage(caught, "Unable to create a flexible request.") } : current));
     }
   }
 
@@ -472,16 +567,31 @@ export default function PlannerCalendarPage({
                 <button
                   type="button"
                   className="rounded-md bg-amber-900 px-3 py-2 text-sm font-semibold text-white hover:bg-amber-950"
-                  onClick={() => {
-                    setRequestForm({
-                      ...initialRequestForm(calendarConstraint.attemptedDate, calendarConstraint.attemptedTime),
-                      title: calendarConstraint.blockTitle,
-                    });
-                    setShowRequestDrawer(true);
-                  }}
+                  onClick={() => void handleFindConstraintSlot()}
                 >
-                  Ask Planner for another slot
+                  Find another slot
                 </button>
+              ) : null}
+              {calendarConstraint?.proposal?.found ? (
+                <>
+                  <span className="inline-flex items-center rounded-md border border-amber-200 bg-white px-3 py-2 text-sm font-semibold text-amber-950">
+                    Place it {calendarConstraint.proposal.label}?
+                  </span>
+                  <button type="button" className="rounded-md bg-amber-900 px-3 py-2 text-sm font-semibold text-white hover:bg-amber-950" onClick={() => void handleConfirmConstraintSlot()}>
+                    Confirm
+                  </button>
+                  <button type="button" className="rounded-md border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950 hover:border-amber-500" onClick={() => setCalendarConstraint((current) => (current ? { ...current, proposal: null } : current))}>
+                    Cancel
+                  </button>
+                </>
+              ) : null}
+              {calendarConstraint?.reason ? (
+                <>
+                  <span className="inline-flex items-center rounded-md border border-amber-200 bg-white px-3 py-2 text-sm font-semibold text-amber-950">{calendarConstraint.reason}</span>
+                  <button type="button" className="rounded-md border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950 hover:border-amber-500" onClick={() => void handleCreateFlexibleFromConstraint()}>
+                    Create flexible request instead
+                  </button>
+                </>
               ) : null}
               {calendarConstraint ? (
                 <button type="button" className="rounded-md border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950 hover:border-amber-500" onClick={() => setShowConflictsDrawer(true)}>

@@ -1663,3 +1663,20 @@ Frontend build:
 cd frontend
 npm run build
 ```
+
+Browser route smoke:
+
+```bash
+cd frontend
+npm run test:smoke
+```
+
+The browser smoke command starts a disposable authenticated backend with a temp SQLite database and temp storage, builds the frontend against it, serves the app with Vite preview, logs in through the UI, and walks the routes declared in `frontend/src/routes.ts`. It fails on browser console errors, failed network requests, 5xx responses, or a blank app shell. Failure screenshots are saved under `.dev/smoke-failures/`.
+
+Root shortcuts:
+
+```bash
+make smoke
+make doctor
+SKIP_SMOKE=1 make doctor
+```

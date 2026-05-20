@@ -4,11 +4,13 @@ from collections.abc import Generator
 from datetime import date, time, timedelta
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from app.models import AuditLog, ReviewItem, ScheduleConflict, ScheduleRequestCreate, TimeBlock, utc_now
-from app.main import generate_week_schedule
+from app.database import get_session
+from app.models import AuditLog, ReviewItem, ScheduleConflict, ScheduleRequest, ScheduleRequestCreate, TimeBlock, utc_now
+from app.main import app, generate_week_schedule
 from app.scheduling.conflict_detection import detect_schedule_conflicts, resolve_conflict
 from app.scheduling import planner_engine
 from app.scheduling.planner_engine import process_pending_requests
@@ -27,6 +29,17 @@ def session() -> Generator[Session, None, None]:
     with Session(test_engine) as db_session:
         seed_default_scheduling_data(db_session)
         yield db_session
+
+
+@pytest.fixture
+def client(session: Session) -> Generator[TestClient, None, None]:
+    def get_test_session() -> Generator[Session, None, None]:
+        yield session
+
+    app.dependency_overrides[get_session] = get_test_session
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
 
 
 def add_block(
@@ -57,6 +70,12 @@ def add_block(
     session.commit()
     session.refresh(block)
     return block
+
+
+def fill_coding_windows(session: Session, target: date) -> None:
+    add_block(session, title="Morning meeting", target_date=target, start_time=time(10, 0), end_time=time(12, 0), category="work")
+    add_block(session, title="Afternoon workshop", target_date=target, start_time=time(13, 0), end_time=time(17, 0), category="work")
+    add_block(session, title="Evening appointment", target_date=target, start_time=time(19, 0), end_time=time(21, 0), category="work")
 
 
 def test_creating_schedule_request(session: Session) -> None:
@@ -113,6 +132,143 @@ def test_planner_engine_avoids_overlap(session: Session) -> None:
     block = session.get(TimeBlock, request.generated_time_block_id)
     assert block is not None
     assert block.start_time >= time(14, 0)
+
+
+def test_find_slot_endpoint_returns_next_open_slot(client: TestClient) -> None:
+    response = client.post(
+        "/scheduling/find-slot",
+        json={
+            "title": "Study algorithms",
+            "estimated_minutes": 60,
+            "requested_category": "coding",
+            "earliest_date": "2026-05-11",
+            "latest_date": "2026-05-11",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["found"] is True
+    assert data["target_date"] == "2026-05-11"
+    assert data["start_time"] == "13:00:00"
+    assert data["end_time"] == "14:00:00"
+    assert "13:00-14:00" in data["label"]
+
+
+def test_find_slot_endpoint_does_not_persist_records(client: TestClient, session: Session) -> None:
+    request_count = len(session.exec(select(ScheduleRequest)).all())
+    block_count = len(session.exec(select(TimeBlock)).all())
+
+    response = client.post(
+        "/scheduling/find-slot",
+        json={
+            "title": "Preview-only task",
+            "estimated_minutes": 60,
+            "requested_category": "coding",
+            "earliest_date": "2026-05-11",
+            "latest_date": "2026-05-11",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["found"] is True
+    assert len(session.exec(select(ScheduleRequest)).all()) == request_count
+    assert len(session.exec(select(TimeBlock)).all()) == block_count
+
+
+def test_find_slot_endpoint_respects_preferred_window(client: TestClient) -> None:
+    response = client.post(
+        "/scheduling/find-slot",
+        json={
+            "title": "Evening focus",
+            "estimated_minutes": 45,
+            "requested_category": "coding",
+            "earliest_date": "2026-05-11",
+            "latest_date": "2026-05-11",
+            "preferred_window": "evening",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["found"] is True
+    assert data["start_time"] == "19:00:00"
+
+
+def test_find_slot_endpoint_returns_no_slot_found(client: TestClient, session: Session) -> None:
+    target = date(2026, 5, 11)
+    fill_coding_windows(session, target)
+
+    response = client.post(
+        "/scheduling/find-slot",
+        json={
+            "title": "No space task",
+            "estimated_minutes": 60,
+            "requested_category": "coding",
+            "earliest_date": "2026-05-11",
+            "latest_date": "2026-05-11",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["found"] is False
+    assert "No open slot" in data["reason"]
+
+
+def test_place_at_slot_endpoint_creates_time_block(client: TestClient, session: Session) -> None:
+    response = client.post(
+        "/scheduling/place-at-slot",
+        json={
+            "title": "Placed task",
+            "estimated_minutes": 60,
+            "requested_category": "coding",
+            "earliest_date": "2026-05-11",
+            "latest_date": "2026-05-11",
+            "target_date": "2026-05-11",
+            "start_time": "13:00",
+            "end_time": "14:00",
+        },
+    )
+
+    assert response.status_code == 201
+    data = response.json()
+    assert data["title"] == "Placed task"
+    assert data["date"] == "2026-05-11"
+    assert data["source_schedule_request_id"] is None
+    assert session.get(TimeBlock, data["id"]) is not None
+
+
+def test_place_at_slot_endpoint_returns_conflict_after_race(client: TestClient, session: Session) -> None:
+    find_response = client.post(
+        "/scheduling/find-slot",
+        json={
+            "title": "Race task",
+            "estimated_minutes": 60,
+            "requested_category": "coding",
+            "earliest_date": "2026-05-11",
+            "latest_date": "2026-05-11",
+        },
+    )
+    slot = find_response.json()
+    add_block(session, title="Newly added block", target_date=date.fromisoformat(slot["target_date"]), start_time=time(13, 0), end_time=time(14, 0), category="work")
+
+    response = client.post(
+        "/scheduling/place-at-slot",
+        json={
+            "title": "Race task",
+            "estimated_minutes": 60,
+            "requested_category": "coding",
+            "earliest_date": "2026-05-11",
+            "latest_date": "2026-05-11",
+            "target_date": slot["target_date"],
+            "start_time": slot["start_time"],
+            "end_time": slot["end_time"],
+        },
+    )
+
+    assert response.status_code == 409
+    assert "already has" in response.json()["detail"]
 
 
 def test_generate_week_preserves_google_synced_blocks_without_request_link(session: Session) -> None:

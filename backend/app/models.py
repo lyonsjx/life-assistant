@@ -772,6 +772,7 @@ class InsightBase(SQLModel):
     data_start_date: Date | None = Field(default=None, index=True)
     data_end_date: Date | None = Field(default=None, index=True)
     raw_context_json: str | None = None
+    evidence_json: str | None = None
 
 
 class Insight(InsightBase, table=True):
@@ -809,6 +810,7 @@ class InsightUpdate(SQLModel):
     data_start_date: Date | None = None
     data_end_date: Date | None = None
     raw_context_json: str | None = None
+    evidence_json: str | None = None
 
 
 class InsightRuleBase(SQLModel):
@@ -856,6 +858,7 @@ class InsightRunBase(SQLModel):
     insights_updated: int = 0
     insights_resolved: int = 0
     error_message: str | None = Field(default=None, max_length=4000)
+    notes: str | None = Field(default=None, max_length=4000)
 
 
 class InsightRun(InsightRunBase, table=True):

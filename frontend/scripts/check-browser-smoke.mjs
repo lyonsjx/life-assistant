@@ -1,0 +1,373 @@
+#!/usr/bin/env node
+import { chromium } from "@playwright/test";
+import { createServer } from "node:net";
+import { createInterface } from "node:readline";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
+
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+const frontendDir = resolve(scriptDir, "..");
+const repoRoot = resolve(frontendDir, "..");
+const backendDir = resolve(repoRoot, "backend");
+const routesPath = resolve(frontendDir, "src/routes.ts");
+const failuresDir = resolve(repoRoot, ".dev/smoke-failures");
+const timeoutMs = 45_000;
+
+const optionalIntegrationPatterns = [
+  /\/calendar\/google\//i,
+  /\/fitness\/garmin\//i,
+  /accounts\.google\.com/i,
+  /googleapis\.com/i,
+  /garmin/i,
+];
+
+let shuttingDown = false;
+const childProcesses = new Set();
+
+function fail(message) {
+  console.error(message);
+  process.exit(1);
+}
+
+function parseRoutes() {
+  const source = readFileSync(routesPath, "utf8");
+  const start = source.indexOf("export const ROUTES");
+  if (start === -1) {
+    fail("Could not find ROUTES export in frontend/src/routes.ts");
+  }
+  const arrayStart = source.indexOf("[", start);
+  const arrayEnd = source.indexOf("];", arrayStart);
+  if (arrayStart === -1 || arrayEnd === -1) {
+    fail("Could not find ROUTES array body in frontend/src/routes.ts");
+  }
+  const routeBody = source.slice(arrayStart, arrayEnd);
+  const routes = [];
+  for (const line of routeBody.split("\n")) {
+    const key = line.match(/key:\s*"([^"]+)"/)?.[1];
+    const path = line.match(/path:\s*"([^"]+)"/)?.[1];
+    const label = line.match(/label:\s*"([^"]+)"/)?.[1] ?? key;
+    if (key && path && path.startsWith("/")) {
+      routes.push({ key, path, label });
+      const aliases = line.match(/aliases:\s*\[([^\]]*)\]/)?.[1] ?? "";
+      for (const aliasMatch of aliases.matchAll(/"([^"]+)"/g)) {
+        routes.push({ key: `${key}-alias-${routes.length}`, path: aliasMatch[1], label: `${label} alias` });
+      }
+    }
+  }
+  if (!routes.length) {
+    fail("No route path entries were parsed from frontend/src/routes.ts");
+  }
+  routes.push({ key: "intentional-404", path: "/smoke-intentional-404", label: "Intentional 404" });
+  return routes;
+}
+
+function backendPython() {
+  const venvPython = resolve(backendDir, ".venv/bin/python");
+  return existsSync(venvPython) ? venvPython : "python3";
+}
+
+function spawnTracked(command, args, options = {}) {
+  const child = spawn(command, args, {
+    stdio: ["ignore", "pipe", "pipe"],
+    ...options,
+  });
+  childProcesses.add(child);
+  child.on("exit", () => childProcesses.delete(child));
+  return child;
+}
+
+function pipePrefixed(stream, prefix) {
+  stream.on("data", (chunk) => {
+    const text = chunk.toString();
+    for (const line of text.split(/\r?\n/)) {
+      if (line.trim()) {
+        process.stderr.write(`${prefix} ${line}\n`);
+      }
+    }
+  });
+}
+
+function waitForExit(child) {
+  return new Promise((resolveExit) => {
+    child.once("exit", (code, signal) => resolveExit({ code, signal }));
+  });
+}
+
+async function terminateChild(child) {
+  if (!child || child.killed || child.exitCode !== null) return;
+  child.kill("SIGTERM");
+  const exited = await Promise.race([
+    waitForExit(child),
+    new Promise((resolveTimeout) => setTimeout(() => resolveTimeout(null), 8_000)),
+  ]);
+  if (!exited && child.exitCode === null) {
+    child.kill("SIGKILL");
+    await waitForExit(child);
+  }
+}
+
+async function cleanup() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const children = Array.from(childProcesses).reverse();
+  await Promise.all(children.map((child) => terminateChild(child)));
+}
+
+process.on("SIGINT", async () => {
+  await cleanup();
+  process.exit(130);
+});
+
+process.on("SIGTERM", async () => {
+  await cleanup();
+  process.exit(143);
+});
+
+async function freePort() {
+  return new Promise((resolvePort, rejectPort) => {
+    const server = createServer();
+    server.once("error", rejectPort);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : null;
+      server.close(() => {
+        if (!port) rejectPort(new Error("Could not allocate a free local port"));
+        else resolvePort(port);
+      });
+    });
+  });
+}
+
+function runCommand(command, args, options = {}) {
+  return new Promise((resolveRun, rejectRun) => {
+    const child = spawnTracked(command, args, {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    child.once("error", rejectRun);
+    child.once("exit", (code, signal) => {
+      if (code === 0) {
+        resolveRun();
+        return;
+      }
+      rejectRun(new Error(`${command} ${args.join(" ")} exited with ${code ?? signal}`));
+    });
+  });
+}
+
+async function startSmokeBackend() {
+  const helperPath = resolve(backendDir, "scripts/run_smoke_backend.py");
+  const child = spawnTracked(backendPython(), [helperPath], {
+    cwd: repoRoot,
+    env: process.env,
+  });
+  pipePrefixed(child.stderr, "[smoke-backend]");
+
+  const backendInfo = await new Promise((resolveInfo, rejectInfo) => {
+    const lines = createInterface({ input: child.stdout });
+    const timer = setTimeout(() => {
+      lines.close();
+      rejectInfo(new Error("Timed out waiting for smoke backend startup JSON"));
+    }, timeoutMs);
+
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      rejectInfo(new Error(`Smoke backend exited before startup JSON with ${code ?? signal}`));
+    });
+
+    lines.once("line", (line) => {
+      clearTimeout(timer);
+      try {
+        resolveInfo(JSON.parse(line));
+      } catch (error) {
+        rejectInfo(new Error(`Smoke backend printed invalid startup JSON: ${line}\n${error.message}`));
+      }
+    });
+  });
+
+  return { child, backendInfo };
+}
+
+async function waitForUrl(url, label) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError = null;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url, { cache: "no-store" });
+      if (response.ok) return;
+      lastError = `${response.status} ${response.statusText}`;
+    } catch (error) {
+      lastError = error.message;
+    }
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 300));
+  }
+  throw new Error(`${label} did not become reachable at ${url}. Last error: ${lastError ?? "none"}`);
+}
+
+async function startFrontendPreview(backendUrl) {
+  const port = await freePort();
+  const frontendUrl = `http://127.0.0.1:${port}`;
+  const env = {
+    ...process.env,
+    VITE_API_BASE_URL: backendUrl,
+  };
+
+  await runCommand("npm", ["run", "build"], { cwd: frontendDir, env });
+
+  const child = spawnTracked("npm", ["run", "preview", "--", "--host", "127.0.0.1", "--port", String(port), "--strictPort"], {
+    cwd: frontendDir,
+    env,
+  });
+  pipePrefixed(child.stdout, "[vite-preview]");
+  pipePrefixed(child.stderr, "[vite-preview]");
+  await waitForUrl(frontendUrl, "Vite preview");
+  return { child, frontendUrl };
+}
+
+function shouldIgnoreNetworkIssue(url) {
+  return optionalIntegrationPatterns.some((pattern) => pattern.test(url));
+}
+
+async function login(page, frontendUrl, username, password) {
+  await page.goto(`${frontendUrl}/today`, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Log In" }).click();
+  await page.locator('nav[aria-label="Primary navigation"]').waitFor({ state: "attached", timeout: timeoutMs });
+  await page.waitForLoadState("networkidle", { timeout: timeoutMs });
+}
+
+async function assertRoute(page, frontendUrl, route) {
+  const consoleErrors = [];
+  const failedRequests = [];
+  const serverErrors = [];
+
+  const onConsole = (message) => {
+    if (message.type() === "error") {
+      consoleErrors.push(message.text());
+    }
+  };
+  const onRequestFailed = (request) => {
+    const url = request.url();
+    if (!shouldIgnoreNetworkIssue(url)) {
+      failedRequests.push(`${request.method()} ${url}: ${request.failure()?.errorText ?? "request failed"}`);
+    }
+  };
+  const onResponse = (response) => {
+    const url = response.url();
+    if (response.status() >= 500 && !shouldIgnoreNetworkIssue(url)) {
+      serverErrors.push(`${response.status()} ${response.request().method()} ${url}`);
+    }
+  };
+
+  page.on("console", onConsole);
+  page.on("requestfailed", onRequestFailed);
+  page.on("response", onResponse);
+
+  const started = performance.now();
+  try {
+    await page.goto(`${frontendUrl}${route.path}`, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+    await page.waitForLoadState("networkidle", { timeout: timeoutMs });
+    await page.locator("main").waitFor({ state: "attached", timeout: timeoutMs });
+    await page.locator('nav[aria-label="Primary navigation"]').waitFor({ state: "attached", timeout: timeoutMs });
+    const mainText = (await page.locator("main").innerText({ timeout: 10_000 })).trim();
+    if (!mainText) {
+      throw new Error("React shell mounted, but main content is blank");
+    }
+    if (serverErrors.length) {
+      throw new Error(`5xx response: ${serverErrors.join("; ")}`);
+    }
+    if (failedRequests.length) {
+      throw new Error(`failed request: ${failedRequests.join("; ")}`);
+    }
+    if (consoleErrors.length) {
+      throw new Error(`console error: ${consoleErrors.join("; ")}`);
+    }
+    return { ok: true, durationMs: Math.round(performance.now() - started) };
+  } catch (error) {
+    return { ok: false, durationMs: Math.round(performance.now() - started), reason: error.message };
+  } finally {
+    page.off("console", onConsole);
+    page.off("requestfailed", onRequestFailed);
+    page.off("response", onResponse);
+  }
+}
+
+function screenshotName(route) {
+  const name = route.path.replace(/^\/$/, "root").replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "root";
+  return `${route.key}-${name}.png`;
+}
+
+async function runBrowserSmoke(frontendUrl, backendInfo) {
+  rmSync(failuresDir, { recursive: true, force: true });
+  mkdirSync(failuresDir, { recursive: true });
+
+  const routes = parseRoutes();
+  const browser = await chromium.launch();
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 1200 },
+  });
+  const page = await context.newPage();
+  const results = [];
+
+  try {
+    await login(page, frontendUrl, backendInfo.username, backendInfo.password);
+    for (const route of routes) {
+      const result = await assertRoute(page, frontendUrl, route);
+      if (!result.ok) {
+        const screenshotPath = resolve(failuresDir, screenshotName(route));
+        await page.screenshot({ path: screenshotPath, fullPage: true }).catch(() => {});
+        results.push({ ...route, ...result, screenshotPath });
+      } else {
+        results.push({ ...route, ...result });
+      }
+    }
+  } finally {
+    await context.close();
+    await browser.close();
+  }
+
+  return results;
+}
+
+function printResults(results) {
+  console.log("Browser smoke route status");
+  console.log("--------------------------");
+  for (const result of results) {
+    const status = result.ok ? "OK  " : "FAIL";
+    const duration = `${result.durationMs}ms`.padStart(7);
+    console.log(`${status} ${duration} ${result.path} ${result.label ? `(${result.label})` : ""}`);
+    if (!result.ok) {
+      console.log(`     Reason: ${result.reason}`);
+      console.log(`     Screenshot: ${result.screenshotPath}`);
+    }
+  }
+}
+
+async function main() {
+  let backend;
+  let frontend;
+  try {
+    backend = await startSmokeBackend();
+    frontend = await startFrontendPreview(backend.backendInfo.backend_url);
+    const results = await runBrowserSmoke(frontend.frontendUrl, backend.backendInfo);
+    printResults(results);
+    const failures = results.filter((result) => !result.ok);
+    if (failures.length) {
+      console.error(`Browser smoke failed on ${failures.length} route(s). Screenshots are in ${failuresDir}`);
+      process.exitCode = 1;
+    }
+  } catch (error) {
+    console.error(`Browser smoke failed: ${error.message}`);
+    process.exitCode = 1;
+  } finally {
+    if (frontend?.child) await terminateChild(frontend.child);
+    if (backend?.child) await terminateChild(backend.child);
+    await cleanup();
+  }
+}
+
+main();

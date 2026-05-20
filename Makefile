@@ -1,6 +1,6 @@
 SHELL := /usr/bin/env bash
 
-.PHONY: setup dev stop status health doctor mobile-url backend frontend test build check-ports check-deps
+.PHONY: setup dev stop status health doctor mobile-url backend frontend test build smoke check-ports check-deps
 
 setup:
 	./scripts/setup-env.sh
@@ -35,9 +35,11 @@ test:
 build:
 	cd frontend && npm run build
 
+smoke:
+	cd frontend && npm run test:smoke
+
 check-ports:
 	./scripts/check-ports.sh
 
 check-deps:
 	./scripts/check-deps.sh
-

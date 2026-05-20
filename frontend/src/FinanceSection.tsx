@@ -59,6 +59,8 @@ import {
 } from "./api";
 import { FormField, fieldDescribedBy } from "./components/forms";
 import { DataCardList, DataTable, DataToolbar, PaginationControls, paginate } from "./components/data";
+import { ReviewRowDrawer } from "./components/finance/ReviewRowDrawer";
+import { StatementReviewRowDrawer } from "./components/finance/StatementReviewRowDrawer";
 import { EmptyState, ErrorState, LoadingState, RetryButton, StatusBadge, useConfirmDialog } from "./components/ui";
 import ModuleInsightsPanel from "./ModuleInsightsPanel";
 import type {
@@ -76,6 +78,7 @@ import type {
   FinancialAccount,
   FinancialStatement,
   ImportedTransactionRaw,
+  ImportedTransactionRawUpdate,
   NewBill,
   NewBudget,
   NewDebt,
@@ -87,11 +90,13 @@ import type {
   NewTransactionCategory,
   SavingsGoal,
   StatementTransactionRaw,
+  StatementTransactionRawUpdate,
   TransactionImportRule,
   TransactionCategory,
 } from "./types";
 
 type FinanceView = "overview" | "accounts" | "transactions" | "budget" | "bills" | "debts" | "goals" | "imports";
+type OpenReviewRow = { type: "raw"; id: number } | { type: "statement"; id: number };
 
 const inputClass =
   "rounded-md border border-stone-300 px-3 py-2 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100";
@@ -241,6 +246,9 @@ export default function FinanceSection() {
   const [selectedStatementId, setSelectedStatementId] = useState<number | null>(null);
   const [selectedStatementRows, setSelectedStatementRows] = useState<StatementTransactionRaw[]>([]);
   const [selectedRawIds, setSelectedRawIds] = useState<number[]>([]);
+  const [selectedStatementIds, setSelectedStatementIds] = useState<number[]>([]);
+  const [openReviewRow, setOpenReviewRow] = useState<OpenReviewRow | null>(null);
+  const [reviewDrawerDirty, setReviewDrawerDirty] = useState(false);
   const [mappingAccountByRun, setMappingAccountByRun] = useState<Record<number, string>>({});
   const [reviewAccountFilter, setReviewAccountFilter] = useState("");
   const [reviewTypeFilter, setReviewTypeFilter] = useState("");
@@ -685,10 +693,11 @@ export default function FinanceSection() {
     } catch (caught) {
       setMessage(null);
       setError(friendlyErrorMessage(caught, "Unable to approve row"));
+      throw caught;
     }
   }
 
-  async function patchRawRow(rawId: number, update: Partial<ImportedTransactionRaw>) {
+  async function patchRawRow(rawId: number, update: ImportedTransactionRawUpdate) {
     try {
       await updateImportedTransactionRaw(rawId, update);
       await loadFinance();
@@ -696,6 +705,7 @@ export default function FinanceSection() {
     } catch (caught) {
       setMessage(null);
       setError(friendlyErrorMessage(caught, "Unable to update row"));
+      throw caught;
     }
   }
 
@@ -707,10 +717,11 @@ export default function FinanceSection() {
     } catch (caught) {
       setMessage(null);
       setError(friendlyErrorMessage(caught, "Unable to exclude row"));
+      throw caught;
     }
   }
 
-  async function patchStatementRow(rawId: number, update: Partial<StatementTransactionRaw>) {
+  async function patchStatementRow(rawId: number, update: StatementTransactionRawUpdate) {
     try {
       await updateStatementTransactionRaw(rawId, update);
       await loadFinance();
@@ -721,6 +732,7 @@ export default function FinanceSection() {
     } catch (caught) {
       setMessage(null);
       setError(friendlyErrorMessage(caught, "Unable to update statement row"));
+      throw caught;
     }
   }
 
@@ -735,6 +747,7 @@ export default function FinanceSection() {
     } catch (caught) {
       setMessage(null);
       setError(friendlyErrorMessage(caught, "Unable to approve statement row"));
+      throw caught;
     }
   }
 
@@ -749,6 +762,7 @@ export default function FinanceSection() {
     } catch (caught) {
       setMessage(null);
       setError(friendlyErrorMessage(caught, "Unable to exclude statement row"));
+      throw caught;
     }
   }
 
@@ -842,6 +856,55 @@ export default function FinanceSection() {
     setSelectedRawIds((current) => (current.includes(rawId) ? current.filter((id) => id !== rawId) : [...current, rawId]));
   }
 
+  function toggleStatementSelection(rawId: number) {
+    setSelectedStatementIds((current) => (current.includes(rawId) ? current.filter((id) => id !== rawId) : [...current, rawId]));
+  }
+
+  async function requestOpenReviewRow(next: OpenReviewRow) {
+    if (openReviewRow?.type === next.type && openReviewRow.id === next.id) return;
+    if (reviewDrawerDirty) {
+      const confirmed = await confirm({
+        title: "Unsaved row edits",
+        description: "This row has edits that have not been saved yet. Save them in the drawer first, or discard them and open the other row.",
+        confirmLabel: "Discard and switch",
+        cancelLabel: "Keep editing",
+        destructive: true,
+      });
+      if (!confirmed) return;
+    }
+    setReviewDrawerDirty(false);
+    setOpenReviewRow(next);
+  }
+
+  async function requestCloseReviewRow() {
+    if (reviewDrawerDirty) {
+      const confirmed = await confirm({
+        title: "Discard unsaved row edits?",
+        description: "Cancel closes the drawer and drops the local edits you have not saved.",
+        confirmLabel: "Discard edits",
+        cancelLabel: "Keep editing",
+        destructive: true,
+      });
+      if (!confirmed) return;
+    }
+    setReviewDrawerDirty(false);
+    setOpenReviewRow(null);
+  }
+
+  function closeSavedReviewRow() {
+    setReviewDrawerDirty(false);
+    setOpenReviewRow(null);
+  }
+
+  async function confirmUnsavedReviewAction(actionLabel: string) {
+    return confirm({
+      title: "You have unsaved edits",
+      description: `${actionLabel} anyway? Your edits will be saved first.`,
+      confirmLabel: `${actionLabel} and save`,
+      cancelLabel: "Keep editing",
+    });
+  }
+
   const filteredRawRows = reviewRows.raw_transactions.filter((row) => {
     const accountMatches = reviewAccountFilter ? String(row.account_id ?? "") === reviewAccountFilter : true;
     const typeMatches = reviewTypeFilter ? row.parsed_transaction_type === reviewTypeFilter : true;
@@ -854,6 +917,8 @@ export default function FinanceSection() {
   const failedRuns = importRuns.filter((run) => run.status === "failed");
   const unmappedRuns = importRuns.filter((run) => run.status === "needs_mapping");
   const selectedRun = selectedRunId ? importRuns.find((run) => run.id === selectedRunId) ?? null : null;
+  const openRawReviewRow = openReviewRow?.type === "raw" ? reviewRows.raw_transactions.find((row) => row.id === openReviewRow.id) ?? null : null;
+  const openStatementReviewRow = openReviewRow?.type === "statement" ? reviewRows.statement_transactions.find((row) => row.id === openReviewRow.id) ?? null : null;
   const transactionPageSize = 20;
   const importPageSize = 12;
 
@@ -1689,30 +1754,19 @@ export default function FinanceSection() {
                     accountName={accountName(row.account_id)}
                     categoryName={categoryName(row.suggested_category_id)}
                     selected={selectedRawIds.includes(row.id)}
-                    accounts={accounts}
-                    categories={categories}
+                    dirty={openReviewRow?.type === "raw" && openReviewRow.id === row.id && reviewDrawerDirty}
                     onToggle={() => toggleRawSelection(row.id)}
-                    onPatch={(update) => patchRawRow(row.id, update)}
-                    onApprove={() => approveRawRow(row.id)}
-                    onExclude={() => excludeRawRow(row.id)}
-                    onCreateRule={() =>
-                      setRuleForm({
-                        ...initialRule,
-                        name: row.parsed_merchant || row.parsed_description || "Imported merchant",
-                        merchant_contains: row.parsed_merchant || row.parsed_description || "",
-                        account_id: row.account_id,
-                        transaction_type: row.parsed_transaction_type || "expense",
-                      })
-                    }
+                    onOpen={() => void requestOpenReviewRow({ type: "raw", id: row.id })}
                   />
                 ))}
                 {filteredStatementRows.map((row) => (
                   <StatementReviewRowCard
                     key={row.id}
                     row={row}
-                    onPatch={(update) => patchStatementRow(row.id, update)}
-                    onApprove={() => approveStatementRow(row.id)}
-                    onExclude={() => excludeStatementRow(row.id)}
+                    selected={selectedStatementIds.includes(row.id)}
+                    dirty={openReviewRow?.type === "statement" && openReviewRow.id === row.id && reviewDrawerDirty}
+                    onToggle={() => toggleStatementSelection(row.id)}
+                    onOpen={() => void requestOpenReviewRow({ type: "statement", id: row.id })}
                   />
                 ))}
                 {filteredRawRows.length === 0 && filteredStatementRows.length === 0 ? <p className="text-sm text-stone-500">No rows need review.</p> : null}
@@ -1731,6 +1785,46 @@ export default function FinanceSection() {
               />
             </Panel>
           </div>
+
+          {openRawReviewRow ? (
+            <ReviewRowDrawer
+              row={openRawReviewRow}
+              accounts={accounts}
+              categories={categories}
+              accountName={accountName(openRawReviewRow.account_id)}
+              categoryName={categoryName(openRawReviewRow.suggested_category_id)}
+              onClose={requestCloseReviewRow}
+              onSavedClose={closeSavedReviewRow}
+              onPatch={(update) => patchRawRow(openRawReviewRow.id, update)}
+              onApprove={() => approveRawRow(openRawReviewRow.id)}
+              onExclude={() => excludeRawRow(openRawReviewRow.id)}
+              onCreateRule={() => {
+                setRuleForm({
+                  ...initialRule,
+                  name: openRawReviewRow.parsed_merchant || openRawReviewRow.parsed_description || "Imported merchant",
+                  merchant_contains: openRawReviewRow.parsed_merchant || openRawReviewRow.parsed_description || "",
+                  account_id: openRawReviewRow.account_id,
+                  transaction_type: openRawReviewRow.parsed_transaction_type || "expense",
+                });
+                showMessage("Rule draft filled from this row.");
+              }}
+              onDirtyChange={setReviewDrawerDirty}
+              onConfirmUnsavedAction={confirmUnsavedReviewAction}
+            />
+          ) : null}
+
+          {openStatementReviewRow ? (
+            <StatementReviewRowDrawer
+              row={openStatementReviewRow}
+              onClose={requestCloseReviewRow}
+              onSavedClose={closeSavedReviewRow}
+              onPatch={(update) => patchStatementRow(openStatementReviewRow.id, update)}
+              onApprove={() => approveStatementRow(openStatementReviewRow.id)}
+              onExclude={() => excludeStatementRow(openStatementReviewRow.id)}
+              onDirtyChange={setReviewDrawerDirty}
+              onConfirmUnsavedAction={confirmUnsavedReviewAction}
+            />
+          ) : null}
 
           <div className="grid gap-6 lg:grid-cols-2">
             <Panel title="Statement Imports">
@@ -2025,114 +2119,98 @@ function ReviewRowCard({
   accountName,
   categoryName,
   selected,
-  accounts,
-  categories,
   onToggle,
-  onPatch,
-  onApprove,
-  onExclude,
-  onCreateRule,
+  onOpen,
+  dirty,
 }: {
   row: ImportedTransactionRaw;
   accountName: string;
   categoryName: string;
   selected: boolean;
-  accounts: FinancialAccount[];
-  categories: TransactionCategory[];
   onToggle: () => void;
-  onPatch: (update: Partial<ImportedTransactionRaw>) => void;
-  onApprove: () => void;
-  onExclude: () => void;
-  onCreateRule: () => void;
+  onOpen: () => void;
+  dirty: boolean;
 }) {
+  const description = row.parsed_description || row.raw_text || "Review row";
+  const amount = row.parsed_amount == null ? "No amount" : row.parsed_amount;
+
   return (
-    <div className="grid gap-3 rounded-md border border-stone-200 bg-stone-50 p-3 text-sm">
-      <div className="grid gap-3 md:grid-cols-[auto_1fr_auto] md:items-center">
-      <input type="checkbox" className="h-4 w-4 accent-cyan-800" checked={selected} onChange={onToggle} aria-label={`Select transaction row ${row.parsed_description ?? row.id}`} />
-      <div className="min-w-0">
-        <p className="truncate font-semibold text-slate-900">{row.parsed_description ?? row.raw_text ?? "Review row"}</p>
-        <p className="mt-1 text-stone-500">
-          {row.parsed_date ?? "no date"} · {row.parsed_amount ?? ""} {row.parsed_currency ?? ""} · {accountName} · {categoryName} · {row.parsed_transaction_type ?? "unknown"}
-        </p>
-      </div>
-      <div className="flex gap-2">
-        <button type="button" className={secondaryButtonClass} onClick={onApprove}>
-          Approve
-        </button>
-        <button type="button" className={secondaryButtonClass} onClick={onExclude}>
-          Exclude
-        </button>
-        <button type="button" className={secondaryButtonClass} onClick={onCreateRule}>
-          Rule
-        </button>
-      </div>
-      </div>
-      <div className="grid gap-2 md:grid-cols-6">
-        <input className={inputClass} type="date" aria-label="Parsed transaction date" defaultValue={row.parsed_date ?? ""} onBlur={(event) => onPatch({ parsed_date: event.target.value || null })} />
-        <input className={inputClass} aria-label="Parsed transaction description" defaultValue={row.parsed_description ?? ""} onBlur={(event) => onPatch({ parsed_description: event.target.value })} />
-        <input className={inputClass} aria-label="Parsed merchant" defaultValue={row.parsed_merchant ?? ""} onBlur={(event) => onPatch({ parsed_merchant: event.target.value })} />
-        <input className={inputClass} type="number" step="0.01" aria-label="Parsed amount" defaultValue={row.parsed_amount ?? ""} onBlur={(event) => onPatch({ parsed_amount: asNullableNumber(event.target.value) })} />
-        <input className={inputClass} aria-label="Parsed currency" defaultValue={row.parsed_currency ?? ""} onBlur={(event) => onPatch({ parsed_currency: event.target.value })} />
-        <Select ariaLabel="Parsed transaction type" value={row.parsed_transaction_type ?? "unknown"} onChange={(value) => onPatch({ parsed_transaction_type: value })} options={["expense", "income", "transfer", "payment", "refund", "fee", "interest", "unknown"]} />
-      </div>
-      <div className="grid gap-2 md:grid-cols-2">
-        <select className={inputClass} aria-label="Final account for transaction row" defaultValue={row.account_id ?? ""} onChange={(event) => onPatch({ account_id: asNullableNumber(event.target.value) })}>
-          <option value="">No account</option>
-          {accounts.map((account) => (
-            <option key={account.id} value={account.id}>
-              {account.name}
-            </option>
-          ))}
-        </select>
-        <select className={inputClass} aria-label="Suggested transaction category" defaultValue={row.suggested_category_id ?? ""} onChange={(event) => onPatch({ suggested_category_id: asNullableNumber(event.target.value) })}>
-          <option value="">Uncategorized</option>
-          {categories.map((category) => (
-            <option key={category.id} value={category.id}>
-              {category.name}
-            </option>
-          ))}
-        </select>
-      </div>
+    <div className="grid gap-3 rounded-md border border-stone-200 bg-white p-3 text-sm shadow-sm md:grid-cols-[auto_1fr] md:items-center">
+      <input
+        type="checkbox"
+        className="h-4 w-4 accent-cyan-800"
+        checked={selected}
+        onChange={onToggle}
+        onClick={(event) => event.stopPropagation()}
+        aria-label={`Select transaction row ${description}`}
+      />
+      <button
+        type="button"
+        className="grid min-w-0 gap-2 rounded-md text-left transition hover:bg-stone-50 focus:outline-none focus:ring-2 focus:ring-cyan-100 md:grid-cols-[1.5fr_0.8fr_0.8fr_0.9fr_0.9fr_0.7fr_auto] md:items-center"
+        onClick={onOpen}
+        aria-label={`Open transaction row review for ${description}`}
+      >
+        <span className="min-w-0">
+          <span className="block truncate font-semibold text-slate-900">{description}</span>
+          <span className="mt-1 block truncate text-xs text-stone-500">{row.parsed_merchant || "No merchant parsed"}</span>
+        </span>
+        <span className="text-stone-600">{row.parsed_date || "No date"}</span>
+        <span className="font-semibold text-slate-900">
+          {amount} {row.parsed_currency || ""}
+        </span>
+        <span className="truncate text-stone-600">{accountName}</span>
+        <span className="truncate text-stone-600">{categoryName}</span>
+        <span className="text-stone-600">{row.parsed_transaction_type || "unknown"}</span>
+        <span className="flex justify-start md:justify-end">
+          {dirty ? <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900">Edited, not saved</span> : <StatusBadge status={row.status} />}
+        </span>
+      </button>
     </div>
   );
 }
 
 function StatementReviewRowCard({
   row,
-  onPatch,
-  onApprove,
-  onExclude,
+  selected,
+  onToggle,
+  onOpen,
+  dirty,
 }: {
   row: StatementTransactionRaw;
-  onPatch: (update: Partial<StatementTransactionRaw>) => void;
-  onApprove: () => void;
-  onExclude: () => void;
+  selected: boolean;
+  onToggle: () => void;
+  onOpen: () => void;
+  dirty: boolean;
 }) {
+  const description = row.parsed_description || row.raw_text || "Statement row";
+  const amount = row.parsed_amount == null ? "No amount" : row.parsed_amount;
+
   return (
-    <div className="grid gap-3 rounded-md border border-stone-200 bg-stone-50 p-3 text-sm">
-      <div className="grid gap-3 md:grid-cols-[1fr_auto] md:items-center">
-      <div className="min-w-0">
-        <p className="truncate font-semibold text-slate-900">{row.parsed_description ?? row.raw_text}</p>
-        <p className="mt-1 text-stone-500">
-          {row.parsed_date ?? "no date"} · {row.parsed_amount ?? ""} {row.parsed_currency ?? ""} · {row.parsed_type ?? "unknown"}
-        </p>
-      </div>
-      <div className="flex gap-2">
-        <button type="button" className={secondaryButtonClass} onClick={onApprove}>
-          Approve
-        </button>
-        <button type="button" className={secondaryButtonClass} onClick={onExclude}>
-          Exclude
-        </button>
-      </div>
-      </div>
-      <div className="grid gap-2 md:grid-cols-5">
-        <input className={inputClass} type="date" aria-label="Statement transaction date" defaultValue={row.parsed_date ?? ""} onBlur={(event) => onPatch({ parsed_date: event.target.value || null })} />
-        <input className={inputClass} aria-label="Statement transaction description" defaultValue={row.parsed_description ?? ""} onBlur={(event) => onPatch({ parsed_description: event.target.value })} />
-        <input className={inputClass} type="number" step="0.01" aria-label="Statement transaction amount" defaultValue={row.parsed_amount ?? ""} onBlur={(event) => onPatch({ parsed_amount: asNullableNumber(event.target.value) })} />
-        <input className={inputClass} aria-label="Statement transaction currency" defaultValue={row.parsed_currency ?? ""} onBlur={(event) => onPatch({ parsed_currency: event.target.value })} />
-        <Select ariaLabel="Statement transaction type" value={row.parsed_type ?? "unknown"} onChange={(value) => onPatch({ parsed_type: value })} options={["purchase", "payment", "credit", "refund", "fee", "interest", "unknown"]} />
-      </div>
+    <div className="grid gap-3 rounded-md border border-stone-200 bg-white p-3 text-sm shadow-sm md:grid-cols-[auto_1fr] md:items-center">
+      <input
+        type="checkbox"
+        className="h-4 w-4 accent-cyan-800"
+        checked={selected}
+        onChange={onToggle}
+        onClick={(event) => event.stopPropagation()}
+        aria-label={`Select statement transaction row ${description}`}
+      />
+      <button
+        type="button"
+        className="grid min-w-0 gap-2 rounded-md text-left transition hover:bg-stone-50 focus:outline-none focus:ring-2 focus:ring-cyan-100 md:grid-cols-[1.6fr_0.8fr_0.8fr_0.8fr_auto] md:items-center"
+        onClick={onOpen}
+        aria-label={`Open statement transaction row review for ${description}`}
+      >
+        <span className="block truncate font-semibold text-slate-900">{description}</span>
+        <span className="text-stone-600">{row.parsed_date || "No date"}</span>
+        <span className="font-semibold text-slate-900">
+          {amount} {row.parsed_currency || ""}
+        </span>
+        <span className="text-stone-600">{row.parsed_type || "unknown"}</span>
+        <span className="flex justify-start md:justify-end">
+          {dirty ? <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900">Edited, not saved</span> : <StatusBadge status={row.status} />}
+        </span>
+      </button>
     </div>
   );
 }

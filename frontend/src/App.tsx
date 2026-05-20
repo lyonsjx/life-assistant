@@ -15,6 +15,7 @@ import {
   createWeeklyReview,
   deleteGoogleCalendarEvent,
   dismissCoreReviewItem,
+  findScheduleSlot,
   generateScheduleDay,
   generateScheduleWeek,
   generateDashboardWeeklyReviewSummary,
@@ -32,6 +33,7 @@ import {
   getWeeklyReview,
   importGoogleBusyEvents,
   logHabitCompletion,
+  placeScheduleSlot,
   resolveCoreReviewItem,
   searchGlobal,
   setupNextWeek,
@@ -67,6 +69,8 @@ import type {
   Reminder,
   ReviewItem,
   ScheduleWeek,
+  ScheduleSlotProposal,
+  ScheduleSlotSearchRequest,
   SystemLog,
   Task,
   TimeBlock,
@@ -139,6 +143,45 @@ const initialBlockEdit = {
   status: "scheduled",
   sync_to_google_calendar: false,
 };
+
+type SlotRecoveryContext = ScheduleSlotSearchRequest & {
+  existingBlockId?: number | null;
+};
+
+function minutesFromTimeValue(value?: string | null) {
+  if (!value) return 0;
+  const [hours = "0", minutes = "0"] = value.slice(0, 5).split(":");
+  return Number(hours) * 60 + Number(minutes);
+}
+
+function minutesBetweenTimes(start?: string | null, end?: string | null, fallback = 30) {
+  const difference = minutesFromTimeValue(end) - minutesFromTimeValue(start);
+  return difference > 0 ? difference : fallback;
+}
+
+function isOverlapRecoveryMessage(message: string) {
+  const lower = message.toLowerCase();
+  return lower.includes("already has") || lower.includes("already taken") || lower.includes("overlaps with");
+}
+
+function slotRecoveryFromBlock(block: TimeBlock, form = initialBlockEdit): SlotRecoveryContext {
+  const date = form.date || block.date;
+  const category = form.category.trim() || block.category || "general";
+  return {
+    existingBlockId: block.id,
+    title: form.title.trim() || block.title,
+    estimated_minutes: minutesBetweenTimes(form.start_time || block.start_time, form.end_time || block.end_time, block.estimated_minutes || 30),
+    requested_category: category,
+    rigidity: block.rigidity || "flexible",
+    earliest_date: date,
+    latest_date: date,
+    preferred_window: "any",
+    source_module: "planner",
+    source_object_type: block.source_type,
+    source_object_id: block.source_id,
+    priority: block.priority || "medium",
+  };
+}
 
 const priorityClass: Record<string, string> = {
   low: "bg-emerald-50 text-emerald-700 ring-emerald-200",
@@ -417,6 +460,7 @@ function AppContent() {
   const [loggingHabitId, setLoggingHabitId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [slotRecoveryContext, setSlotRecoveryContext] = useState<SlotRecoveryContext | null>(null);
 
   const todayKey = formatDateKey();
   const weekDays = useMemo(() => getWeekDays(), []);
@@ -482,12 +526,14 @@ function AppContent() {
 
   function showNotice(message: string) {
     setError(null);
+    setSlotRecoveryContext(null);
     setNotice(message);
   }
 
   async function loadData() {
     setIsLoading(true);
     setError(null);
+    setSlotRecoveryContext(null);
 
     try {
       const [
@@ -1183,6 +1229,7 @@ function AppContent() {
 
     setIsSavingBlock(true);
     setError(null);
+    setSlotRecoveryContext(null);
 
     try {
       const updated = await updateTimeBlock(editingBlock.id, {
@@ -1199,7 +1246,9 @@ function AppContent() {
       showNotice("Block updated.");
     } catch (caught) {
       setNotice(null);
-      setError(friendlyErrorMessage(caught, "Unable to update time block"));
+      const message = friendlyErrorMessage(caught, "Unable to update time block");
+      setError(message);
+      setSlotRecoveryContext(isOverlapRecoveryMessage(message) ? slotRecoveryFromBlock(editingBlock, blockEditForm) : null);
     } finally {
       setIsSavingBlock(false);
     }
@@ -1280,6 +1329,65 @@ function AppContent() {
 
   async function refreshCurrentSchedule() {
     setScheduleWeek(await getScheduleWeek(plannerWeekStart));
+  }
+
+  async function handleFindAnotherSlot() {
+    if (!slotRecoveryContext) {
+      return { found: false, reason: "I do not have enough details to search for another slot from here." };
+    }
+    return findScheduleSlot(slotRecoveryContext);
+  }
+
+  async function handlePlaceRecoveredSlot(proposal: ScheduleSlotProposal) {
+    if (!slotRecoveryContext || !proposal.found || !proposal.target_date || !proposal.start_time || !proposal.end_time) {
+      return;
+    }
+    if (slotRecoveryContext.existingBlockId) {
+      const updated = await updateTimeBlock(slotRecoveryContext.existingBlockId, {
+        date: proposal.target_date,
+        start_time: proposal.start_time,
+        end_time: proposal.end_time,
+      });
+      updateScheduleBlock(updated);
+      setEditingBlock(updated);
+    } else {
+      const created = await placeScheduleSlot({
+        ...slotRecoveryContext,
+        target_date: proposal.target_date,
+        start_time: proposal.start_time,
+        end_time: proposal.end_time,
+      });
+      updateScheduleBlock(created);
+    }
+    await refreshCurrentSchedule();
+    showNotice(`Placed it ${proposal.label ?? "in the open slot"}.`);
+  }
+
+  async function handleCreateFlexibleRecoveryRequest() {
+    if (!slotRecoveryContext) return;
+    await createScheduleRequest({
+      title: slotRecoveryContext.title,
+      description: "Created after a time overlap. The Planner can place this wherever it fits.",
+      source_module: slotRecoveryContext.source_module ?? "planner",
+      source_object_type: slotRecoveryContext.source_object_type ?? null,
+      source_object_id: slotRecoveryContext.source_object_id ?? null,
+      requested_category: slotRecoveryContext.requested_category ?? "general",
+      estimated_minutes: slotRecoveryContext.estimated_minutes,
+      priority: slotRecoveryContext.priority ?? "medium",
+      rigidity: "flexible",
+      earliest_date: slotRecoveryContext.earliest_date ?? todayKey,
+      latest_date: slotRecoveryContext.latest_date ?? null,
+      preferred_days: null,
+      preferred_time_of_day: null,
+      avoid_before_time: null,
+      avoid_after_time: null,
+      recurrence_rule: null,
+      status: "pending",
+      notes: "Created from overlap recovery.",
+    });
+    setSlotRecoveryContext(null);
+    setError(null);
+    showNotice("Created a flexible request. The Planner can place it when there is room.");
   }
 
   const totalHabitCompletions =
@@ -1374,7 +1482,19 @@ function AppContent() {
         ) : null}
 
         {error && activeView !== "today" ? (
-          <ActionNotice message={error} onDismiss={() => setError(null)} onRefresh={() => void loadData()} isRefreshing={isLoading} onOpenPlanner={() => navigate("planner")} />
+          <ActionNotice
+            message={error}
+            onDismiss={() => {
+              setError(null);
+              setSlotRecoveryContext(null);
+            }}
+            onRefresh={() => void loadData()}
+            isRefreshing={isLoading}
+            onOpenPlanner={() => navigate("planner")}
+            onFindAnotherSlot={slotRecoveryContext && isOverlapRecoveryMessage(error) ? handleFindAnotherSlot : undefined}
+            onPlaceSlot={slotRecoveryContext && isOverlapRecoveryMessage(error) ? handlePlaceRecoveredSlot : undefined}
+            onCreateFlexibleRequest={slotRecoveryContext && isOverlapRecoveryMessage(error) ? handleCreateFlexibleRecoveryRequest : undefined}
+          />
         ) : null}
         {notice && !error ? <SuccessNotice message={notice} onDismiss={() => setNotice(null)} /> : null}
 
@@ -1444,7 +1564,22 @@ function AppContent() {
               </div>
             </section>
 
-	            {error ? <ActionNotice message={error} onDismiss={() => setError(null)} onRefresh={() => void loadData()} isRefreshing={isLoading} compact onOpenPlanner={() => navigate("planner")} /> : null}
+	            {error ? (
+	              <ActionNotice
+	                message={error}
+	                onDismiss={() => {
+	                  setError(null);
+	                  setSlotRecoveryContext(null);
+	                }}
+	                onRefresh={() => void loadData()}
+	                isRefreshing={isLoading}
+	                compact
+	                onOpenPlanner={() => navigate("planner")}
+	                onFindAnotherSlot={slotRecoveryContext && isOverlapRecoveryMessage(error) ? handleFindAnotherSlot : undefined}
+	                onPlaceSlot={slotRecoveryContext && isOverlapRecoveryMessage(error) ? handlePlaceRecoveredSlot : undefined}
+	                onCreateFlexibleRequest={slotRecoveryContext && isOverlapRecoveryMessage(error) ? handleCreateFlexibleRecoveryRequest : undefined}
+	              />
+	            ) : null}
 
 
 	            <section className="sticky top-2 z-20 rounded-lg border border-cyan-100 bg-white/95 p-3 shadow-sm backdrop-blur md:hidden">
@@ -3234,6 +3369,9 @@ function ActionNotice({
   isRefreshing = false,
   compact = false,
   onOpenPlanner,
+  onFindAnotherSlot,
+  onPlaceSlot,
+  onCreateFlexibleRequest,
 }: {
   message: string;
   onDismiss: () => void;
@@ -3241,10 +3379,24 @@ function ActionNotice({
   isRefreshing?: boolean;
   compact?: boolean;
   onOpenPlanner?: () => void;
+  onFindAnotherSlot?: () => Promise<ScheduleSlotProposal>;
+  onPlaceSlot?: (proposal: ScheduleSlotProposal) => Promise<void>;
+  onCreateFlexibleRequest?: () => Promise<void>;
 }) {
   const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
+  const [slotProposal, setSlotProposal] = useState<ScheduleSlotProposal | null>(null);
+  const [slotRecoveryMessage, setSlotRecoveryMessage] = useState<string | null>(null);
+  const [isFindingSlot, setIsFindingSlot] = useState(false);
+  const [isPlacingSlot, setIsPlacingSlot] = useState(false);
+  useEffect(() => {
+    setSlotProposal(null);
+    setSlotRecoveryMessage(null);
+    setIsFindingSlot(false);
+    setIsPlacingSlot(false);
+  }, [message]);
   const lower = message.toLowerCase();
   const canRecoverInPlanner = lower.includes("already has") || lower.includes("already taken") || lower.includes("overlaps with");
+  const canFindAnotherSlot = canRecoverInPlanner && onFindAnotherSlot && onPlaceSlot;
   const isBackendIssue = lower.includes("backend") || lower.includes("api url") || lower.includes("cannot reach");
   const hasTechnicalBackendDetail = isBackendIssue && (lower.includes("api url") || lower.includes("cors_allowed_origins") || lower.includes("vite_api_base_url"));
   const displayMessage = hasTechnicalBackendDetail
@@ -3263,6 +3415,52 @@ function ActionNotice({
       ? "border-amber-200 bg-amber-50 text-amber-950"
       : "border-amber-200 bg-amber-50 text-amber-950";
   const iconClass = isBackendIssue ? "text-stone-500" : "text-amber-800";
+
+  async function handleFindSlotClick() {
+    if (!onFindAnotherSlot) return;
+    setIsFindingSlot(true);
+    setSlotProposal(null);
+    setSlotRecoveryMessage(null);
+    try {
+      const proposal = await onFindAnotherSlot();
+      if (proposal.found) {
+        setSlotProposal(proposal);
+      } else {
+        setSlotRecoveryMessage(proposal.reason || "I could not find an open slot inside that date window.");
+      }
+    } catch (caught) {
+      setSlotRecoveryMessage(friendlyErrorMessage(caught, "I could not check the calendar for another slot."));
+    } finally {
+      setIsFindingSlot(false);
+    }
+  }
+
+  async function handleConfirmSlotClick() {
+    if (!slotProposal || !onPlaceSlot) return;
+    setIsPlacingSlot(true);
+    setSlotRecoveryMessage(null);
+    try {
+      await onPlaceSlot(slotProposal);
+    } catch (caught) {
+      setSlotRecoveryMessage(friendlyErrorMessage(caught, "That slot is not available anymore."));
+    } finally {
+      setIsPlacingSlot(false);
+    }
+  }
+
+  async function handleCreateFlexibleClick() {
+    if (!onCreateFlexibleRequest) return;
+    setIsPlacingSlot(true);
+    setSlotRecoveryMessage(null);
+    try {
+      await onCreateFlexibleRequest();
+    } catch (caught) {
+      setSlotRecoveryMessage(friendlyErrorMessage(caught, "Unable to create a flexible request."));
+    } finally {
+      setIsPlacingSlot(false);
+    }
+  }
+
   return (
     <section className={`rounded-lg border shadow-sm ${toneClass} ${compact ? "px-3 py-2" : "p-4"}`} role="status" aria-live="polite">
       <div className="flex items-start gap-3">
@@ -3270,7 +3468,31 @@ function ActionNotice({
         <div className="min-w-0 flex-1">
           <p className="font-semibold">{title}</p>
           <p className="mt-1 text-sm leading-6">{displayMessage}</p>
-          {canRecoverInPlanner ? <p className="mt-1 text-sm leading-6">Nothing changed. Open Planner to move one of the blocks, or create a flexible request and let the Planner find a better pocket.</p> : null}
+          {canRecoverInPlanner ? <p className="mt-1 text-sm leading-6">Nothing changed. I can look for the next open pocket, or you can open Planner and choose one yourself.</p> : null}
+          {slotRecoveryMessage ? <p className="mt-2 rounded-md border border-amber-200 bg-white/70 px-3 py-2 text-sm leading-5">{slotRecoveryMessage}</p> : null}
+          {slotProposal?.found ? (
+            <div className="mt-2 rounded-md border border-amber-200 bg-white/80 px-3 py-2 text-sm">
+              <p className="font-semibold">Place it {slotProposal.label}?</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="inline-flex min-h-9 items-center gap-2 rounded-md bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-950 disabled:opacity-60"
+                  onClick={() => void handleConfirmSlotClick()}
+                  disabled={isPlacingSlot}
+                >
+                  {isPlacingSlot ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
+                  Confirm
+                </button>
+                <button
+                  type="button"
+                  className="inline-flex min-h-9 items-center rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 hover:border-amber-500"
+                  onClick={() => setSlotProposal(null)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : null}
           {isBackendIssue ? <p className="mt-1 text-sm leading-6">The app is still open. Retry once; if it keeps happening, System has the technical details.</p> : null}
           {hasTechnicalBackendDetail ? (
             <div className="mt-2">
@@ -3285,13 +3507,35 @@ function ActionNotice({
             </div>
           ) : null}
           <div className="mt-2 flex flex-wrap gap-2">
+            {canFindAnotherSlot ? (
+              <button
+                type="button"
+                className="inline-flex min-h-9 items-center gap-2 rounded-md bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-950 disabled:opacity-60"
+                onClick={() => void handleFindSlotClick()}
+                disabled={isFindingSlot || isPlacingSlot}
+              >
+                {isFindingSlot ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
+                Find another slot
+              </button>
+            ) : null}
             {canRecoverInPlanner && onOpenPlanner ? (
               <button
                 type="button"
-                className="inline-flex min-h-9 items-center gap-2 rounded-md bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-950"
+                className="inline-flex min-h-9 items-center gap-2 rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 hover:border-amber-500"
                 onClick={onOpenPlanner}
               >
                 Open Planner
+              </button>
+            ) : null}
+            {slotRecoveryMessage && onCreateFlexibleRequest ? (
+              <button
+                type="button"
+                className="inline-flex min-h-9 items-center gap-2 rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 hover:border-amber-500 disabled:opacity-60"
+                onClick={() => void handleCreateFlexibleClick()}
+                disabled={isPlacingSlot}
+              >
+                {isPlacingSlot ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
+                Create flexible request instead
               </button>
             ) : null}
             {onRefresh ? (

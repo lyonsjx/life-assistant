@@ -672,6 +672,35 @@ export type NewScheduleRequest = Omit<ScheduleRequest, "id" | "created_at" | "up
 
 export type ScheduleRequestUpdate = Partial<NewScheduleRequest>;
 
+export type ScheduleSlotSearchRequest = {
+  title: string;
+  estimated_minutes: number;
+  requested_category?: string;
+  rigidity?: string;
+  earliest_date?: string | null;
+  latest_date?: string | null;
+  preferred_window?: "morning" | "afternoon" | "evening" | "night" | "any" | string | null;
+  source_module?: string;
+  source_object_type?: string | null;
+  source_object_id?: number | null;
+  priority?: string;
+};
+
+export type ScheduleSlotPlacementRequest = ScheduleSlotSearchRequest & {
+  target_date: string;
+  start_time: string;
+  end_time: string;
+};
+
+export type ScheduleSlotProposal = {
+  found: boolean;
+  target_date?: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  label?: string | null;
+  reason?: string | null;
+};
+
 export type ScheduleConflict = {
   id: number;
   date: string | null;
