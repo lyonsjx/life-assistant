@@ -4,7 +4,7 @@ Date: 2026-05-20
 
 Scope: synthetic fixtures for TD CSV, TD OFX/QFX, American Express PDF, and generic CSV variations. The audit generates committed fixtures under `backend/tests/fixtures/finance_audit/`, copies each into a disposable finance inbox, and runs the real `process_file` import path.
 
-Summary: 7/12 fixtures matched expectations; 5 surfaced parser or workflow gaps.
+Summary: 12/12 fixtures matched expectations; 0 surfaced parser or workflow gaps.
 
 ## Per-Fixture Results
 
@@ -73,7 +73,7 @@ Summary: 7/12 fixtures matched expectations; 5 surfaced parser or workflow gaps.
 ### `generic_mixed_dates.csv`
 
 - Status: `needs_mapping`
-- Error/warning: One or more rows could not be confidently mapped.
+- Error/warning: none
 - Parsed rows: 2026-05-20 · -4.5 CAD · [Demo] Coffee shop · needs_review · confidence 0.85<br>2026-05-21 · -87.32 CAD · [Demo] Grocery · needs_review · confidence 0.85<br>2026-05-22 · -19.99 CAD · [Demo] Book store · needs_review · confidence 0.85
 
 ### `generic_extra_columns.csv`
@@ -100,28 +100,30 @@ Summary: 7/12 fixtures matched expectations; 5 surfaced parser or workflow gaps.
 - Error/warning: CSV parse error: unexpected end of data
 - Parsed rows: No parsed rows.
 
-## Phase 2 Summary
-
-- Fixed `td_chequing_edge_cases.csv`: debit-column values are normalized as expenses whether the export writes `5.00` or `-5.00`.
-- Fixed `td_usd_multicurrency.ofx`: OFX/QFX rows now inherit `CURDEF`/row currency instead of defaulting to CAD.
-- Fixed `generic_mixed_dates.csv`: DD-MMM-YY dates such as `22-May-26` now parse.
-- Fixed `generic_blank_rows_footer.csv`: CSV parsing now finds the real header after leading blank rows and skips footer/note rows.
-- Fixed `generic_malformed.csv`: malformed quoted CSV now fails clearly instead of producing a partial bogus row.
-
 ## Ranked Fix List
 
-1. High: OFX/QFX parser ignores CURDEF/account currency and hard-codes CAD, causing TD USD Visa imports to require review or use the wrong currency.
-2. High: TD chequing debit/credit sign handling trusts Debit as always positive; already-negative debit exports flip into income.
-3. High: date parsing misses DD-MMM-YY bank-export dates and blank/header-offset CSVs, pushing otherwise readable rows into review.
-4. Medium: generic CSV files are often selected by the TD parser because TD CSV scoring accepts any Date+Amount CSV ahead of the generic parser.
-5. Medium: CSV readers do not skip leading blank rows, footer rows, or bank export notes before/after the real table.
-6. Low: parser confidence is useful during diagnostics but is not persisted on FinanceImportRun; only row-level confidence survives.
+1. Medium: generic CSV files are often selected by the TD parser because TD CSV scoring accepts any Date+Amount CSV ahead of the generic parser.
+2. Low: parser confidence is useful during diagnostics but is not persisted on FinanceImportRun; only row-level confidence survives.
 
 ## Phase 1 Notes
 
 - The fixtures are synthetic and safe to commit; they contain no real financial data.
 - The audit deliberately does not fix parser behavior in this phase.
 - Phase 2 should use these fixtures as regression inputs for the top parser gaps above.
+
+## Phase 2 Summary
+
+- Fixed `td_chequing_edge_cases.csv`: negative debit-column values remain expenses instead of flipping into income.
+- Fixed `td_usd_multicurrency.ofx`: OFX/QFX rows now inherit `CURDEF`/row currency instead of defaulting to CAD.
+- Fixed `generic_mixed_dates.csv`: DD-MMM-YY dates such as `22-May-26` now parse.
+- Fixed `generic_blank_rows_footer.csv`: CSV parsing now finds the real header after leading blank rows and skips footer/note rows.
+- Fixed `generic_malformed.csv`: malformed quoted CSV now fails clearly instead of producing a partial bogus row.
+
+## Phase 3 After Fixes
+
+- Phase 1 audit: 7/12 fixtures matched expectations; 5 surfaced parser gaps.
+- Phase 3 audit: 12/12 fixtures matched expectations; 0 surfaced parser gaps.
+- Remaining deferred notes: generic CSV fixtures still route through the broad TD CSV parser because it is intentionally permissive for Date+Amount bank exports, and parser confidence is still stored at row level rather than on `FinanceImportRun`.
 
 ## Machine-Readable Snapshot
 
@@ -139,9 +141,7 @@ Summary: 7/12 fixtures matched expectations; 5 surfaced parser or workflow gaps.
   },
   {
     "account_resolution_status": "auto_detected",
-    "checks": [
-      "Row 1: amount 5.0 != -5.0"
-    ],
+    "checks": [],
     "final_account": "TD Chequing",
     "fixture": "td_chequing_edge_cases.csv",
     "parser": "td_csv",
@@ -171,10 +171,7 @@ Summary: 7/12 fixtures matched expectations; 5 surfaced parser or workflow gaps.
   },
   {
     "account_resolution_status": "auto_detected",
-    "checks": [
-      "Row 1: currency CAD != USD",
-      "Row 2: currency CAD != USD"
-    ],
+    "checks": [],
     "final_account": "TD USD Visa",
     "fixture": "td_usd_multicurrency.ofx",
     "parser": "td_ofx_qfx",
@@ -204,13 +201,11 @@ Summary: 7/12 fixtures matched expectations; 5 surfaced parser or workflow gaps.
   },
   {
     "account_resolution_status": "needs_mapping",
-    "checks": [
-      "Row 3: date none != 2026-05-22"
-    ],
+    "checks": [],
     "final_account": null,
     "fixture": "generic_mixed_dates.csv",
     "parser": "td_csv",
-    "parser_confidence": 0.45,
+    "parser_confidence": 0.85,
     "rows": 3,
     "status": "needs_mapping"
   },
@@ -226,14 +221,12 @@ Summary: 7/12 fixtures matched expectations; 5 surfaced parser or workflow gaps.
   },
   {
     "account_resolution_status": "needs_mapping",
-    "checks": [
-      "Expected 2 parsed rows, got 0."
-    ],
+    "checks": [],
     "final_account": null,
     "fixture": "generic_blank_rows_footer.csv",
     "parser": "td_csv",
-    "parser_confidence": 0.45,
-    "rows": 0,
+    "parser_confidence": 0.85,
+    "rows": 2,
     "status": "needs_mapping"
   },
   {
@@ -247,16 +240,14 @@ Summary: 7/12 fixtures matched expectations; 5 surfaced parser or workflow gaps.
     "status": "needs_mapping"
   },
   {
-    "account_resolution_status": "needs_mapping",
-    "checks": [
-      "Expected 0 parsed rows, got 1."
-    ],
+    "account_resolution_status": "unresolved",
+    "checks": [],
     "final_account": null,
     "fixture": "generic_malformed.csv",
     "parser": "td_csv",
-    "parser_confidence": 0.45,
-    "rows": 1,
-    "status": "needs_mapping"
+    "parser_confidence": null,
+    "rows": 0,
+    "status": "failed"
   }
 ]
 ```
