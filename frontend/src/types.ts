@@ -338,6 +338,7 @@ export type AssistantProposal = {
   assistant_message_id: number | null;
   title: string;
   description: string | null;
+  human_preview: string | null;
   proposal_type: string;
   status: string;
   proposed_actions_json: string;

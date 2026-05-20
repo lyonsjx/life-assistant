@@ -3077,6 +3077,13 @@ export function validateAssistantProposal(proposalId: number): Promise<Assistant
   return request<AssistantProposal>(`/assistant/proposals/${proposalId}/validate`, { method: "POST" });
 }
 
+export function patchAssistantProposalParameters(proposalId: number, parameters: Record<string, unknown>): Promise<AssistantProposal> {
+  return request<AssistantProposal>(`/assistant/proposals/${proposalId}/parameters`, {
+    method: "PATCH",
+    body: JSON.stringify({ parameters }),
+  });
+}
+
 export function getAssistantActionLogs(): Promise<AssistantActionLog[]> {
   return request<AssistantActionLog[]>("/assistant/action-logs");
 }
