@@ -86,6 +86,8 @@ import CommandPalette from "./CommandPalette";
 import MobileNavigation from "./MobileNavigation";
 import { InstallPrompt, OfflineBanner, UpdateAvailablePrompt } from "./PwaStatus";
 import { CollapsibleSection, EmptyState, ErrorState, LoadingState, ModuleDisabledState } from "./components/ui";
+import { NextActionCard } from "./components/today/NextActionCard";
+import type { NextAction, NextActionTarget } from "./components/today/nextActionRules";
 import {
   breadcrumbsForPath,
   isModuleRouteEnabled,
@@ -491,6 +493,34 @@ function AppContent() {
     const nextPath = pathForView(nextView, options?.mealsView);
     if (window.location.pathname !== nextPath) {
       window.history.pushState({}, "", nextPath);
+    }
+  }
+
+  function openTodayScrollTarget(scrollTo: string) {
+    const sectionByTarget: Record<string, string> = {
+      "today-daily-check-in": "daily-check-in",
+      "today-action-items": "review-overflow",
+      "today-quick-capture": "quick-capture",
+      "today-daily-closeout": "daily-closeout",
+    };
+    window.setTimeout(() => {
+      window.dispatchEvent(
+        new CustomEvent("lifeAssistant:openTodaySection", {
+          detail: { storageKey: sectionByTarget[scrollTo], id: scrollTo, scrollTo },
+        }),
+      );
+    }, 50);
+  }
+
+  function handleNextActionTarget(target: NextActionTarget, _action: NextAction) {
+    const resolved = typeof target === "string" ? { view: target } : target;
+    if (resolved.view === "meals" && resolved.subview) {
+      navigate("meals", { mealsView: resolved.subview as MealsInitialView });
+    } else {
+      navigate(resolved.view);
+    }
+    if (resolved.view === "today" && resolved.scrollTo) {
+      openTodayScrollTarget(resolved.scrollTo);
     }
   }
 
@@ -1515,6 +1545,12 @@ function AppContent() {
           />
         ) : activeView === "today" ? (
           <>
+            <NextActionCard
+              todayDashboard={todayDashboard}
+              dashboardWeeklyReview={dashboardWeeklyReview}
+              onAction={handleNextActionTarget}
+            />
+
             <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
               <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                 <div>
@@ -1581,23 +1617,6 @@ function AppContent() {
 	              />
 	            ) : null}
 
-
-	            <section className="sticky top-2 z-20 rounded-lg border border-cyan-100 bg-white/95 p-3 shadow-sm backdrop-blur md:hidden">
-              <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                <div>
-                  <p className="font-semibold text-slate-950">{nextTodayBlock?.title ?? "Open space"}</p>
-                  <p className="text-stone-500">next</p>
-                </div>
-                <div>
-                  <p className="font-semibold text-slate-950">{todayFacingReviewItems.length}</p>
-                  <p className="text-stone-500">optional</p>
-                </div>
-                <div>
-                  <p className="font-semibold text-slate-950">{visibleReminderNudges.length}</p>
-                  <p className="text-stone-500">nudges</p>
-                </div>
-              </div>
-            </section>
 
             <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
                 <div className="mb-4 flex items-center justify-between">
@@ -1723,7 +1742,7 @@ function AppContent() {
               </CollapsibleSection>
             ) : null}
 
-            <CollapsibleSection storageKey="daily-check-in" title="Daily Check-In" summary="Optional context for mood, energy, sleep, and focus." defaultOpen={false}>
+            <CollapsibleSection id="today-daily-check-in" storageKey="daily-check-in" title="Daily Check-In" summary="Optional context for mood, energy, sleep, and focus." defaultOpen={false}>
               <form onSubmit={handleDailyCheckInSubmit} className="grid gap-3">
                 <div className="grid gap-3">
                   <div className="grid grid-cols-3 gap-3">
@@ -1839,7 +1858,7 @@ function AppContent() {
 
             </CollapsibleSection>
 
-            <CollapsibleSection storageKey="quick-capture" title="Quick Capture" summary="Drop in a task, note, reminder, or schedule request when you need it." defaultOpen={false}>
+            <CollapsibleSection id="today-quick-capture" storageKey="quick-capture" title="Quick Capture" summary="Drop in a task, note, reminder, or schedule request when you need it." defaultOpen={false}>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div>
                   <p className="text-sm font-semibold text-slate-800">Drop something here without deciding where it belongs yet.</p>
@@ -1925,7 +1944,7 @@ function AppContent() {
 
             </CollapsibleSection>
 
-            <CollapsibleSection storageKey="review-overflow" title="Extra wins and review overflow" summary={todayReviewSummary} defaultOpen={false}>
+            <CollapsibleSection id="today-action-items" storageKey="review-overflow" title="Extra wins and review overflow" summary={todayReviewSummary} defaultOpen={false}>
               <section className="grid gap-6 lg:grid-cols-2">
               <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
                 <div className="mb-4">
@@ -2181,7 +2200,7 @@ function AppContent() {
 
             </CollapsibleSection>
 
-            <CollapsibleSection storageKey="daily-closeout" title="End-of-day closeout" summary={todayDashboard?.daily_closeout?.completed_at ? `Saved ${formatDateTime(todayDashboard.daily_closeout.completed_at)}` : "Optional wrap-up when the day is done"} defaultOpen={false}>
+            <CollapsibleSection id="today-daily-closeout" storageKey="daily-closeout" title="End-of-day closeout" summary={todayDashboard?.daily_closeout?.completed_at ? `Saved ${formatDateTime(todayDashboard.daily_closeout.completed_at)}` : "Optional wrap-up when the day is done"} defaultOpen={false}>
               <form onSubmit={handleDailyCloseoutSubmit} className="grid gap-4">
               <div className="mb-5">
                 <h2 className="text-xl font-semibold">Wrap the day</h2>

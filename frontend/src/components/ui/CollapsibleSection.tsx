@@ -11,6 +11,7 @@ type CollapsibleSectionProps = {
   defaultOpen?: boolean;
   className?: string;
   bodyClassName?: string;
+  id?: string;
 };
 
 function readStoredState(storageKey: string, defaultOpen: boolean) {
@@ -32,6 +33,7 @@ export function CollapsibleSection({
   defaultOpen = false,
   className,
   bodyClassName,
+  id,
 }: CollapsibleSectionProps) {
   const panelId = useId();
   const [isOpen, setIsOpen] = useState(() => readStoredState(storageKey, defaultOpen));
@@ -44,8 +46,23 @@ export function CollapsibleSection({
     }
   }, [isOpen, storageKey]);
 
+  useEffect(() => {
+    function handleOpenSection(event: Event) {
+      const detail = (event as CustomEvent<{ storageKey?: string; id?: string; scrollTo?: string }>).detail;
+      if (!detail || (detail.storageKey !== storageKey && detail.id !== id)) return;
+      setIsOpen(true);
+      window.setTimeout(() => {
+        const target = document.getElementById(detail.scrollTo ?? id ?? panelId);
+        target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 0);
+    }
+
+    window.addEventListener("lifeAssistant:openTodaySection", handleOpenSection);
+    return () => window.removeEventListener("lifeAssistant:openTodaySection", handleOpenSection);
+  }, [id, panelId, storageKey]);
+
   return (
-    <section className={cn("rounded-lg border border-stone-200 bg-white shadow-sm", className)}>
+    <section id={id} className={cn("rounded-lg border border-stone-200 bg-white shadow-sm", className)}>
       <button
         type="button"
         className="flex min-h-14 w-full items-center justify-between gap-3 rounded-lg px-4 py-3 text-left transition hover:bg-stone-50 focus:outline-none focus:ring-2 focus:ring-cyan-200 sm:px-5"

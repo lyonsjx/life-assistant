@@ -21,6 +21,13 @@ else
   echo "Error: backend/.venv missing"
 fi
 echo
+echo "== Frontend checks =="
+if [ -d "$ROOT_DIR/frontend/node_modules" ]; then
+  (cd "$ROOT_DIR/frontend" && npm run test:routes && npm run test:states && npm run test:forms && npm run test:next-action)
+else
+  echo "Warning: frontend/node_modules missing; skipping frontend checks"
+fi
+echo
 echo "== Frontend build =="
 if [ -d "$ROOT_DIR/frontend/node_modules" ]; then
   (cd "$ROOT_DIR/frontend" && npm run build)
