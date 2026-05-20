@@ -520,24 +520,31 @@ export default function RemindersSection() {
               <FormField id="reminder-description" label="Description" optional>
                 <textarea id="reminder-description" className="min-h-20 rounded-md border border-stone-300 px-3 py-2" placeholder="Example: Bring the bins back in after pickup" value={reminderForm.description ?? ""} onChange={(event) => setReminderForm((current) => ({ ...current, description: event.target.value }))} />
               </FormField>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <FormField id="reminder-source-module" label="Source module" helperText="Use core for manual reminders. Modules set this automatically when they create reminders.">
-                  <input id="reminder-source-module" aria-describedby={fieldDescribedBy("reminder-source-module", "Use core for manual reminders. Modules set this automatically when they create reminders.")} className="rounded-md border border-stone-300 px-3 py-2" placeholder="core" value={reminderForm.source_module} onChange={(event) => setReminderForm((current) => ({ ...current, source_module: event.target.value }))} />
-                </FormField>
-                <FormField id="reminder-priority" label="Priority">
-                  <select id="reminder-priority" className="rounded-md border border-stone-300 px-3 py-2" value={reminderForm.priority} onChange={(event) => setReminderForm((current) => ({ ...current, priority: event.target.value }))}>
-                    <option value="low">Low</option>
-                    <option value="medium">Medium</option>
-                    <option value="high">High</option>
-                  </select>
-                </FormField>
-              </div>
+              <FormField id="reminder-priority" label="Priority">
+                <select id="reminder-priority" className="rounded-md border border-stone-300 px-3 py-2" value={reminderForm.priority} onChange={(event) => setReminderForm((current) => ({ ...current, priority: event.target.value }))}>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                </select>
+              </FormField>
               <FormField id="reminder-trigger" label="Show me at" helperText="When the reminder should appear in the app.">
                 <input id="reminder-trigger" aria-describedby={fieldDescribedBy("reminder-trigger", "When the reminder should appear in the app.")} className="rounded-md border border-stone-300 px-3 py-2" type="datetime-local" value={reminderForm.trigger_at ?? ""} onChange={(event) => setReminderForm((current) => ({ ...current, trigger_at: event.target.value }))} />
               </FormField>
               <FormField id="reminder-due" label="Preferably done by" optional helperText="After this time, the reminder waits in the earlier list until completed or dismissed.">
                 <input id="reminder-due" aria-describedby={fieldDescribedBy("reminder-due", "After this time, the reminder waits in the earlier list until completed or dismissed.")} className="rounded-md border border-stone-300 px-3 py-2" type="datetime-local" value={reminderForm.due_at ?? ""} onChange={(event) => setReminderForm((current) => ({ ...current, due_at: event.target.value }))} />
               </FormField>
+              <details className="rounded-md border border-stone-200 bg-stone-50 px-3 py-2">
+                <summary className="cursor-pointer text-sm font-semibold text-slate-800">Advanced options</summary>
+                <p className="mt-1 text-xs text-stone-500">Manual reminders can usually keep these defaults.</p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <FormField id="reminder-source-module" label="Source module" helperText="Use core for manual reminders. Modules set this automatically when they create reminders.">
+                    <input id="reminder-source-module" aria-describedby={fieldDescribedBy("reminder-source-module", "Use core for manual reminders. Modules set this automatically when they create reminders.")} className="rounded-md border border-stone-300 px-3 py-2" placeholder="core" value={reminderForm.source_module} onChange={(event) => setReminderForm((current) => ({ ...current, source_module: event.target.value }))} />
+                  </FormField>
+                  <FormField id="reminder-category" label="Category" optional helperText="Leave as general unless this reminder belongs to a specific routine.">
+                    <input id="reminder-category" aria-describedby={fieldDescribedBy("reminder-category", "Leave as general unless this reminder belongs to a specific routine.")} className="rounded-md border border-stone-300 px-3 py-2" placeholder="general" value={reminderForm.category ?? ""} onChange={(event) => setReminderForm((current) => ({ ...current, category: event.target.value }))} />
+                  </FormField>
+                </div>
+              </details>
               <button type="submit" className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white">
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 Add nudge

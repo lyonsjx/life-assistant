@@ -738,6 +738,7 @@ function CalendarImportSummaries({ calendars }: { calendars: GooglePlannerImport
             {calendar.access_role ? ` - ${calendar.access_role}` : ""}
             {calendar.hidden ? " - hidden" : ""}
           </p>
+          {calendar.skipped ? <CalendarSkippedReasonSummary calendar={calendar} /> : null}
           {calendar.errors.length ? (
             <details className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-950">
               <summary className="cursor-pointer font-semibold">
@@ -749,6 +750,46 @@ function CalendarImportSummaries({ calendars }: { calendars: GooglePlannerImport
         </div>
       ))}
     </div>
+  );
+}
+
+function CalendarSkippedReasonSummary({ calendar }: { calendar: GooglePlannerImportResult["calendars"][number] }) {
+  const filtered = calendar.filtered ?? 0;
+  const otherSkipped = Math.max(0, calendar.skipped - filtered);
+  const groups = [
+    ...(filtered
+      ? [
+          {
+            reason: "current import filters hide them",
+            count: filtered,
+            detail: "These events matched a calendar filter or did not match the required title filter.",
+          },
+        ]
+      : []),
+    ...(otherSkipped
+      ? [
+          {
+            reason: "they were not importable busy updates",
+            count: otherSkipped,
+            detail: "These were unchanged, transparent, cancelled, or otherwise skipped by the Google busy-cache refresh.",
+          },
+        ]
+      : []),
+  ];
+  if (!groups.length) return null;
+  return (
+    <details className="mt-2 rounded-md border border-stone-200 bg-white px-3 py-2 text-sm text-slate-800">
+      <summary className="cursor-pointer font-semibold">
+        {calendar.skipped} event{calendar.skipped === 1 ? "" : "s"} skipped — {groups.map((group) => `${group.count} because ${group.reason}`).join("; ")}
+      </summary>
+      <div className="mt-2 grid gap-2">
+        {groups.map((group) => (
+          <div key={group.reason} className="rounded border border-stone-200 bg-stone-50 px-2 py-1 text-xs leading-5">
+            <span className="font-semibold">{group.count} skipped:</span> {group.detail}
+          </div>
+        ))}
+      </div>
+    </details>
   );
 }
 

@@ -121,8 +121,11 @@ const tabGroups: { label: string; keys: SettingsView[] }[] = [
   { label: "Setup", keys: ["dashboard", "onboarding", "profile", "modules"] },
   { label: "Planning", keys: ["planner", "anchors", "energy", "load", "calendar", "reminders"] },
   { label: "Life modules", keys: ["finance", "meals", "housework", "fitness", "assistant"] },
-  { label: "Safety and system", keys: ["security", "backups", "privacy", "system", "flags"] },
+  { label: "Safety and recovery", keys: ["backups"] },
 ];
+
+const advancedSettingsStorageKey = "lifeAssistant.settings.showAdvanced";
+const advancedSettingsKeys: SettingsView[] = ["security", "privacy", "system", "flags"];
 
 const tabLabelByKey = new Map(tabs.map((tab) => [tab.key, tab.label]));
 
@@ -157,6 +160,10 @@ function timeValue(value: string) {
 export default function SettingsSection({ onModulesChange, openSystem, openCalendar, initialTab = "dashboard" }: Props) {
   const { confirm, confirmationDialog } = useConfirmDialog();
   const [activeTab, setActiveTab] = useState<SettingsView>(initialTab);
+  const [showAdvancedSettings, setShowAdvancedSettings] = useState(() => {
+    if (advancedSettingsKeys.includes(initialTab)) return true;
+    return window.localStorage.getItem(advancedSettingsStorageKey) === "open";
+  });
   const [setup, setSetup] = useState<SetupStatusSummary | null>(null);
   const [onboarding, setOnboarding] = useState<OnboardingPayload | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -183,10 +190,24 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
 
   useEffect(() => {
     setActiveTab(initialTab);
+    if (advancedSettingsKeys.includes(initialTab)) {
+      setShowAdvancedSettings(true);
+    }
   }, [initialTab]);
   const [error, setError] = useState<string | null>(null);
 
   const currentStep = useMemo(() => onboarding?.steps.find((step) => step.step_key === onboarding.state.current_step) ?? onboarding?.steps.find((step) => step.status === "pending") ?? null, [onboarding]);
+
+  function toggleAdvancedSettings() {
+    setShowAdvancedSettings((current) => {
+      const next = !current;
+      window.localStorage.setItem(advancedSettingsStorageKey, next ? "open" : "closed");
+      if (!next && advancedSettingsKeys.includes(activeTab)) {
+        setActiveTab("dashboard");
+      }
+      return next;
+    });
+  }
 
   async function loadSettings() {
     setIsLoading(true);
@@ -449,6 +470,40 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
               </div>
             </div>
           ))}
+          <div className="rounded-lg border border-stone-200 bg-white p-3">
+            <button
+              type="button"
+              className="flex min-h-10 w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm font-semibold text-slate-800 ring-1 ring-stone-200 transition hover:ring-cyan-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-700"
+              aria-expanded={showAdvancedSettings}
+              aria-controls="settings-advanced-tabs"
+              onClick={toggleAdvancedSettings}
+            >
+              <span>
+                Show advanced settings
+                <span className="mt-1 block text-xs font-normal text-stone-500">
+                  Security, privacy exports, system diagnostics, and feature flags.
+                </span>
+              </span>
+              <span aria-hidden="true">{showAdvancedSettings ? "Hide" : "Show"}</span>
+            </button>
+            {showAdvancedSettings ? (
+              <div id="settings-advanced-tabs" className="mt-3 rounded-md bg-stone-50 p-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">Advanced</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {advancedSettingsKeys.map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`rounded-md px-3 py-2 text-sm font-semibold transition ${activeTab === key ? "bg-cyan-800 text-white" : "bg-white text-slate-700 ring-1 ring-stone-200 hover:ring-cyan-700"}`}
+                      onClick={() => setActiveTab(key)}
+                    >
+                      {tabLabelByKey.get(key) ?? key}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
         </nav>
       </PageHeader>
 
