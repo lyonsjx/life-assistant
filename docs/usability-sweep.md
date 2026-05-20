@@ -948,3 +948,24 @@ Changes applied:
 
 Validation:
 - `.venv/bin/pytest tests/test_scheduling.py -q` from `backend/`
+
+## Follow-Up Sweep Notes - Small Friction Fixes
+
+Changes applied:
+- Fixed: Settings now keeps technical/admin tabs behind a persisted `Show advanced settings` toggle, while Profile, Modules, Calendar, Reminders, and other primary settings stay visible.
+- Fixed: Reminder creation keeps `source_module` and `category` in a default-collapsed `Advanced options` area so casual nudges stay simple.
+- Fixed: Calendar Settings per-calendar busy-cache summaries now group skipped event reasons instead of leaving skipped counts unexplained.
+
+Validation:
+- `npm run build`, `npm run test:routes`, `npm run test:states`, `npm run test:forms`, and `npm run test:smoke` from `frontend/`
+
+## Mobile follow-up 2026-05-20
+
+Changes applied:
+- Added local-only demo finance review rows so the mobile finance row-review flow can be verified without real statements.
+- Added a local-only demo planned workout so the mobile fitness workout flow can be verified from a fresh database.
+- Collapsed secondary Planner toolbar actions into the existing more menu on mobile; the visible mobile toolbar now keeps Today, Day/Week, New, and More within reach.
+
+Validation:
+- `.venv/bin/pytest -q tests/test_finance_imports.py tests/test_fitness.py` from `backend/`
+- `npm run build`, `npm run test:planner`, and `npm run test:smoke` from `frontend/`

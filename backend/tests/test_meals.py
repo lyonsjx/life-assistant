@@ -2,20 +2,26 @@ from __future__ import annotations
 
 import socket
 from collections.abc import Generator
-from datetime import date, time
+from datetime import date, time, timedelta
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
+from app.meals.article_recipe_parser import parse_article_recipe
 from app.meals.robots_checker import RobotsResult, block_private_target, normalize_source_url
-from app.meals.recipe_discovery import sitemap_is_likely_recipe_catalog
+from app.meals.recipe_discovery import is_obvious_non_recipe_url, sitemap_is_likely_recipe_catalog
+from app.meals.recipe_dedupe import find_likely_duplicate_recipe, normalize_title, record_possible_duplicate_recipe
+from app.meals.importer import fetch_url
 from app.meals.sitemap_parser import parse_sitemap_xml
 from app.meals.seed import seed_default_meals_data
+from app.meals.normalization import format_grocery_quantity, parse_ingredient_line, round_grocery_quantity
+from app.models import Recipe, RecipePossibleDuplicate
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -42,6 +48,70 @@ def client() -> Generator[TestClient, None, None]:
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def db_session() -> Generator[Session, None, None]:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        yield session
+
+
+def add_test_recipe(session: Session, title: str, *, source_url: str | None = None, source_domain: str | None = None) -> Recipe:
+    recipe = Recipe(title=title, servings=4, source_type="manual", source_url=source_url, canonical_url=source_url, source_domain=source_domain, active=True)
+    session.add(recipe)
+    session.commit()
+    session.refresh(recipe)
+    return recipe
+
+
+def test_recipe_title_normalization_strips_boilerplate_brand_and_entities() -> None:
+    assert normalize_title("Best Ever Banana &amp; Walnut Bread - Test Kitchen") == "banana walnut bread"
+    assert normalize_title("Recipe for Easy Pasta | Weeknight Site") == "pasta"
+    assert normalize_title("How to Make Classic Tomato Soup — Recipe Name") == "tomato soup"
+
+
+def test_find_likely_duplicate_recipe_returns_high_confidence_duplicate(db_session: Session) -> None:
+    existing = add_test_recipe(db_session, "Banana Bread")
+
+    match = find_likely_duplicate_recipe(db_session, title="Best Ever Banana &amp; Bread")
+
+    assert match is not None
+    recipe, score = match
+    assert recipe.id == existing.id
+    assert score >= 0.85
+
+
+def test_possible_duplicate_record_created_for_medium_similarity(db_session: Session) -> None:
+    existing = add_test_recipe(db_session, "Banana Chocolate Bread")
+    candidate = add_test_recipe(db_session, "Banana Chocolate Chip Bread")
+
+    possible = record_possible_duplicate_recipe(db_session, candidate)
+    db_session.commit()
+
+    assert possible is not None
+    assert possible.recipe_id == existing.id
+    assert possible.candidate_recipe_id == candidate.id
+    assert 0.7 <= possible.similarity_score < 0.85
+    stored = db_session.exec(select(RecipePossibleDuplicate)).all()
+    assert len(stored) == 1
+
+
+def test_below_threshold_recipe_title_does_not_create_possible_duplicate(db_session: Session) -> None:
+    add_test_recipe(db_session, "Banana Bread")
+    candidate = add_test_recipe(db_session, "Tomato Soup")
+
+    possible = record_possible_duplicate_recipe(db_session, candidate)
+    match = find_likely_duplicate_recipe(db_session, title="Carrot Cake")
+
+    assert possible is None
+    assert match is None
+    assert db_session.exec(select(RecipePossibleDuplicate)).all() == []
 
 
 def test_create_recipe(client: TestClient) -> None:
@@ -103,6 +173,178 @@ def test_import_recipe_from_mocked_json_ld(client: TestClient, monkeypatch: pyte
     assert recipe["image_url"] == "https://example.com/quinoa.jpg"
 
 
+def test_import_recipe_chooses_json_ld_matching_source_url(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = (FIXTURES / "recipe_multiple_jsonld_page.html").read_text()
+
+    def fake_fetch(url: str) -> tuple[str, str]:
+        return html, "https://example.com/recipes/pan-seared-thick-cut-bone-in-pork-chops"
+
+    monkeypatch.setattr("app.meals.importer.fetch_url", fake_fetch)
+    response = client.post("/meals/imports/url", json={"source_url": "https://example.com/recipes/pan-seared-thick-cut-bone-in-pork-chops"})
+    import_run = response.json()
+    recipe = client.get(f"/meals/recipes/{import_run['recipe_id']}").json()["recipe"]
+
+    assert response.status_code == 201
+    assert import_run["status"] == "imported"
+    assert recipe["title"] == "Pan-Seared Pork Chops"
+
+
+def test_import_recipe_rejects_mismatched_json_ld_candidate(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = (FIXTURES / "recipe_mismatched_jsonld_page.html").read_text()
+
+    monkeypatch.setattr("app.meals.importer.fetch_url", lambda url: (html, "https://example.com/recipes/pan-seared-thick-cut-bone-in-pork-chops"))
+    response = client.post("/meals/imports/url", json={"source_url": "https://example.com/recipes/pan-seared-thick-cut-bone-in-pork-chops"})
+    import_run = response.json()
+
+    assert response.status_code == 201
+    assert import_run["status"] == "failed"
+    assert import_run["recipe_id"] is None
+    assert "No schema.org Recipe JSON-LD" in import_run["error_message"]
+
+
+def test_import_recipe_splits_numbered_instruction_blob(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = (FIXTURES / "recipe_numbered_instruction_blob.html").read_text()
+
+    monkeypatch.setattr("app.meals.importer.fetch_url", lambda url: (html, url))
+    import_run = client.post("/meals/imports/url", json={"source_url": "https://example.com/recipes/one-pan-chicken"}).json()
+    detail = client.get(f"/meals/recipes/{import_run['recipe_id']}").json()
+
+    assert import_run["status"] == "imported"
+    assert [instruction["instruction_text"] for instruction in detail["instructions"]] == [
+        "Preheat the oven to 400°.",
+        "Toss chicken with spices.",
+        "Bake 30-40 minutes.",
+        "Serve warm.",
+    ]
+
+
+def test_import_recipe_from_microdata_fallback(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = (FIXTURES / "recipe_microdata_page.html").read_text()
+
+    monkeypatch.setattr("app.meals.importer.fetch_url", lambda url: (html, url))
+    import_run = client.post("/meals/imports/url", json={"source_url": "https://example.com/recipes/chocolate-puddle-cakes"}).json()
+    detail = client.get(f"/meals/recipes/{import_run['recipe_id']}").json()
+
+    assert import_run["status"] == "imported"
+    assert detail["recipe"]["title"] == "Chocolate Puddle Cakes"
+    assert [ingredient["ingredient_name"] for ingredient in detail["ingredients"]] == ["egg yolk", "sugar"]
+    assert [instruction["instruction_text"] for instruction in detail["instructions"]] == ["Whisk the egg yolk and sugar.", "Bake until the cakes puff."]
+
+
+def test_article_recipe_parser_extracts_substack_style_sections() -> None:
+    html = (FIXTURES / "recipe_article_substack.html").read_text()
+
+    parsed = parse_article_recipe(html, "https://example.substack.com/p/weeknight-chickpea-stew")
+
+    assert parsed is not None
+    assert parsed.title == "Weeknight Chickpea Stew"
+    assert parsed.confidence >= 0.8
+    assert parsed.ingredients == [
+        "2 tbsp olive oil",
+        "1 yellow onion, diced",
+        "2 cloves garlic, minced",
+        "1 can chickpeas, drained",
+        "1 cup crushed tomatoes",
+    ]
+    assert parsed.instructions == [
+        "Warm the olive oil in a pot over medium heat.",
+        "Add onion and garlic and cook until soft.",
+        "Stir in chickpeas and tomatoes, then simmer for 20 minutes.",
+    ]
+
+
+def test_article_recipe_parser_handles_blog_paragraph_shapes() -> None:
+    html = (FIXTURES / "recipe_article_blog.html").read_text()
+
+    parsed = parse_article_recipe(html, "https://example.com/orange-yogurt-cake")
+
+    assert parsed is not None
+    assert parsed.confidence >= 0.8
+    assert parsed.ingredients == ["1 1/2 cups all-purpose flour", "1 tsp baking powder", "1 cup plain yogurt"]
+    assert parsed.instructions == ["Heat oven to 350 degrees.", "Whisk the dry ingredients.", "Fold in yogurt and bake until golden."]
+
+
+def test_import_recipe_from_article_heuristic_fallback(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = (FIXTURES / "recipe_article_substack.html").read_text()
+
+    monkeypatch.setattr("app.meals.importer.fetch_url", lambda url: (html, url))
+    response = client.post("/meals/imports/url", json={"source_url": "https://example.substack.com/p/weeknight-chickpea-stew"})
+    import_run = response.json()
+    detail = client.get(f"/meals/recipes/{import_run['recipe_id']}").json()
+
+    assert response.status_code == 201
+    assert import_run["status"] == "imported"
+    assert import_run["parser_name"] == "article_heuristic"
+    assert import_run["raw_metadata_json"]
+    assert detail["recipe"]["title"] == "Weeknight Chickpea Stew"
+    assert [ingredient["ingredient_name"] for ingredient in detail["ingredients"]][:2] == ["olive oil", "yellow onion, diced"]
+    assert len(detail["instructions"]) == 3
+
+
+def test_imported_ingredient_parser_handles_real_world_fractions_and_units() -> None:
+    flour = parse_ingredient_line("½ cups plus 1 Tbsp. (200 g) all-purpose flour")
+    salt = parse_ingredient_line("¼ tsp. (4 g) Diamond Crystal or ¾ tsp. (4 g) Morton kosher salt")
+    cumin = parse_ingredient_line("1/2 tablespoons (9g) whole cumin seeds")
+    chicken = parse_ingredient_line("1 chicken, 3 1/2 to 4 pounds")
+    broth = parse_ingredient_line("1 quart low-sodium chicken broth, divided")
+    sugar = parse_ingredient_line("1 to 2 tablespoons granulated sugar")
+
+    assert flour.quantity == 0.5
+    assert flour.unit == "cup"
+    assert flour.normalized_name == "all-purpose flour"
+    assert salt.quantity == 0.25
+    assert salt.unit == "tsp"
+    assert salt.normalized_name == "kosher salt"
+    assert cumin.quantity == 0.5
+    assert cumin.unit == "tbsp"
+    assert cumin.normalized_name == "whole cumin seed"
+    assert chicken.quantity == 1
+    assert chicken.unit is None
+    assert chicken.normalized_name == "chicken"
+    assert broth.quantity == 1
+    assert broth.unit == "quart"
+    assert broth.normalized_name == "low-sodium chicken broth divided"
+    assert sugar.quantity == 1
+    assert sugar.unit == "tbsp"
+    assert sugar.normalized_name == "granulated sugar"
+
+
+@pytest.mark.parametrize(
+    ("quantity", "unit", "normalized_name", "expected"),
+    [
+        (3.22222, None, "large egg", 4),
+        (0.111111, "tsp", "baking powder", 0.125),
+        (0.0277778, "tsp", "ground nutmeg", 0.125),
+        (0.0740741, "cup", "light brown sugar", 0.25),
+        (3.22222, "lb", "chicken", 3.25),
+        (37.5, "g", "ground almonds", 40),
+        (1.5, "tbsp", "oil", 1.5),
+        (None, "cup", "anything", None),
+    ],
+)
+def test_round_grocery_quantity_uses_human_shopping_units(
+    quantity: float | None,
+    unit: str | None,
+    normalized_name: str,
+    expected: float | None,
+) -> None:
+    assert round_grocery_quantity(quantity, unit, normalized_name) == expected
+
+
+@pytest.mark.parametrize(
+    ("quantity", "expected"),
+    [
+        (0.25, "¼"),
+        (1.5, "1 ½"),
+        (3, "3"),
+        (0.125, "⅛"),
+        (None, ""),
+    ],
+)
+def test_format_grocery_quantity_uses_common_fractions(quantity: float | None, expected: str) -> None:
+    assert format_grocery_quantity(quantity) == expected
+
+
 def test_failed_url_import_is_recorded(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     def fake_fetch(url: str) -> tuple[str, str]:
         raise RuntimeError("restricted")
@@ -118,6 +360,19 @@ def test_failed_url_import_is_recorded(client: TestClient, monkeypatch: pytest.M
 
     review_items = client.get("/core/review", params={"source_module": "meals"}).json()
     assert any(item["source_object_id"] == run["id"] and "Recipe import failed" in item["title"] for item in review_items)
+
+
+def test_fetch_url_reports_blocked_sites_honestly(monkeypatch: pytest.MonkeyPatch) -> None:
+    request = httpx.Request("GET", "https://example.com/recipe")
+
+    monkeypatch.setattr("app.meals.importer.block_private_target", lambda url: None)
+    monkeypatch.setattr("app.meals.importer.httpx.get", lambda *args, **kwargs: httpx.Response(403, request=request))
+
+    with pytest.raises(RuntimeError) as exc:
+        fetch_url("https://example.com/recipe")
+
+    assert "example.com refused automated access (HTTP 403)" in str(exc.value)
+    assert "Some sites actively block scrapers" in str(exc.value)
 
 
 def test_generate_meal_plan_from_favorite_recipes(client: TestClient) -> None:
@@ -169,6 +424,82 @@ def test_generate_grocery_list_from_meal_plan_and_combine_same_units(client: Tes
     assert rice_items[0]["quantity"] == 3
 
 
+def test_grocery_list_normalizes_unit_aliases_before_aggregating(client: TestClient) -> None:
+    sugar_a = create_recipe_with_ingredient(
+        client,
+        "Sugar A",
+        {"ingredient_name": "dark brown sugar", "normalized_ingredient_name": "dark brown sugar", "quantity": 1, "unit": "cup", "grocery_category": "Pantry"},
+    )
+    sugar_b = create_recipe_with_ingredient(
+        client,
+        "Sugar B",
+        {"ingredient_name": "dark brown sugar", "normalized_ingredient_name": "dark brown sugar", "quantity": 2, "unit": "cups", "grocery_category": "Pantry"},
+    )
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Sugar week"}).json()
+    client.post(f"/meals/plans/{plan['id']}/entries", json={"meal_plan_id": plan["id"], "recipe_id": sugar_a, "date": date.today().isoformat(), "meal_slot": "dinner"})
+    client.post(f"/meals/plans/{plan['id']}/entries", json={"meal_plan_id": plan["id"], "recipe_id": sugar_b, "date": date.today().isoformat(), "meal_slot": "lunch"})
+
+    grocery = client.post("/meals/grocery-lists/generate", json={"meal_plan_id": plan["id"]})
+    detail = client.get(f"/meals/grocery-lists/{grocery.json()['id']}").json()
+    sugar_items = [item for item in detail["items"] if item["normalized_ingredient_name"] == "dark brown sugar"]
+
+    assert len(sugar_items) == 1
+    assert sugar_items[0]["quantity"] == 3
+    assert sugar_items[0]["unit"] == "cup"
+
+
+def test_fractional_servings_generate_sensible_grocery_quantities(client: TestClient) -> None:
+    recipe = client.post("/meals/recipes", json={"title": "Scaled audit recipe", "servings": 4, "favorite": True}).json()
+    ingredients = [
+        {"ingredient_name": "large egg", "normalized_ingredient_name": "large egg", "quantity": 4.296293333333333, "unit": None, "grocery_category": "Dairy & Eggs"},
+        {"ingredient_name": "baking powder", "normalized_ingredient_name": "baking powder", "quantity": 0.148148, "unit": "tsp", "grocery_category": "Pantry"},
+        {"ingredient_name": "ground nutmeg", "normalized_ingredient_name": "ground nutmeg", "quantity": 0.03703706666666667, "unit": "tsp", "grocery_category": "Spices & Seasonings"},
+        {"ingredient_name": "light brown sugar", "normalized_ingredient_name": "light brown sugar", "quantity": 0.09876546666666667, "unit": "cup", "grocery_category": "Pantry"},
+        {"ingredient_name": "chicken", "normalized_ingredient_name": "chicken", "quantity": 4.296293333333333, "unit": "lb", "grocery_category": "Meat & Seafood"},
+        {"ingredient_name": "ground almonds", "normalized_ingredient_name": "ground almonds", "quantity": 50, "unit": "g", "grocery_category": "Pantry"},
+    ]
+    for ingredient in ingredients:
+        response = client.post(f"/meals/recipes/{recipe['id']}/ingredients", json={"recipe_id": recipe["id"], **ingredient})
+        assert response.status_code == 201
+
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Scaled grocery week"}).json()
+    entry = client.post(
+        f"/meals/plans/{plan['id']}/entries",
+        json={
+            "meal_plan_id": plan["id"],
+            "recipe_id": recipe["id"],
+            "date": date.today().isoformat(),
+            "meal_slot": "dinner",
+            "servings_planned": 3,
+        },
+    )
+    assert entry.status_code == 201
+
+    grocery = client.post("/meals/grocery-lists/generate", json={"meal_plan_id": plan["id"]}).json()
+    detail = client.get(f"/meals/grocery-lists/{grocery['id']}").json()
+    by_name = {item["normalized_ingredient_name"]: item for item in detail["items"]}
+
+    assert by_name["large egg"]["quantity"] == 4
+    assert by_name["baking powder"]["quantity"] == 0.125
+    assert by_name["ground nutmeg"]["quantity"] == 0.125
+    assert by_name["light brown sugar"]["quantity"] == 0.25
+    assert by_name["chicken"]["quantity"] == 3.25
+    assert by_name["ground almonds"]["quantity"] == 40
+    assert all(format_grocery_quantity(item["quantity"]) for item in detail["items"])
+
+    text = client.post(f"/meals/grocery-lists/{grocery['id']}/copy-text").json()["text"]
+    assert "4 large egg" in text
+    assert "⅛ tsp baking powder" in text
+    assert "⅛ tsp ground nutmeg" in text
+    assert "¼ cup light brown sugar" in text
+    assert "3 ¼ lb chicken" in text
+    assert "40 g ground almonds" in text
+    assert "3.22222" not in text
+    assert "0.111111" not in text
+    assert "0.0277778" not in text
+    assert "0.0740741" not in text
+
+
 def test_grocery_list_preserves_separate_items_when_units_differ(client: TestClient) -> None:
     chicken_lb = create_recipe_with_ingredient(
         client,
@@ -212,6 +543,53 @@ def test_pantry_item_matching(client: TestClient) -> None:
     assert detail["items"][0]["already_in_pantry"] is True
 
 
+def test_pantry_item_matching_uses_normalized_substrings_across_units(client: TestClient) -> None:
+    salt_recipe = create_recipe_with_ingredient(
+        client,
+        "Salted dinner",
+        {
+            "ingredient_name": "kosher salt or fine sea salt",
+            "normalized_ingredient_name": "kosher salt or fine sea salt",
+            "quantity": 1,
+            "unit": "tsp",
+            "grocery_category": "Pantry",
+        },
+    )
+    pantry = client.post(
+        "/meals/pantry",
+        json={"name": "Kosher salt", "quantity": 200, "unit": "g", "grocery_category": "Pantry", "active": True},
+    )
+    assert pantry.status_code == 201
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Salt week"}).json()
+    client.post(f"/meals/plans/{plan['id']}/entries", json={"meal_plan_id": plan["id"], "recipe_id": salt_recipe, "date": date.today().isoformat(), "meal_slot": "dinner"})
+
+    grocery = client.post("/meals/grocery-lists/generate", json={"meal_plan_id": plan["id"]}).json()
+    detail = client.get(f"/meals/grocery-lists/{grocery['id']}").json()
+
+    assert detail["items"][0]["already_in_pantry"] is True
+
+
+def test_grocery_text_export_includes_source_recipe_names(client: TestClient) -> None:
+    chili = create_recipe_with_ingredient(
+        client,
+        "Chili",
+        {"ingredient_name": "kidney beans", "normalized_ingredient_name": "kidney beans", "quantity": 1, "unit": "can", "grocery_category": "Pantry"},
+    )
+    pasta = create_recipe_with_ingredient(
+        client,
+        "Pasta Bake",
+        {"ingredient_name": "kidney beans", "normalized_ingredient_name": "kidney beans", "quantity": 1, "unit": "can", "grocery_category": "Pantry"},
+    )
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Source week"}).json()
+    client.post(f"/meals/plans/{plan['id']}/entries", json={"meal_plan_id": plan["id"], "recipe_id": chili, "date": date.today().isoformat(), "meal_slot": "dinner"})
+    client.post(f"/meals/plans/{plan['id']}/entries", json={"meal_plan_id": plan["id"], "recipe_id": pasta, "date": date.today().isoformat(), "meal_slot": "lunch"})
+    grocery = client.post("/meals/grocery-lists/generate", json={"meal_plan_id": plan["id"]}).json()
+
+    text = client.post(f"/meals/grocery-lists/{grocery['id']}/copy-text").json()["text"]
+
+    assert "kidney beans (for Chili, Pasta Bake)" in text
+
+
 def test_shopping_trip_creates_schedule_request(client: TestClient) -> None:
     plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Shopping week"}).json()
     grocery = client.post(
@@ -247,6 +625,53 @@ def test_shopping_trip_creates_schedule_request(client: TestClient) -> None:
     assert any(request["id"] == trip.json()["schedule_request_id"] and request["source_object_type"] == "ShoppingTrip" for request in requests)
 
 
+def test_grocery_list_completion_completes_associated_shopping_trip(client: TestClient) -> None:
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Complete shopping week"}).json()
+    grocery = client.post("/meals/grocery-lists/generate", json={"meal_plan_id": plan["id"]}).json()
+    trip = client.post(
+        "/meals/shopping-trips",
+        json={
+            "grocery_list_id": grocery["id"],
+            "planned_date": date.today().isoformat(),
+            "planned_start_time": "15:00",
+            "planned_end_time": "16:00",
+        },
+    ).json()
+
+    response = client.post(f"/meals/grocery-lists/{grocery['id']}/mark-completed")
+    trips = client.get("/meals/shopping-trips").json()
+    updated_trip = next(item for item in trips if item["id"] == trip["id"])
+    audit = client.get("/core/audit-log", params={"module": "meals"}).json()
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "completed"
+    assert updated_trip["status"] == "completed"
+    assert updated_trip["completed_at"] is not None
+    assert any(entry["action"] == "complete_shopping_trip_from_grocery_list" and entry["object_id"] == trip["id"] for entry in audit)
+
+
+def test_shopping_trip_create_planner_block_places_time_block(client: TestClient) -> None:
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Shopping block week"}).json()
+    grocery = client.post("/meals/grocery-lists/generate", json={"meal_plan_id": plan["id"]}).json()
+    trip = client.post(
+        "/meals/shopping-trips",
+        json={
+            "grocery_list_id": grocery["id"],
+            "planned_date": date.today().isoformat(),
+            "planned_start_time": "15:00",
+            "planned_end_time": "16:00",
+        },
+    ).json()
+
+    block = client.post(f"/meals/shopping-trips/{trip['id']}/create-planner-block")
+    updated = client.get("/meals/shopping-trips").json()[0]
+
+    assert block.status_code == 200
+    assert block.json()["title"] == "Grocery Shopping"
+    assert block.json()["category"] == "meals"
+    assert updated["planner_time_block_id"] == block.json()["id"]
+
+
 def test_meal_prep_creates_schedule_request(client: TestClient) -> None:
     meal_plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Prep week"}).json()
     meal_prep = client.post(
@@ -263,6 +688,28 @@ def test_meal_prep_creates_schedule_request(client: TestClient) -> None:
     assert meal_prep.status_code == 201
     assert meal_prep.json()["schedule_request_id"] is not None
     assert meal_prep.json()["planner_time_block_id"] is None
+
+
+def test_meal_prep_create_planner_block_places_time_block(client: TestClient) -> None:
+    meal_plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Prep block week"}).json()
+    meal_prep = client.post(
+        "/meals/meal-prep",
+        json={
+            "meal_plan_id": meal_plan["id"],
+            "planned_date": date.today().isoformat(),
+            "planned_start_time": "16:30",
+            "planned_end_time": "18:00",
+            "recipes_to_prep": "[]",
+        },
+    ).json()
+
+    block = client.post(f"/meals/meal-prep/{meal_prep['id']}/create-planner-block")
+    updated = client.get("/meals/meal-prep").json()[0]
+
+    assert block.status_code == 200
+    assert block.json()["title"] == "Meal Prep"
+    assert block.json()["category"] == "meals"
+    assert updated["planner_time_block_id"] == block.json()["id"]
 
 
 def test_meals_dashboard_returns_active_week_data(client: TestClient) -> None:
@@ -376,6 +823,20 @@ def test_post_sitemap_is_treated_as_recipe_catalog() -> None:
     assert not sitemap_is_likely_recipe_catalog("https://example.com/page-sitemap.xml")
 
 
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://www.eatingwell.com/low-carb-weight-loss-dinner-recipes-11978491", True),
+        ("https://www.eatingwell.com/best-quick-dinner-recipes-11972852", True),
+        ("https://www.eatingwell.com/recipes/", True),
+        ("https://www.eatingwell.com/recipe/255849/spicy-lentil-stew/", False),
+        ("https://www.bbcgoodfood.com/recipes/easy-chicken-curry", False),
+    ],
+)
+def test_obvious_non_recipe_filter_handles_aggregate_and_real_recipe_urls(url: str, expected: bool) -> None:
+    assert is_obvious_non_recipe_url(url) is expected
+
+
 def test_site_import_respects_robots_disallow(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     run = client.post("/meals/site-imports", json={"source_url": "https://example.com/recipes", "crawl_delay_seconds": 0}).json()
 
@@ -417,6 +878,15 @@ def test_sitemap_discovers_recipe_candidates(client: TestClient, monkeypatch: py
     assert candidates[0]["normalized_url"] == "https://example.com/recipes/test-quinoa-bowl"
 
 
+def test_site_import_recommended_sources_endpoint(client: TestClient) -> None:
+    response = client.get("/meals/site-imports/recommended-sources")
+
+    assert response.status_code == 200
+    sources = response.json()
+    assert any(source["name"] == "BBC Good Food" for source in sources)
+    assert all(source["url"].startswith("https://") for source in sources)
+
+
 def test_post_sitemap_discovers_plain_recipe_slugs(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     run = client.post("/meals/site-imports", json={"source_url": "https://example.com/recipes", "crawl_delay_seconds": 0}).json()
 
@@ -453,6 +923,45 @@ def test_post_sitemap_discovers_plain_recipe_slugs(client: TestClient, monkeypat
     assert payload["sitemap_total_urls_found"] == 4
     assert payload["sitemap_urls_skipped"] == 3
     assert any(candidate["normalized_url"] == "https://example.com/egg-roll-in-a-bowl" for candidate in candidates)
+
+
+def test_site_import_itemlist_page_queues_linked_recipe_candidates(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = create_discovered_site_import(client)
+    monkeypatch.setattr("app.meals.recipe_discovery.fetch_robots", lambda url: RobotsResult(robots_url="https://example.com/robots.txt", checked=True, allowed=True, sitemaps=["https://example.com/sitemap.xml"]))
+    monkeypatch.setattr(
+        "app.meals.recipe_discovery.fetch_text",
+        lambda url, timeout=15: (
+            """<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+            <url><loc>https://example.com/recipes/dinner-roundup</loc></url>
+            </urlset>""",
+            url,
+            "application/xml",
+        ),
+    )
+    client.post(f"/meals/site-imports/{run['id']}/discover", params={"sitemap_only": True})
+    itemlist_html = """
+    <html><head><script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "ItemList",
+      "itemListElement": [
+        {"@type": "ListItem", "position": 1, "url": "https://example.com/recipes/soup-night"},
+        {"@type": "ListItem", "position": 2, "item": {"@type": "Recipe", "url": "https://example.com/recipe/42/stew"}}
+      ]
+    }
+    </script></head></html>
+    """
+    monkeypatch.setattr("app.meals.bulk_import_service.fetch_text", lambda url, timeout=15: (itemlist_html, url, "text/html"))
+
+    preview = client.post(f"/meals/site-imports/{run['id']}/parse-previews", params={"limit": 1})
+    candidates = client.get(f"/meals/site-imports/{run['id']}/candidates").json()
+    items = client.get(f"/meals/site-imports/{run['id']}/items").json()
+
+    assert preview.status_code == 200
+    assert any(candidate["status"] == "aggregate" and "queued 2 linked recipe URLs" in candidate["error_message"] for candidate in candidates)
+    assert any(candidate["normalized_url"] == "https://example.com/recipes/soup-night" and candidate["discovery_source"] == "item_list" for candidate in candidates)
+    assert any(candidate["normalized_url"] == "https://example.com/recipe/42/stew" and candidate["discovery_source"] == "item_list" for candidate in candidates)
+    assert items[0]["status"] == "excluded"
 
 
 def test_auto_max_pages_uses_sitemap_candidate_count(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -619,6 +1128,25 @@ def test_recommendation_score_favors_highly_rated_and_penalizes_do_not_suggest(c
     assert response.status_code == 201
     assert any(item["recipe_id"] == good["id"] for item in recommendations)
     assert all(item["recipe_id"] != skipped["id"] for item in recommendations)
+
+
+def test_planning_recommendation_adds_recipe_to_active_meal_plan(client: TestClient) -> None:
+    start = date.today() - timedelta(days=date.today().weekday())
+    plan = client.post("/meals/plans", json={"week_start_date": start.isoformat(), "name": "Recommendation week", "status": "active"}).json()
+    recipe = client.post("/meals/recipes", json={"title": "Suggested dinner", "servings": 2, "meal_type": "dinner", "favorite": True}).json()
+    client.post(
+        f"/meals/recipes/{recipe['id']}/ingredients",
+        json={"recipe_id": recipe["id"], "ingredient_name": "rice", "normalized_ingredient_name": "rice", "quantity": 1, "unit": "cup", "grocery_category": "Pantry"},
+    )
+    client.post("/meals/recommendations/generate", json={"week_start_date": start.isoformat(), "meal_type": "dinner", "limit": 50})
+    recommendation = next(item for item in client.get("/meals/recommendations").json() if item["recipe_id"] == recipe["id"])
+
+    response = client.post(f"/meals/recommendations/{recommendation['id']}/plan")
+    detail = client.get(f"/meals/plans/{plan['id']}").json()
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "planned"
+    assert any(entry["recipe_id"] == recipe["id"] for entry in detail["entries"])
 
 
 def test_meal_plan_generator_uses_recommendation_scores(client: TestClient) -> None:

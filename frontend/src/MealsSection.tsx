@@ -18,6 +18,10 @@ import {
   addPantryStaplesToGroceryList,
   addRecipeTag,
   approveRecipeImport,
+  confirmRecipeDistinct,
+  confirmRecipeDuplicate,
+  createMealPrepPlannerBlock,
+  createShoppingTripPlannerBlock,
   completeMealPrepSession,
   completeShoppingTrip,
   copyGroceryListText,
@@ -60,11 +64,13 @@ import {
   getRecipeFeedback,
   getRecipeImport,
   getRecipeImports,
+  getRecipePossibleDuplicates,
   getRecipeRecommendations,
   getRecipeSiteImport,
   getRecipeSiteImportCandidates,
   getRecipeSiteImportItems,
   getRecipeSiteImports,
+  getRecipeSiteRecommendedSources,
   getRecipeTags,
   getRecipes,
   getShoppingTrips,
@@ -77,9 +83,8 @@ import {
   markRecipeFavorite,
   markRecipeNeedsModification,
   parseRecipeSiteImportPreviews,
+  planRecipeRecommendation,
   rejectRecipeImport,
-  requestMealPrepSchedule,
-  requestShoppingTripSchedule,
   removeRecipeTag,
   toggleRecipeFavorite,
   updateGroceryListItem,
@@ -122,9 +127,11 @@ import type {
   RecipeFeedback,
   RecipeImportDetail,
   RecipeImportRun,
+  RecipePossibleDuplicate,
   RecipeRecommendation,
   RecipeSiteCandidateUrl,
   RecipeSiteImportRun,
+  RecipeSiteRecommendedSource,
   RecipeTag,
   ShoppingTrip,
 } from "./types";
@@ -199,6 +206,19 @@ function maybePlural(value: number | null, unit: string | null) {
   return `${value}${unit ? ` ${unit}` : ""}`;
 }
 
+function parseRecipeIdList(value: string): number[] {
+  try {
+    const parsed = JSON.parse(value || "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((item) => Number(item)).filter((item) => Number.isFinite(item) && item > 0);
+  } catch {
+    return value
+      .split(",")
+      .map((item) => Number(item.trim()))
+      .filter((item) => Number.isFinite(item) && item > 0);
+  }
+}
+
 function readableError(caught: unknown, fallback: string) {
   const rawMessage = friendlyErrorMessage(caught, fallback);
   if (isBackendReachabilityMessage(rawMessage)) {
@@ -216,6 +236,11 @@ function readableError(caught: unknown, fallback: string) {
 function isBackendReachabilityMessage(message: string) {
   const lower = message.toLowerCase();
   return lower.includes("could not reach the backend") || lower.includes("cannot reach the backend") || lower.includes("cannot run until the backend is reachable");
+}
+
+function isBlockedRecipeImportMessage(message: string | null | undefined) {
+  const lower = (message ?? "").toLowerCase();
+  return lower.includes("refused automated access") || lower.includes("restricted") || lower.includes("blocked") || lower.includes("http 401") || lower.includes("http 403") || lower.includes("http 451");
 }
 
 function siteStepProgress(active: "create" | "discover" | "load" | "done" | "failed"): ImportStep[] {
@@ -236,7 +261,7 @@ function failedSiteStepProgress(failedStep: "create" | "discover" | "load"): Imp
 
 function summarizeSiteImport(run: RecipeSiteImportRun, candidates: RecipeSiteCandidateUrl[], items: RecipeBulkImportItem[]): ImportProgress {
   const failedCandidates = candidates.filter((candidate) => candidate.status === "failed");
-  const blockedCandidates = failedCandidates.filter((candidate) => candidate.error_message?.toLowerCase().includes("restricted") || candidate.error_message?.toLowerCase().includes("blocked"));
+  const blockedCandidates = failedCandidates.filter((candidate) => isBlockedRecipeImportMessage(candidate.error_message));
   const notRecipes = candidates.filter((candidate) => candidate.status === "not_recipe");
   const previewedItems = items.filter((item) => item.status === "previewed");
   const duplicateItems = items.filter((item) => item.status === "duplicate");
@@ -249,7 +274,7 @@ function summarizeSiteImport(run: RecipeSiteImportRun, candidates: RecipeSiteCan
   if (candidates.length === 0) {
     detail = run.error_message || "No candidate recipe URLs were found from the sitemap or submitted page.";
   } else if (previewedItems.length === 0 && blockedCandidates.length > 0) {
-    detail = `${blockedCandidates.length} candidate page${blockedCandidates.length === 1 ? "" : "s"} could not be fetched because the source site returned a restricted or blocked response. Open the candidate list below for the exact HTTP message.`;
+    detail = `${blockedCandidates.length} candidate page${blockedCandidates.length === 1 ? "" : "s"} could not be fetched because the source site refused automated access. Open the candidate list below for the exact HTTP message.`;
   } else if (previewedItems.length === 0 && failedCandidates.length > 0) {
     detail = `${failedCandidates.length} candidate page${failedCandidates.length === 1 ? "" : "s"} could not be previewed. The sitemap may be returning collection pages, or the site may be blocking automated access.`;
   } else if (previewedItems.length === 0 && notRecipes.length > 0) {
@@ -269,6 +294,12 @@ function summarizeSiteImport(run: RecipeSiteImportRun, candidates: RecipeSiteCan
 
 function recipeImportItemTitle(item: RecipeBulkImportItem, candidate?: RecipeSiteCandidateUrl) {
   return item.parsed_title ?? candidate?.recipe_title ?? candidate?.title ?? candidate?.url ?? `Import item ${item.id}`;
+}
+
+function recipeParserLabel(parserName: string | null | undefined) {
+  if (parserName === "article_heuristic") return "article heuristics";
+  if (parserName === "json_ld_recipe") return "JSON-LD";
+  return parserName ?? "unknown parser";
 }
 
 function recipeImportItemMeta(item: RecipeBulkImportItem, candidate?: RecipeSiteCandidateUrl) {
@@ -484,6 +515,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [dashboard, setDashboard] = useState<MealsDashboardSummary | null>(null);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [recipeDetails, setRecipeDetails] = useState<Record<number, RecipeDetail>>({});
+  const [possibleDuplicates, setPossibleDuplicates] = useState<RecipePossibleDuplicate[]>([]);
+  const [showDuplicateReview, setShowDuplicateReview] = useState(false);
   const [selectedRecipeId, setSelectedRecipeId] = useState<number | null>(null);
   const [selectedRecipe, setSelectedRecipe] = useState<RecipeDetail | null>(null);
   const [tags, setTags] = useState<RecipeTag[]>([]);
@@ -502,6 +535,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [imports, setImports] = useState<RecipeImportRun[]>([]);
   const [selectedImport, setSelectedImport] = useState<RecipeImportDetail | null>(null);
   const [siteImports, setSiteImports] = useState<RecipeSiteImportRun[]>([]);
+  const [recommendedSources, setRecommendedSources] = useState<RecipeSiteRecommendedSource[]>([]);
   const [selectedSiteImportRun, setSelectedSiteImportRun] = useState<RecipeSiteImportRun | null>(null);
   const [selectedSiteImportId, setSelectedSiteImportId] = useState<number | null>(null);
   const [siteCandidates, setSiteCandidates] = useState<RecipeSiteCandidateUrl[]>([]);
@@ -567,9 +601,10 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setError(null);
     }
     try {
-      const [importList, siteImportList] = await Promise.all([getRecipeImports(), getRecipeSiteImports()]);
+      const [importList, siteImportList, recommendedSourceList] = await Promise.all([getRecipeImports(), getRecipeSiteImports(), getRecipeSiteRecommendedSources()]);
       setImports(importList);
       setSiteImports(siteImportList);
+      setRecommendedSources(recommendedSourceList);
     } catch (caught) {
       if (options.showError !== false) {
         const message = readableError(caught, "Unable to load recipe imports");
@@ -587,10 +622,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     }
 
     try {
-      const [summary, recipeList, tagList, categoryList, planList, groceryListList, pantryList, lowStockList, storeList, tripList, prepList, importList, siteImportList, recommendationList] =
+      const [summary, recipeList, duplicateList, tagList, categoryList, planList, groceryListList, pantryList, lowStockList, storeList, tripList, prepList, importList, siteImportList, recommendationList, recommendedSourceList] =
         await Promise.all([
           getMealsDashboard(weekStart()),
           getRecipes(),
+          getRecipePossibleDuplicates(),
           getRecipeTags(),
           getMealGroceryCategories(),
           getMealPlans(),
@@ -603,6 +639,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
           getRecipeImports(),
           getRecipeSiteImports(),
           getRecipeRecommendations(),
+          getRecipeSiteRecommendedSources(),
         ]);
 
       const detailPairs = await Promise.all(
@@ -623,6 +660,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
 
       setDashboard(summary);
       setRecipes(recipeList);
+      setPossibleDuplicates(duplicateList);
       setRecipeDetails(detailMap);
       setSelectedRecipe(recipeDetail);
       setTags(tagList);
@@ -640,6 +678,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setMealPrepSessions(prepList);
       setImports(importList);
       setSiteImports(siteImportList);
+      setRecommendedSources(recommendedSourceList);
       setRecommendations(recommendationList);
     } catch (caught) {
       if (options.showError !== false) {
@@ -660,6 +699,10 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   }, []);
 
   const recipeName = (recipeId: number) => recipes.find((recipe) => recipe.id === recipeId)?.title ?? `Recipe ${recipeId}`;
+  const recipeIsMissingInstructions = (recipeId: number) => {
+    const detail = recipeDetails[recipeId];
+    return Boolean(detail && detail.ingredients.length > 0 && detail.instructions.length === 0);
+  };
   const groceryListName = (listId: number | null) => groceryLists.find((list) => list.id === listId)?.name ?? "No grocery list";
   const storeName = (storeId: number | null) => stores.find((store) => store.id === storeId)?.name ?? "No store";
   const siteCandidateById = useMemo(() => new Map(siteCandidates.map((candidate) => [candidate.id, candidate])), [siteCandidates]);
@@ -673,6 +716,10 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     ? Math.min(siteImportMaxPagesLimit, Math.max(50, selectedSiteImportRun.sitemap_total_urls_found))
     : siteImportMaxPagesLimit;
   const maxPagesPresetValues = useMemo(() => Array.from(new Set([50, 100, maxPagesRecommendedPreset])).sort((first, second) => first - second), [maxPagesRecommendedPreset]);
+  const siteImportBlockedFailure =
+    siteCandidates.length > 0 &&
+    siteCandidates.every((candidate) => candidate.status === "failed") &&
+    siteCandidates.filter((candidate) => isBlockedRecipeImportMessage(candidate.error_message)).length >= Math.ceil(siteCandidates.length * 0.6);
 
   const filteredRecipes = useMemo(() => {
     return recipes.filter((recipe) => {
@@ -701,6 +748,18 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     }
     return grouped;
   }, [selectedPlan]);
+  const prepRecipeIds = useMemo(() => parseRecipeIdList(mealPrepForm.recipes_to_prep), [mealPrepForm.recipes_to_prep]);
+  const prepRecipeOptions = useMemo(() => {
+    const options = new Map<number, { id: number; label: string; meta: string }>();
+    for (const entry of selectedPlan?.entries ?? []) {
+      options.set(entry.recipe_id, {
+        id: entry.recipe_id,
+        label: recipeName(entry.recipe_id),
+        meta: `${compactDate(entry.date)} - ${entry.meal_slot}`,
+      });
+    }
+    return Array.from(options.values());
+  }, [recipes, selectedPlan]);
 
   const groceryItemsByCategory = useMemo(() => {
     const grouped: Record<string, GroceryListItem[]> = {};
@@ -802,6 +861,41 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await loadMeals(selectedPlanId, selectedGroceryListId, saved.id);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to save recipe"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function confirmPossibleDuplicate(pair: RecipePossibleDuplicate) {
+    const confirmed = await confirm({
+      title: "Merge these recipes?",
+      description: `"${pair.candidate_recipe.title}" will be archived and any missing details will be copied onto "${pair.recipe.title}". No meal plans or grocery history will be deleted.`,
+      confirmLabel: "Merge recipes",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    setIsSaving(true);
+    setError(null);
+    try {
+      await confirmRecipeDuplicate(pair.id);
+      setMessage("Recipe duplicate merged.");
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to merge duplicate recipes"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function markPossibleDuplicateDistinct(pair: RecipePossibleDuplicate) {
+    setIsSaving(true);
+    setError(null);
+    try {
+      await confirmRecipeDistinct(pair.id);
+      setMessage("Recipe pair marked as distinct.");
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to mark recipes as distinct"));
     } finally {
       setIsSaving(false);
     }
@@ -1249,6 +1343,22 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     }
   }
 
+  async function addRecommendationToPlan(recommendationId: number) {
+    setIsSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await planRecipeRecommendation(recommendationId);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+      setMessage("Recipe added to this week's meal plan.");
+      setView("plan");
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to add suggestion to the meal plan"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
   async function saveRecipeFeedback(recipeId: number, entryId?: number) {
     const draft = feedbackDrafts[entryId ?? recipeId] ?? { overall_rating: "", would_make_again: "maybe", notes: "" };
     setIsSaving(true);
@@ -1360,6 +1470,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     } finally {
       setIsSaving(false);
     }
+  }
+
+  function togglePrepRecipe(recipeId: number, checked: boolean) {
+    const nextIds = checked ? Array.from(new Set([...prepRecipeIds, recipeId])) : prepRecipeIds.filter((id) => id !== recipeId);
+    setMealPrepForm({ ...mealPrepForm, recipes_to_prep: JSON.stringify(nextIds) });
   }
 
   async function removeMealEntry(entryId: number) {
@@ -1559,11 +1674,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     setError(null);
     setMessage(null);
     try {
-      await requestShoppingTripSchedule(tripId);
+      await createShoppingTripPlannerBlock(tripId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
-      setMessage("Shopping request saved. Open Planner and choose Place Requests when you want the app to fit it in.");
+      setMessage("Shopping is now on the Planner.");
     } catch (caught) {
-      setError(friendlyErrorMessage(caught, "Unable to request shopping schedule"));
+      setError(friendlyErrorMessage(caught, "Unable to place shopping on the Planner"));
     } finally {
       setIsSaving(false);
     }
@@ -1600,11 +1715,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     setError(null);
     setMessage(null);
     try {
-      await requestMealPrepSchedule(sessionId);
+      await createMealPrepPlannerBlock(sessionId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
-      setMessage("Meal prep request saved. Open Planner and choose Place Requests when you want the app to fit it in.");
+      setMessage("Meal prep is now on the Planner.");
     } catch (caught) {
-      setError(friendlyErrorMessage(caught, "Unable to request meal prep schedule"));
+      setError(friendlyErrorMessage(caught, "Unable to place meal prep on the Planner"));
     } finally {
       setIsSaving(false);
     }
@@ -1772,13 +1887,15 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                       key: String(recommendation.id),
                       title: recipe?.title ?? `Recipe ${recommendation.recipe_id}`,
                       meta: `${Math.round(recommendation.recommendation_score)} score${reasons?.positive?.length ? ` - ${reasons.positive.slice(0, 2).join(", ")}` : ""}`,
-                      actionLabel: "Open recipe",
-                      action: () => {
+                      actionLabel: recommendation.status === "planned" ? undefined : "Add to plan",
+                      action: recommendation.status === "planned" ? undefined : () => void addRecommendationToPlan(recommendation.id),
+                      secondaryActionLabel: "Open recipe",
+                      secondaryAction: () => {
                         setView("recipes");
                         void selectRecipe(recommendation.recipe_id);
                       },
-                      secondaryActionLabel: "Dismiss",
-                      secondaryAction: () => dismissRecipeRecommendation(recommendation.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId)),
+                      tertiaryActionLabel: "Dismiss",
+                      tertiaryAction: () => dismissRecipeRecommendation(recommendation.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId)),
                     };
                   })}
                 />
@@ -1896,6 +2013,44 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
 
           <section className="grid gap-6">
             <Panel title="Recipes">
+              {possibleDuplicates.length > 0 ? (
+                <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-semibold text-slate-900">Possible duplicates</h3>
+                      <p className="mt-1">
+                        {possibleDuplicates.length} recipe pair{possibleDuplicates.length === 1 ? "" : "s"} look similar. Review them when you have a minute so meal plans stay tidy.
+                      </p>
+                    </div>
+                    <button type="button" className={secondaryButtonClass} onClick={() => setShowDuplicateReview((current) => !current)}>
+                      {showDuplicateReview ? "Hide pairs" : "Review pairs"}
+                    </button>
+                  </div>
+                  {showDuplicateReview ? (
+                    <div className="mt-4 grid gap-3">
+                      {possibleDuplicates.map((pair) => (
+                        <article key={pair.id} className="rounded-lg border border-amber-200 bg-white p-3">
+                          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-sm font-semibold text-slate-900">{Math.round(pair.similarity_score * 100)}% title match</p>
+                            <div className="flex flex-wrap gap-2">
+                              <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void markPossibleDuplicateDistinct(pair)}>
+                                Confirm distinct
+                              </button>
+                              <button type="button" className={buttonClass} disabled={isSaving} onClick={() => void confirmPossibleDuplicate(pair)}>
+                                Confirm duplicate
+                              </button>
+                            </div>
+                          </div>
+                          <div className="grid gap-3 md:grid-cols-2">
+                            <DuplicateRecipeCard label="Keep" recipe={pair.recipe} />
+                            <DuplicateRecipeCard label="Candidate" recipe={pair.candidate_recipe} />
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="mb-4 grid gap-3 md:grid-cols-4">
                 <input className={inputClass} placeholder="Search recipes" value={recipeFilters.search} onChange={(event) => setRecipeFilters({ ...recipeFilters, search: event.target.value })} />
                 <select className={inputClass} value={recipeFilters.mealType} onChange={(event) => setRecipeFilters({ ...recipeFilters, mealType: event.target.value })}>
@@ -1933,6 +2088,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                         <div className="flex items-start justify-between gap-3">
                           <div>
                             <h3 className="font-semibold text-slate-900">{recipe.title}</h3>
+                            {recipeIsMissingInstructions(recipe.id) ? <div className="mt-2"><MissingInstructionsBadge /></div> : null}
                             <p className="mt-1 text-sm capitalize text-stone-500">
                               {recipe.meal_type.replace("_", " ")} - {recipe.total_minutes ?? "?"} min - {recipe.servings} servings
                             </p>
@@ -2083,10 +2239,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                   <option value="">Choose recipe</option>
                   {recipes.map((recipe) => (
                     <option key={recipe.id} value={recipe.id}>
-                      {recipe.title}
+                      {recipe.title}{recipeIsMissingInstructions(recipe.id) ? " - missing instructions" : ""}
                     </option>
                   ))}
                 </select>
+                {entryForm.recipe_id && recipeIsMissingInstructions(entryForm.recipe_id) ? <MissingInstructionsBadge /> : null}
                 <input className={inputClass} type="date" value={entryForm.date} onChange={(event) => setEntryForm({ ...entryForm, date: event.target.value })} />
                 <Select value={entryForm.meal_slot} onChange={(value) => setEntryForm({ ...entryForm, meal_slot: value })} options={mealSlots} />
                 <NumberInput label="Servings" value={entryForm.servings_planned} onChange={(value) => setEntryForm({ ...entryForm, servings_planned: value ?? 1 })} />
@@ -2120,7 +2277,10 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                           {slotEntries.length === 0 ? <p className="text-xs text-stone-400">Open</p> : null}
                           {slotEntries.map((entry) => (
                             <div key={entry.id} className="mb-2 rounded-md bg-stone-50 p-2 text-sm last:mb-0">
-                              <p className="font-medium text-slate-900">{recipeName(entry.recipe_id)}</p>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="font-medium text-slate-900">{recipeName(entry.recipe_id)}</p>
+                                {recipeIsMissingInstructions(entry.recipe_id) ? <MissingInstructionsBadge /> : null}
+                              </div>
                               <p className="mt-1 text-xs text-stone-500">{entry.status} - {entry.servings_planned} serving{entry.servings_planned === 1 ? "" : "s"}</p>
                               <div className="mt-2 flex flex-wrap gap-1">
                                 {["cooked", "skipped", "moved"].map((status) => (
@@ -2217,11 +2377,17 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                   </button>
                 </div>
               </div>
-              <form onSubmit={saveGroceryItem} className="mb-5 grid gap-3 md:grid-cols-5">
-                <input className={`${inputClass} md:col-span-2`} placeholder="Item" value={groceryItemForm.ingredient_name} onChange={(event) => setGroceryItemForm({ ...groceryItemForm, ingredient_name: event.target.value })} />
-                <input className={inputClass} type="number" step="0.01" placeholder="Qty" value={groceryItemForm.quantity ?? ""} onChange={(event) => setGroceryItemForm({ ...groceryItemForm, quantity: asNullableNumber(event.target.value) })} />
-                <input className={inputClass} placeholder="Unit" value={groceryItemForm.unit ?? ""} onChange={(event) => setGroceryItemForm({ ...groceryItemForm, unit: event.target.value })} />
-                <button type="submit" className={buttonClass} disabled={!selectedGroceryListId || isSaving}>
+              <form onSubmit={saveGroceryItem} className="mb-5 grid gap-3 md:grid-cols-[2fr_1fr_1fr_auto] md:items-end">
+                <FormField id="grocery-item-name" label="Grocery item" helperText="Add anything missing from the generated list.">
+                  <input id="grocery-item-name" className={inputClass} placeholder="Example: sparkling water" value={groceryItemForm.ingredient_name} onChange={(event) => setGroceryItemForm({ ...groceryItemForm, ingredient_name: event.target.value })} />
+                </FormField>
+                <FormField id="grocery-item-quantity" label="Quantity" optional helperText="Leave blank if it is a one-off item.">
+                  <input id="grocery-item-quantity" className={inputClass} type="number" step="0.01" placeholder="2" value={groceryItemForm.quantity ?? ""} onChange={(event) => setGroceryItemForm({ ...groceryItemForm, quantity: asNullableNumber(event.target.value) })} />
+                </FormField>
+                <FormField id="grocery-item-unit" label="Unit" optional helperText="Use the package or measure you will shop by.">
+                  <input id="grocery-item-unit" className={inputClass} placeholder="bag" value={groceryItemForm.unit ?? ""} onChange={(event) => setGroceryItemForm({ ...groceryItemForm, unit: event.target.value })} />
+                </FormField>
+                <button type="submit" className={`${buttonClass} md:mb-7`} disabled={!selectedGroceryListId || isSaving}>
                   Add
                 </button>
               </form>
@@ -2376,8 +2542,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 meta: `${groceryListName(trip.grocery_list_id)} - ${storeName(trip.store_id)} - ${trip.status}${trip.planner_time_block_id ? " - scheduled" : trip.schedule_request_id ? " - schedule requested" : ""}`,
                 actionLabel: trip.status === "completed" ? "Completed" : "Complete",
                 action: () => (trip.status === "completed" ? undefined : completeShoppingTrip(trip.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId))),
-                secondaryActionLabel: trip.planner_time_block_id ? "Scheduled" : trip.schedule_request_id ? "Requested" : "Request schedule",
-                secondaryAction: () => requestShoppingSchedule(trip.id),
+                secondaryActionLabel: trip.planner_time_block_id ? undefined : "Place on Planner",
+                secondaryAction: trip.planner_time_block_id ? undefined : () => requestShoppingSchedule(trip.id),
               }))}
             />
           </Panel>
@@ -2414,6 +2580,10 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
               <FormField id="recipe-site-url" label="Recipe site URL" required helperText="Paste a recipe site, category page, sitemap, or individual recipe URL.">
                 <input id="recipe-site-url" aria-describedby={fieldDescribedBy("recipe-site-url", "Paste a recipe site, category page, sitemap, or individual recipe URL.")} className={inputClass} placeholder="https://example.com/recipes" value={siteImportForm.source_url} onChange={(event) => setSiteImportForm({ ...siteImportForm, source_url: event.target.value })} />
               </FormField>
+              <KnownWorkingSitesHint
+                sources={recommendedSources}
+                onPick={(source) => setSiteImportForm({ ...siteImportForm, source_url: source.url })}
+              />
               <Checkbox label="Auto-count pages from sitemap" checked={siteImportForm.auto_max_pages} onChange={(checked) => setSiteImportForm({ ...siteImportForm, auto_max_pages: checked, max_pages: checked ? null : siteImportForm.max_pages ?? 100 })} />
               <div className="grid gap-3 sm:grid-cols-2">
                 <NumberInput
@@ -2476,7 +2646,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
               rows={imports.map((run) => ({
                 key: String(run.id),
                 title: run.extracted_title ?? run.source_url,
-                meta: `${run.status} - ${run.detected_site_name ?? "unknown"}${run.error_message ? ` - ${run.error_message}` : ""}`,
+                meta: `${run.status} - ${recipeParserLabel(run.parser_name)} - ${run.detected_site_name ?? "unknown"}${run.error_message ? ` - ${run.error_message}` : ""}`,
                 actionLabel: "Open import review",
                 action: () => inspectImport(run.id),
               }))}
@@ -2501,6 +2671,20 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
           {selectedSiteImportId ? (
             <Panel title="Bulk Recipe Preview">
               {selectedSiteImportRun ? <SiteImportRunSummary run={selectedSiteImportRun} candidates={siteCandidates} items={bulkItems} /> : null}
+              {siteImportBlockedFailure ? (
+                <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                  <p className="font-semibold">This site is blocking automated import.</p>
+                  <p className="mt-1">Try the suggested sites below or import individual recipes by URL.</p>
+                  <KnownWorkingSitesHint
+                    sources={recommendedSources}
+                    compact
+                    onPick={(source) => {
+                      setSiteImportForm({ ...siteImportForm, source_url: source.url });
+                      setSelectedSiteImportId(null);
+                    }}
+                  />
+                </div>
+              ) : null}
               <div className="mb-4 flex flex-wrap gap-2">
                 <button type="button" className={secondaryButtonClass} onClick={() => parseSelectedSitePreviews(selectedSiteImportId)} disabled={isSaving}>
                   {importProgress?.operation === "site-previews" && importProgress.state === "running" ? (
@@ -2542,7 +2726,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                           type="checkbox"
                           className="mt-1 h-5 w-5"
                           checked={selectedBulkItemIds.includes(item.id)}
-                          disabled={item.status === "duplicate" || item.status === "imported" || item.status === "failed"}
+                          disabled={item.status === "duplicate" || item.status === "imported" || item.status === "failed" || item.status === "excluded"}
                           onChange={(event) =>
                             setSelectedBulkItemIds((current) => (event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id)))
                           }
@@ -2566,12 +2750,18 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
               <div className="grid gap-3 text-sm">
                 <StatusLine label="URL" value={selectedImport.run.source_url} />
                 <StatusLine label="Status" value={selectedImport.run.status} />
+                <StatusLine label="Parser" value={recipeParserLabel(selectedImport.run.parser_name)} />
                 <StatusLine label="Site" value={selectedImport.run.detected_site_name ?? "unknown"} />
                 <StatusLine label="Title" value={selectedImport.run.extracted_title ?? selectedImport.raw?.parsed_title ?? "unknown"} />
+                {selectedImport.run.parser_name === "article_heuristic" ? (
+                  <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-950">
+                    Imported via article heuristics. Please review the ingredients and instructions before relying on this recipe in meal plans.
+                  </div>
+                ) : null}
                 {selectedImport.run.error_message ? <StatusLine label="Error" value={selectedImport.run.error_message} /> : null}
                 {selectedImport.run.status === "failed" ? (
                   <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-950">
-                    This import did not produce parsed recipe metadata, so there is nothing to approve. If the error says restricted or login-required, the source site blocked the backend fetch even though the page may open in your browser.
+                    This import did not produce parsed recipe metadata, so there is nothing to approve. If the error says the site refused automated access, the source site blocked the backend fetch even though the page may open in your browser.
                   </div>
                 ) : null}
                 {selectedImport.raw?.parsed_ingredients_json ? <JsonPreview title="Parsed ingredients" value={selectedImport.raw.parsed_ingredients_json} /> : null}
@@ -2617,8 +2807,22 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                   <input id="meal-prep-end" className={inputClass} type="time" value={mealPrepForm.planned_end_time ?? ""} onChange={(event) => setMealPrepForm({ ...mealPrepForm, planned_end_time: event.target.value || null })} />
                 </FormField>
               </div>
-              <FormField id="meal-prep-recipes" label="Recipes to prep" helperText="Use recipe IDs or a short prep note until this becomes a picker.">
-                <textarea id="meal-prep-recipes" className={inputClass} placeholder="Example: 12, 18, chop vegetables" value={mealPrepForm.recipes_to_prep} onChange={(event) => setMealPrepForm({ ...mealPrepForm, recipes_to_prep: event.target.value })} />
+              <FormField id="meal-prep-recipes" label="Recipes to prep" helperText="Pick meals from the selected plan so prep stays tied to real recipes instead of IDs.">
+                <div id="meal-prep-recipes" className="grid gap-2 rounded-md border border-stone-200 bg-stone-50 p-3">
+                  {prepRecipeOptions.length === 0 ? (
+                    <p className="text-sm text-stone-500">Choose a meal plan with meals first, then select the recipes you want to prep.</p>
+                  ) : (
+                    prepRecipeOptions.map((option) => (
+                      <label key={option.id} className="flex min-h-11 items-start gap-3 rounded-md bg-white px-3 py-2 text-sm text-slate-700">
+                        <input type="checkbox" className="mt-1 h-4 w-4 rounded border-stone-300 text-cyan-800 focus:ring-cyan-700" checked={prepRecipeIds.includes(option.id)} onChange={(event) => togglePrepRecipe(option.id, event.target.checked)} />
+                        <span>
+                          <span className="block font-medium text-slate-900">{option.label}</span>
+                          <span className="block text-stone-500">{option.meta}</span>
+                        </span>
+                      </label>
+                    ))
+                  )}
+                </div>
               </FormField>
               <FormField id="meal-prep-notes" label="Meal prep notes" optional helperText="Optional reminders for containers, leftovers, or batching.">
                 <textarea id="meal-prep-notes" className={inputClass} placeholder="Example: make extra rice" value={mealPrepForm.notes ?? ""} onChange={(event) => setMealPrepForm({ ...mealPrepForm, notes: event.target.value })} />
@@ -2636,8 +2840,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 meta: `${mealPlans.find((plan) => plan.id === session.meal_plan_id)?.name ?? "No meal plan"} - ${session.status}${session.planner_time_block_id ? " - scheduled" : session.schedule_request_id ? " - schedule requested" : ""}`,
                 actionLabel: session.status === "completed" ? "Completed" : "Complete",
                 action: () => (session.status === "completed" ? undefined : completeMealPrepSession(session.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId))),
-                secondaryActionLabel: session.planner_time_block_id ? "Scheduled" : session.schedule_request_id ? "Requested" : "Request schedule",
-                secondaryAction: () => requestPrepSchedule(session.id),
+                secondaryActionLabel: session.planner_time_block_id ? undefined : "Place on Planner",
+                secondaryAction: session.planner_time_block_id ? undefined : () => requestPrepSchedule(session.id),
               }))}
             />
           </Panel>
@@ -2894,9 +3098,30 @@ function EditableRow({ value, meta, onSave, onDelete }: { value: string; meta: s
   );
 }
 
+function KnownWorkingSitesHint({ sources, onPick, compact = false }: { sources: RecipeSiteRecommendedSource[]; onPick: (source: RecipeSiteRecommendedSource) => void; compact?: boolean }) {
+  if (sources.length === 0) return null;
+  return (
+    <div className={compact ? "mt-3" : "rounded-md border border-stone-200 bg-stone-50 p-3 text-sm"}>
+      <p className={compact ? "text-xs font-semibold uppercase tracking-wide text-amber-900" : "font-medium text-slate-800"}>Sites known to work</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {sources.map((source) => (
+          <button
+            key={source.url}
+            type="button"
+            className="min-h-10 rounded-full border border-stone-300 bg-white px-3 py-1 text-sm font-medium text-slate-700 hover:border-cyan-700 hover:text-cyan-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-700"
+            onClick={() => onPick(source)}
+          >
+            {source.name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function SiteImportRunSummary({ run, candidates, items }: { run: RecipeSiteImportRun; candidates: RecipeSiteCandidateUrl[]; items: RecipeBulkImportItem[] }) {
   const failedCandidates = candidates.filter((candidate) => candidate.status === "failed");
-  const blockedCandidates = failedCandidates.filter((candidate) => candidate.error_message?.toLowerCase().includes("restricted") || candidate.error_message?.toLowerCase().includes("blocked"));
+  const blockedCandidates = failedCandidates.filter((candidate) => isBlockedRecipeImportMessage(candidate.error_message));
   const previewedItems = items.filter((item) => item.status === "previewed");
   const duplicateItems = items.filter((item) => item.status === "duplicate");
   const failedItems = items.filter((item) => item.status === "failed");
@@ -2916,7 +3141,7 @@ function SiteImportRunSummary({ run, candidates, items }: { run: RecipeSiteImpor
       </div>
       <p className="mt-3 text-stone-600">
         {blockedCandidates.length > 0
-          ? "The source site returned a restricted or blocked response for these pages. That means the app cannot import them with the normal local-first fetcher."
+          ? "The source site refused automated access for these pages. That means the app cannot import them with the normal local-first fetcher."
           : failedCandidates.length + failedItems.length > 0
             ? "Some pages could not be previewed. The exact reason is shown on each candidate row below."
             : nonRecipeCount > 0
@@ -2986,7 +3211,7 @@ function importProgressTips(progress: ImportProgress) {
   if (isBackendReachabilityMessage(progress.detail)) {
     return ["Try again once the server connection is back.", "For large recipe sites, switch auto-count off and try a smaller manual Max pages batch first."];
   }
-  if (lower.includes("restricted") || lower.includes("blocked") || lower.includes("login")) {
+  if (lower.includes("refused automated access") || lower.includes("restricted") || lower.includes("blocked") || lower.includes("login")) {
     return ["This site is not accessible to the normal importer. The app will not bypass login, paywalls, CAPTCHAs, or bot protections.", "Try a site with public schema.org Recipe metadata, or import individual recipes from another source."];
   }
   if (lower.includes("schema.org") || lower.includes("metadata") || lower.includes("not contain")) {
@@ -3062,6 +3287,19 @@ function MetricCard({ label, value }: { label: string; value: string }) {
   );
 }
 
+function DuplicateRecipeCard({ label, recipe }: { label: string; recipe: Recipe }) {
+  return (
+    <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+      <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">{label}</p>
+      <h4 className="mt-1 font-semibold text-slate-900">{recipe.title}</h4>
+      <p className="mt-1 text-sm text-stone-600">
+        {recipe.meal_type.replace("_", " ")} - {recipe.total_minutes ?? "?"} min - {recipe.servings} servings
+      </p>
+      <p className="mt-2 break-words text-xs text-stone-500">{recipe.source_url || recipe.source_domain || recipe.source_type}</p>
+    </div>
+  );
+}
+
 function SimpleList({
   empty,
   rows,
@@ -3075,6 +3313,8 @@ function SimpleList({
     action?: () => void;
     secondaryActionLabel?: string;
     secondaryAction?: () => void;
+    tertiaryActionLabel?: string;
+    tertiaryAction?: () => void;
   }>;
 }) {
   if (rows.length === 0) return <p className="text-sm text-stone-500">{empty}</p>;
@@ -3095,6 +3335,11 @@ function SimpleList({
             {row.secondaryAction ? (
               <button type="button" className={secondaryButtonClass} onClick={row.secondaryAction}>
                 {row.secondaryActionLabel ?? "More"}
+              </button>
+            ) : null}
+            {row.tertiaryAction ? (
+              <button type="button" className={secondaryButtonClass} onClick={row.tertiaryAction}>
+                {row.tertiaryActionLabel ?? "More"}
               </button>
             ) : null}
           </div>
@@ -3170,6 +3415,14 @@ function SaveButton({ isSaving, label }: { isSaving: boolean; label: string }) {
 
 function Pill({ children }: { children: ReactNode }) {
   return <span className="rounded-full bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-stone-200">{children}</span>;
+}
+
+function MissingInstructionsBadge() {
+  return (
+    <span className="inline-flex rounded-full bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900 ring-1 ring-amber-200">
+      Recipe is missing instructions
+    </span>
+  );
 }
 
 function StatusLine({ label, value }: { label: string; value: string }) {

@@ -8,6 +8,7 @@ import {
   deleteAssistantConversation,
   getAssistantConversation,
   getAssistantConversations,
+  patchAssistantProposalParameters,
   rejectAssistantProposal,
   sendAssistantMessage,
 } from "./api";
@@ -33,6 +34,36 @@ function parseActions(proposal: AssistantProposal): unknown[] {
   }
 }
 
+function firstActionInput(proposal: AssistantProposal): Record<string, unknown> {
+  const first = parseActions(proposal)[0];
+  if (!first || typeof first !== "object" || Array.isArray(first)) return {};
+  const input = (first as { input?: unknown }).input;
+  if (!input || typeof input !== "object" || Array.isArray(input)) return {};
+  return input as Record<string, unknown>;
+}
+
+function editableValue(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+function coerceEditValue(value: string): unknown {
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+  if (/^-?\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed);
+  if ((trimmed.startsWith("[") && trimmed.endsWith("]")) || (trimmed.startsWith("{") && trimmed.endsWith("}"))) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
 export default function AssistantSection() {
   const [conversations, setConversations] = useState<AssistantConversation[]>([]);
   const [detail, setDetail] = useState<AssistantConversationDetail | null>(null);
@@ -41,6 +72,8 @@ export default function AssistantSection() {
   const [isLoadingConversations, setIsLoadingConversations] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [editingProposalId, setEditingProposalId] = useState<number | null>(null);
+  const [editValues, setEditValues] = useState<Record<string, string>>({});
   const { confirm, confirmationDialog } = useConfirmDialog();
 
   async function loadConversations(selectId?: number) {
@@ -164,6 +197,30 @@ export default function AssistantSection() {
     }
   }
 
+  function beginEdit(proposal: AssistantProposal) {
+    const input = firstActionInput(proposal);
+    setEditingProposalId(proposal.id);
+    setEditValues(Object.fromEntries(Object.entries(input).map(([key, value]) => [key, editableValue(value)])));
+  }
+
+  async function saveProposalEdits(proposal: AssistantProposal) {
+    setIsLoading(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const parameters = Object.fromEntries(Object.entries(editValues).map(([key, value]) => [key, coerceEditValue(value)]));
+      await patchAssistantProposalParameters(proposal.id, parameters);
+      setEditingProposalId(null);
+      setEditValues({});
+      if (detail) setDetail(await getAssistantConversation(detail.id));
+      setMessage("Proposal updated. Review the preview before approving.");
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "The assistant proposal could not be edited"));
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
   return (
     <section className="grid gap-6 lg:grid-cols-[280px_1fr]">
       {confirmationDialog}
@@ -248,19 +305,52 @@ export default function AssistantSection() {
                         <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold uppercase text-stone-600 ring-1 ring-stone-200">{proposal.status}</span>
                       </div>
                       <h4 className="font-semibold text-slate-950">{proposal.title}</h4>
-                      {proposal.description ? <p className="mt-1 text-sm leading-6 text-stone-700">{proposal.description}</p> : null}
+                      <p className="mt-2 rounded-md bg-white px-3 py-2 text-sm font-medium leading-6 text-slate-900 ring-1 ring-amber-100">
+                        {proposal.human_preview || proposal.description || "Review this assistant proposal before approving it."}
+                      </p>
+                      {proposal.description && proposal.description !== proposal.human_preview ? <p className="mt-2 text-sm leading-6 text-stone-700">{proposal.description}</p> : null}
                       {proposal.status === "proposed" ? <p className="mt-2 text-sm font-medium text-amber-900">Nothing changes until you approve this proposal.</p> : null}
-                      <details className="mt-3 md:hidden">
-                        <summary className="cursor-pointer text-sm font-semibold text-cyan-800">Show proposed actions</summary>
+                      {editingProposalId === proposal.id ? (
+                        <form className="mt-3 grid gap-3 rounded-md bg-white p-3 ring-1 ring-amber-100" onSubmit={(event) => { event.preventDefault(); void saveProposalEdits(proposal); }}>
+                          <p className="text-sm font-semibold text-slate-900">Edit proposal fields</p>
+                          {Object.entries(editValues).map(([key, value]) => {
+                            const fieldId = `assistant-proposal-${proposal.id}-${key}`;
+                            return (
+                              <label key={key} htmlFor={fieldId} className="grid gap-1 text-sm font-medium text-slate-800">
+                                <span>{key.replace(/_/g, " ")}</span>
+                                <input
+                                  id={fieldId}
+                                  value={value}
+                                  onChange={(event) => setEditValues((current) => ({ ...current, [key]: event.target.value }))}
+                                  className="min-h-11 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                                />
+                              </label>
+                            );
+                          })}
+                          {!Object.keys(editValues).length ? <p className="text-sm text-stone-600">This proposal does not expose editable parameters.</p> : null}
+                          <div className="flex flex-wrap gap-2">
+                            <button type="submit" disabled={isLoading || !Object.keys(editValues).length} className="rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white disabled:bg-stone-400">
+                              Save edits
+                            </button>
+                            <button type="button" disabled={isLoading} onClick={() => { setEditingProposalId(null); setEditValues({}); }} className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-700">
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      ) : null}
+                      <details className="mt-3">
+                        <summary className="cursor-pointer text-sm font-semibold text-cyan-800">Show details</summary>
                         <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-white p-3 text-xs text-stone-700">{JSON.stringify(parseActions(proposal), null, 2)}</pre>
                       </details>
-                      <pre className="mt-3 hidden max-h-40 overflow-auto rounded-md bg-white p-3 text-xs text-stone-700 md:block">{JSON.stringify(parseActions(proposal), null, 2)}</pre>
                       {proposal.validation_errors_json ? <p className="mt-2 text-sm text-rose-700">{proposal.validation_errors_json}</p> : null}
                     </div>
-                    <div className="flex shrink-0 gap-2">
+                    <div className="flex shrink-0 flex-wrap gap-2">
                       <button type="button" disabled={isLoading || proposal.status !== "proposed"} onClick={() => void handleProposal(proposal, "approve")} className="inline-flex items-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white disabled:bg-stone-400">
                         <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                         Approve
+                      </button>
+                      <button type="button" disabled={isLoading || proposal.status !== "proposed"} onClick={() => beginEdit(proposal)} className="inline-flex items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-700 disabled:text-stone-400">
+                        Edit
                       </button>
                       <button type="button" disabled={isLoading || proposal.status !== "proposed"} onClick={() => void handleProposal(proposal, "reject")} className="inline-flex items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-700 disabled:text-stone-400">
                         <XCircle className="h-4 w-4" aria-hidden="true" />

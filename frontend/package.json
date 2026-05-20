@@ -11,7 +11,9 @@
     "test:routes": "node scripts/check-route-registry.mjs",
     "test:states": "node scripts/check-state-coverage.mjs",
     "test:data": "node scripts/check-data-components.mjs",
-    "test:planner": "node scripts/check-planner-fullcalendar.mjs"
+    "test:planner": "node scripts/check-planner-fullcalendar.mjs",
+    "test:next-action": "node scripts/check-next-action.mjs",
+    "test:smoke": "node scripts/check-browser-smoke.mjs"
   },
   "dependencies": {
     "@fullcalendar/core": "^6.1.20",
@@ -25,6 +27,7 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.60.0",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",

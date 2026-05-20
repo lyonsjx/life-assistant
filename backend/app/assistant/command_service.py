@@ -28,16 +28,21 @@ from ..models import (
     CommandRegistryItem,
     CommandRunRequest,
     CommandRunResult,
+    FinancialAccount,
+    MealPlan,
     MealPlanGenerateRequest,
     MealPrepSession,
     ReminderCreate,
     ScheduleRequestCreate,
+    ScheduleRequest,
     ShoppingTrip,
 )
 from ..reminders.service import create_reminder
 from ..scheduling.conflict_detection import detect_schedule_conflicts
-from ..scheduling.planner_engine import process_pending_requests
+from ..scheduling.planner_engine import find_slot_for_request, process_pending_requests
 from ..scheduling.schedule_requests import create_schedule_request
+from .name_resolver import resolve_named_reference
+from .planner_actions import find_matching_time_blocks, reschedule_blocks_to_window
 from .command_registry import command_available, seed_command_registry
 
 
@@ -147,6 +152,45 @@ def _execute_command(session: Session, command_key: str, params: dict[str, Any])
         schedule_request = create_schedule_request(session, ScheduleRequestCreate(**params), actor="assistant")
         return {"schedule_request_id": schedule_request.id, "title": schedule_request.title}
 
+    if command_key == "planner.find_slot_for":
+        if not params.get("title"):
+            raise ValueError("title is required.")
+        start = _date_value(params.get("earliest_date") or params.get("start_date"))
+        end = _date_value(params.get("latest_date") or params.get("end_date"), fallback=start + timedelta(days=14))
+        request = ScheduleRequest(
+            title=str(params["title"]),
+            requested_category=str(params.get("requested_category") or params.get("category") or "general"),
+            estimated_minutes=int(params.get("estimated_minutes") or params.get("minutes") or 30),
+            priority=str(params.get("priority") or "medium"),
+            rigidity=str(params.get("rigidity") or "flexible"),
+            earliest_date=start,
+            latest_date=end,
+            preferred_time_of_day=params.get("preferred_window") or params.get("preferred_time_of_day"),
+            status="pending",
+        )
+        slot = find_slot_for_request(session, request, start_date=start, end_date=end)
+        if slot is None:
+            return {"found": False, "reason": "No open slot fits inside that allowed date window."}
+        target_date, start_time, end_time = slot
+        return {"found": True, "target_date": target_date.isoformat(), "start_time": start_time.isoformat(timespec="minutes"), "end_time": end_time.isoformat(timespec="minutes")}
+
+    if command_key == "planner.move_blocks_to_window":
+        start = _date_value(params.get("start_date"), fallback=date.today())
+        end = _date_value(params.get("end_date"), fallback=start + timedelta(days=6))
+        block_ids = params.get("time_block_ids")
+        if not block_ids:
+            blocks = find_matching_time_blocks(
+                session,
+                start_date=start,
+                end_date=end,
+                category=params.get("category") or params.get("requested_category"),
+                query=params.get("query") or params.get("block_query"),
+            )
+            block_ids = [block.id for block in blocks if block.id is not None]
+        if not block_ids:
+            raise ValueError("No matching planner blocks were found.")
+        return reschedule_blocks_to_window(session, time_block_ids=[int(value) for value in block_ids], target_window=str(params.get("target_window") or params.get("preferred_window") or "morning"))
+
     if command_key == "reminder.add":
         if not params.get("title"):
             raise ValueError("title is required.")
@@ -197,6 +241,17 @@ def _execute_command(session: Session, command_key: str, params: dict[str, Any])
         runs, ignored = scan_inbox(session, stable_seconds=0)
         return {"runs": len(runs), "ignored": ignored}
 
+    if command_key == "finance.review_summary_for_account":
+        query = str(params.get("account") or params.get("account_name") or "").strip()
+        resolved = resolve_named_reference(session, "financial_account", query) if query else None
+        account = session.get(FinancialAccount, resolved.id) if resolved else None
+        return {
+            "navigate": "finance",
+            "route": f"/finance?account_id={account.id}&view=transactions" if account and account.id else "/finance",
+            "account_id": account.id if account else None,
+            "account_name": account.name if account else None,
+        }
+
     if command_key == "meals.generate_grocery_list":
         if not params.get("meal_plan_id"):
             raise ValueError("meal_plan_id is required.")
@@ -207,6 +262,16 @@ def _execute_command(session: Session, command_key: str, params: dict[str, Any])
         request_payload = {"week_start_date": _date_value(params.get("week_start_date")).isoformat(), **params}
         plan = generate_simple_meal_plan(session, MealPlanGenerateRequest(**request_payload))
         return {"meal_plan_id": plan.id, "name": plan.name}
+
+    if command_key == "meals.plan_by_name":
+        query = str(params.get("meal_plan") or params.get("meal_plan_name") or params.get("name") or "").strip()
+        resolved = resolve_named_reference(session, "meal_plan", query) if query else None
+        if resolved:
+            plan = session.get(MealPlan, resolved.id)
+            return {"meal_plan_id": resolved.id, "name": resolved.label, "week_start_date": plan.week_start_date.isoformat() if plan else None, "navigate": "meals"}
+        request_payload = {"week_start_date": _date_value(params.get("week_start_date")).isoformat(), **params}
+        plan = generate_simple_meal_plan(session, MealPlanGenerateRequest(**request_payload))
+        return {"meal_plan_id": plan.id, "name": plan.name, "created": True}
 
     if command_key == "meals.schedule_shopping":
         trip = session.get(ShoppingTrip, params.get("shopping_trip_id") or params.get("id"))

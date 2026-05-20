@@ -7,9 +7,11 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
+from app.database import get_session
 from app.finance_imports.cleanup import cleanup_archives
 from app.finance_imports.file_utils import ensure_import_folders
 from app.finance_imports.import_service import (
@@ -24,7 +26,7 @@ from app.finance_imports.parsers.amex_pdf import AmexPdfParser
 from app.finance_imports.parsers.td_csv import TDCsvParser
 from app.finance_imports.parsers.td_ofx_qfx import TDOfxQfxParser
 from app.dashboard.weekly_review_service import get_weekly_review_dashboard
-from app.main import get_finance_dashboard, seed_default_finance_import_data, seed_default_schedule_data
+from app.main import app, get_finance_dashboard, seed_default_finance_import_data, seed_default_schedule_data
 from app.models import (
     Bill,
     FinanceImportRun,
@@ -59,6 +61,33 @@ def session(tmp_path: Path) -> Generator[Session, None, None]:
         db_session.commit()
         get_default_source(db_session, settings)
         yield db_session
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> Generator[TestClient, None, None]:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as db_session:
+        seed_default_schedule_data(db_session)
+        seed_default_finance_import_data(db_session)
+        settings = get_import_settings(db_session)
+        settings.default_watch_folder = str(tmp_path / "finance-imports")
+        db_session.add(settings)
+        db_session.commit()
+        get_default_source(db_session, settings)
+
+    def get_test_session() -> Generator[Session, None, None]:
+        with Session(test_engine) as db_session:
+            yield db_session
+
+    app.dependency_overrides[get_session] = get_test_session
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
 
 
 def copy_fixture(name: str, target: Path) -> Path:
@@ -477,3 +506,60 @@ def test_transaction_exclusion_does_not_create_transaction(session: Session) -> 
 
     assert excluded.status == "excluded"
     assert transactions == []
+
+
+def test_finance_demo_review_rows_seed_is_local_and_idempotent(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "local")
+
+    first = client.post("/finance/demo-data/review-rows")
+    second = client.post("/finance/demo-data/review-rows")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["id"] == second.json()["id"]
+    review_rows = client.get("/finance/imports/review").json()["raw_transactions"]
+    demo_rows = [row for row in review_rows if (row.get("raw_text") or "").startswith("[Demo]")]
+    assert len(demo_rows) == 4
+    assert all(row["status"] == "needs_review" for row in demo_rows)
+    assert {"[Demo] Coffee shop", "[Demo] Grocery"}.issubset({row["parsed_merchant"] for row in demo_rows})
+
+
+def test_bulk_approve_import_rows_returns_summary(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "local")
+    client.post("/finance/demo-data/review-rows")
+    rows = client.get("/finance/imports/review").json()["raw_transactions"]
+    demo_rows = [row for row in rows if (row.get("raw_text") or "").startswith("[Demo]")]
+    row_ids = [row["id"] for row in demo_rows[:2]]
+
+    response = client.post("/finance/imports/raw/bulk/approve", json={"item_ids": row_ids})
+    audit_rows = client.get("/core/audit-log", params={"module": "finance", "limit": 20}).json()
+
+    assert response.status_code == 200
+    assert response.json()["resolved"] == 2
+    assert response.json()["failed"] == []
+    assert any(row["action"] == "bulk_approve_imported_transaction_raw_import_rows" for row in audit_rows)
+
+
+def test_bulk_exclude_import_rows_partial_failure_and_idempotent(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "local")
+    client.post("/finance/demo-data/review-rows")
+    rows = client.get("/finance/imports/review").json()["raw_transactions"]
+    row = next(row for row in rows if (row.get("raw_text") or "").startswith("[Demo]"))
+
+    first = client.post("/finance/imports/raw/bulk/exclude", json={"item_ids": [row["id"], 999999]})
+    second = client.post("/finance/imports/raw/bulk/exclude", json={"item_ids": [row["id"]]})
+
+    assert first.status_code == 200
+    assert first.json()["resolved"] == 1
+    assert first.json()["failed"] == [{"item_id": 999999, "reason": "Raw transaction not found"}]
+    assert second.status_code == 200
+    assert second.json()["resolved"] == 1
+
+
+def test_finance_demo_review_rows_rejected_in_production(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("AUTH_REQUIRED", "false")
+
+    response = client.post("/finance/demo-data/review-rows")
+
+    assert response.status_code == 403

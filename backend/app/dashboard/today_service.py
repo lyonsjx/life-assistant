@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 
 from ..calendar_integrations.import_filters import retire_unwanted_google_import_blocks
 from ..core.review_queue import get_review_summary, is_snoozed, review_preset_matches
+from ..core.habit_streaks import compute_active_habit_streaks
 from ..reminders.scheduler import run_reminder_trigger_check
 from ..reminders.service import get_overdue_reminders, get_today_reminders
 from ..settings.setup_checks import run_setup_checks
@@ -40,6 +41,7 @@ from ..models import (
 )
 from .health_summary import get_system_health_summary
 from .daily_autopilot import build_daily_autopilot
+from .daily_briefing import get_or_generate_daily_briefing
 
 
 PRIORITY_WEIGHT = {"high": 0, "medium": 1, "low": 2}
@@ -315,7 +317,8 @@ def get_today_dashboard(session: Session, target_date: date) -> TodayDashboardSu
     return TodayDashboardSummary(
         date=target_date,
         daily_autopilot=build_daily_autopilot(session, target_date).model_dump(mode="json"),
-        top_insights=active_insights(session, limit=5),
+        daily_briefing=get_or_generate_daily_briefing(session, target_date),
+        top_insights=active_insights(session, exclude_source_module="ai_insights", limit=5),
         today_time_blocks=blocks,
         top_priority_action_items=actions[:5],
         open_review_items=review_items,
@@ -356,6 +359,7 @@ def get_today_dashboard(session: Session, target_date: date) -> TodayDashboardSu
             "required_steps_completed": setup_summary.required_steps_completed,
         },
         setup_warnings=[item.model_dump(mode="json") for item in setup_summary.missing_items + setup_summary.recommended_actions],
+        habit_streaks=compute_active_habit_streaks(session),
         daily_check_in=check_in,
         daily_closeout=closeout,
     )

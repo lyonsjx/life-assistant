@@ -3,6 +3,7 @@ import type {
   AccountImportAliasUpdate,
   ActionItem,
   ActionItemUpdate,
+  AIWeeklyInsightsRunResponse,
   AppSetting,
   AppSettingUpdate,
   AllowedOrigin,
@@ -28,8 +29,10 @@ import type {
   BillUpdate,
   Budget,
   BudgetUpdate,
+  BulkActionSummary,
   DailyCheckIn,
   DailyCheckInUpdate,
+  DailyBriefing,
   DailyCloseout,
   DailyCloseoutUpdate,
   DashboardWeeklyReviewSummary,
@@ -116,6 +119,7 @@ import type {
   GooglePlannerImportResult,
   Habit,
   HabitLog,
+  HabitStreakState,
   HomePhoto,
   HomePhotoAnalyzeRequest,
   HomePhotoAssessment,
@@ -224,12 +228,14 @@ import type {
   RecipeIngredientUpdate,
   RecipeInstruction,
   RecipeInstructionUpdate,
+  RecipePossibleDuplicate,
   RecipeRecommendation,
   RecipeRecommendationGenerateRequest,
   RecipeRecommendationRun,
   RecipeSiteCandidateUrl,
   RecipeSiteImportCreateRequest,
   RecipeSiteImportRun,
+  RecipeSiteRecommendedSource,
   RecipeTag,
   RecipeUpdate,
   NotificationEvent,
@@ -244,6 +250,7 @@ import type {
   ReminderSnoozeRequest,
   ReminderUpdate,
   RestoreRun,
+  ReviewBulkActionSummary,
   ReviewItem,
   ReviewItemUpdate,
   ReviewQueueGrouped,
@@ -262,6 +269,9 @@ import type {
   ScheduleConflict,
   ScheduleGenerateRequest,
   ScheduleRequest,
+  ScheduleSlotPlacementRequest,
+  ScheduleSlotProposal,
+  ScheduleSlotSearchRequest,
   ScheduleRequestUpdate,
   ScheduleTemplate,
   ScheduleWeek,
@@ -681,6 +691,14 @@ export function logHabitCompletion(habitId: number, log: NewHabitLog): Promise<H
   });
 }
 
+export function getHabitStreak(habitId: number): Promise<HabitStreakState> {
+  return request<HabitStreakState>(`/habits/${habitId}/streak`);
+}
+
+export function getHabitStreakSummary(): Promise<HabitStreakState[]> {
+  return request<HabitStreakState[]>("/habits/streak-summary");
+}
+
 export function getCurrentWeekHabitLogs(): Promise<HabitLog[]> {
   return request<HabitLog[]>("/habit-logs/week");
 }
@@ -699,6 +717,14 @@ export function createWeeklyReview(review: NewWeeklyReview): Promise<WeeklyRevie
 export function getTodayDashboard(date?: string): Promise<TodayDashboardSummary> {
   const query = date ? `?date=${encodeURIComponent(date)}` : "";
   return request<TodayDashboardSummary>(`/dashboard/today${query}`);
+}
+
+export function getDailyBriefing(date?: string, refresh = false): Promise<DailyBriefing> {
+  const search = new URLSearchParams();
+  if (date) search.set("date", date);
+  if (refresh) search.set("refresh", "true");
+  const query = search.toString();
+  return request<DailyBriefing>(`/dashboard/daily-briefing${query ? `?${query}` : ""}`);
 }
 
 export function createDailyCheckIn(checkIn: NewDailyCheckIn): Promise<DailyCheckIn> {
@@ -793,6 +819,11 @@ export function runTodayInsights(date?: string): Promise<InsightRun> {
 export function runWeeklyInsights(weekStart?: string): Promise<InsightRun> {
   const query = weekStart ? `?week_start=${encodeURIComponent(weekStart)}` : "";
   return request<InsightRun>(`/insights/run-weekly${query}`, { method: "POST" });
+}
+
+export function runAIWeeklyInsights(weekStart?: string): Promise<AIWeeklyInsightsRunResponse> {
+  const query = weekStart ? `?week_start=${encodeURIComponent(weekStart)}` : "";
+  return request<AIWeeklyInsightsRunResponse>(`/insights/run-ai-weekly${query}`, { method: "POST" });
 }
 
 export function dismissInsight(insightId: number): Promise<Insight> {
@@ -900,6 +931,20 @@ export function processPendingScheduleRequests(params?: { start_date?: string; e
   if (params?.start_date) query.set("start_date", params.start_date);
   if (params?.end_date) query.set("end_date", params.end_date);
   return request<SchedulingProcessResult>(`/scheduling/requests/process-pending${query.size ? `?${query}` : ""}`, { method: "POST" });
+}
+
+export function findScheduleSlot(payload: ScheduleSlotSearchRequest): Promise<ScheduleSlotProposal> {
+  return request<ScheduleSlotProposal>("/scheduling/find-slot", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function placeScheduleSlot(payload: ScheduleSlotPlacementRequest): Promise<TimeBlock> {
+  return request<TimeBlock>("/scheduling/place-at-slot", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 export function generateSchedulingWeek(payload: ScheduleGenerateRequest): Promise<SchedulingProcessResult> {
@@ -1246,6 +1291,13 @@ export function approveAssessmentJobs(assessmentId: number): Promise<CleaningJob
 
 export function rejectAssessment(assessmentId: number): Promise<HomePhotoAssessment> {
   return request<HomePhotoAssessment>(`/housework/assessments/${assessmentId}/reject`, { method: "POST" });
+}
+
+export function generateRoomCleaningJobInventory(roomId: number, photoIds?: number[] | null): Promise<CleaningJob[]> {
+  return request<CleaningJob[]>(`/housework/rooms/${roomId}/generate-job-inventory`, {
+    method: "POST",
+    body: JSON.stringify({ photo_ids: photoIds ?? null }),
+  });
 }
 
 export function getCleaningJobs(params?: { status_filter?: string; room_id?: number; max_minutes?: number }): Promise<CleaningJob[]> {
@@ -1629,17 +1681,17 @@ export function excludeImportedTransactionRaw(rawId: number): Promise<ImportedTr
   });
 }
 
-export function bulkApproveImportedTransactionRows(rawIds: number[], categoryId?: number | null, transactionType?: string | null): Promise<FinanceTransaction[]> {
-  return request<FinanceTransaction[]>("/finance/imports/raw/bulk-approve", {
+export function bulkApproveImportedTransactionRows(rawIds: number[], categoryId?: number | null, transactionType?: string | null): Promise<BulkActionSummary> {
+  return request<BulkActionSummary>("/finance/imports/raw/bulk/approve", {
     method: "POST",
-    body: JSON.stringify({ raw_ids: rawIds, category_id: categoryId ?? null, transaction_type: transactionType ?? null }),
+    body: JSON.stringify({ item_ids: rawIds, category_id: categoryId ?? null, transaction_type: transactionType ?? null }),
   });
 }
 
-export function bulkExcludeImportedTransactionRows(rawIds: number[]): Promise<ImportedTransactionRaw[]> {
-  return request<ImportedTransactionRaw[]>("/finance/imports/raw/bulk-exclude", {
+export function bulkExcludeImportedTransactionRows(rawIds: number[]): Promise<BulkActionSummary> {
+  return request<BulkActionSummary>("/finance/imports/raw/bulk/exclude", {
     method: "POST",
-    body: JSON.stringify({ raw_ids: rawIds }),
+    body: JSON.stringify({ item_ids: rawIds }),
   });
 }
 
@@ -1667,6 +1719,20 @@ export function approveStatementTransactionRaw(rawId: number): Promise<FinanceTr
 export function excludeStatementTransactionRaw(rawId: number): Promise<StatementTransactionRaw> {
   return request<StatementTransactionRaw>(`/finance/statements/raw-transactions/${rawId}/exclude`, {
     method: "POST",
+  });
+}
+
+export function bulkApproveStatementTransactionRows(rawIds: number[]): Promise<BulkActionSummary> {
+  return request<BulkActionSummary>("/finance/statements/raw-transactions/bulk/approve", {
+    method: "POST",
+    body: JSON.stringify({ item_ids: rawIds }),
+  });
+}
+
+export function bulkExcludeStatementTransactionRows(rawIds: number[]): Promise<BulkActionSummary> {
+  return request<BulkActionSummary>("/finance/statements/raw-transactions/bulk/exclude", {
+    method: "POST",
+    body: JSON.stringify({ item_ids: rawIds }),
   });
 }
 
@@ -1763,6 +1829,22 @@ export function getRecipes(params?: {
   if (params?.max_time) search.set("max_time", String(params.max_time));
   const query = search.toString();
   return request<Recipe[]>(`/meals/recipes${query ? `?${query}` : ""}`);
+}
+
+export function getRecipePossibleDuplicates(): Promise<RecipePossibleDuplicate[]> {
+  return request<RecipePossibleDuplicate[]>("/meals/possible-duplicates");
+}
+
+export function confirmRecipeDuplicate(duplicateId: number): Promise<RecipePossibleDuplicate> {
+  return request<RecipePossibleDuplicate>(`/meals/possible-duplicates/${duplicateId}/confirm-duplicate`, {
+    method: "POST",
+  });
+}
+
+export function confirmRecipeDistinct(duplicateId: number): Promise<RecipePossibleDuplicate> {
+  return request<RecipePossibleDuplicate>(`/meals/possible-duplicates/${duplicateId}/confirm-distinct`, {
+    method: "POST",
+  });
 }
 
 export function createRecipe(recipe: NewRecipe): Promise<Recipe> {
@@ -1887,6 +1969,10 @@ export function createRecipeSiteImport(payload: RecipeSiteImportCreateRequest): 
 
 export function getRecipeSiteImports(): Promise<RecipeSiteImportRun[]> {
   return request<RecipeSiteImportRun[]>("/meals/site-imports");
+}
+
+export function getRecipeSiteRecommendedSources(): Promise<RecipeSiteRecommendedSource[]> {
+  return request<RecipeSiteRecommendedSource[]>("/meals/site-imports/recommended-sources");
 }
 
 export function getRecipeSiteImport(runId: number): Promise<RecipeSiteImportRun> {
@@ -2188,7 +2274,11 @@ export function requestShoppingTripSchedule(tripId: number): Promise<ScheduleReq
   });
 }
 
-export const createShoppingTripPlannerBlock = requestShoppingTripSchedule;
+export function createShoppingTripPlannerBlock(tripId: number): Promise<TimeBlock> {
+  return request<TimeBlock>(`/meals/shopping-trips/${tripId}/create-planner-block`, {
+    method: "POST",
+  });
+}
 
 export function completeShoppingTrip(tripId: number): Promise<ShoppingTrip> {
   return request<ShoppingTrip>(`/meals/shopping-trips/${tripId}/complete`, {
@@ -2226,7 +2316,11 @@ export function requestMealPrepSchedule(sessionId: number): Promise<ScheduleRequ
   });
 }
 
-export const createMealPrepPlannerBlock = requestMealPrepSchedule;
+export function createMealPrepPlannerBlock(sessionId: number): Promise<TimeBlock> {
+  return request<TimeBlock>(`/meals/meal-prep/${sessionId}/create-planner-block`, {
+    method: "POST",
+  });
+}
 
 export function completeMealPrepSession(sessionId: number): Promise<MealPrepSession> {
   return request<MealPrepSession>(`/meals/meal-prep/${sessionId}/complete`, {
@@ -2337,24 +2431,24 @@ export function unpinCoreReviewItem(reviewId: number): Promise<ReviewItem> {
   return request<ReviewItem>(`/core/review/${reviewId}/unpin`, { method: "POST" });
 }
 
-export function bulkResolveReviewItems(reviewItemIds: number[], reason?: string): Promise<ReviewItem[]> {
-  return request<ReviewItem[]>("/core/review/bulk-resolve", {
+export function bulkResolveReviewItems(reviewItemIds: number[], reason?: string): Promise<ReviewBulkActionSummary> {
+  return request<ReviewBulkActionSummary>("/core/review/bulk/resolve", {
     method: "POST",
-    body: JSON.stringify({ review_item_ids: reviewItemIds, reason: reason || null }),
+    body: JSON.stringify({ item_ids: reviewItemIds, reason: reason || null }),
   });
 }
 
-export function bulkDismissReviewItems(reviewItemIds: number[], reason?: string): Promise<ReviewItem[]> {
-  return request<ReviewItem[]>("/core/review/bulk-dismiss", {
+export function bulkDismissReviewItems(reviewItemIds: number[], reason?: string): Promise<ReviewBulkActionSummary> {
+  return request<ReviewBulkActionSummary>("/core/review/bulk/dismiss", {
     method: "POST",
-    body: JSON.stringify({ review_item_ids: reviewItemIds, reason: reason || null }),
+    body: JSON.stringify({ item_ids: reviewItemIds, reason: reason || null }),
   });
 }
 
-export function bulkSnoozeReviewItems(reviewItemIds: number[], snoozedUntil: string, reason?: string): Promise<ReviewItem[]> {
-  return request<ReviewItem[]>("/core/review/bulk-snooze", {
+export function bulkSnoozeReviewItems(reviewItemIds: number[], snoozedUntil: string, reason?: string): Promise<ReviewBulkActionSummary> {
+  return request<ReviewBulkActionSummary>("/core/review/bulk/snooze", {
     method: "POST",
-    body: JSON.stringify({ review_item_ids: reviewItemIds, snoozed_until: snoozedUntil, reason: reason || null }),
+    body: JSON.stringify({ item_ids: reviewItemIds, snooze_until: snoozedUntil, reason: reason || null }),
   });
 }
 
@@ -2499,6 +2593,7 @@ export function runSmokeCheck(): Promise<SmokeCheckResult> {
 export function seedDemoData(confirm = false): Promise<DemoDataResult> {
   return request<DemoDataResult>("/core/demo-data/seed", {
     method: "POST",
+    headers: confirm ? { "X-Demo-Confirm": "yes" } : undefined,
     body: JSON.stringify({ confirm }),
   });
 }
@@ -2506,6 +2601,7 @@ export function seedDemoData(confirm = false): Promise<DemoDataResult> {
 export function clearDemoData(confirm = false): Promise<DemoDataResult> {
   return request<DemoDataResult>("/core/demo-data/clear", {
     method: "POST",
+    headers: confirm ? { "X-Demo-Confirm": "yes" } : undefined,
     body: JSON.stringify({ confirm }),
   });
 }
@@ -2674,6 +2770,27 @@ export function dismissReminder(reminderId: number): Promise<Reminder> {
 
 export function completeReminder(reminderId: number): Promise<Reminder> {
   return request<Reminder>(`/reminders/${reminderId}/complete`, { method: "POST" });
+}
+
+export function bulkSnoozeReminders(reminderIds: number[], snoozeUntil: string): Promise<BulkActionSummary> {
+  return request<BulkActionSummary>("/reminders/bulk/snooze", {
+    method: "POST",
+    body: JSON.stringify({ item_ids: reminderIds, snooze_until: snoozeUntil }),
+  });
+}
+
+export function bulkCompleteReminders(reminderIds: number[]): Promise<BulkActionSummary> {
+  return request<BulkActionSummary>("/reminders/bulk/complete", {
+    method: "POST",
+    body: JSON.stringify({ item_ids: reminderIds }),
+  });
+}
+
+export function bulkArchiveReminders(reminderIds: number[]): Promise<BulkActionSummary> {
+  return request<BulkActionSummary>("/reminders/bulk/archive", {
+    method: "POST",
+    body: JSON.stringify({ item_ids: reminderIds }),
+  });
 }
 
 export function getReminderRules(): Promise<ReminderRule[]> {
@@ -3042,6 +3159,13 @@ export function cancelAssistantProposal(proposalId: number): Promise<AssistantPr
 
 export function validateAssistantProposal(proposalId: number): Promise<AssistantProposal> {
   return request<AssistantProposal>(`/assistant/proposals/${proposalId}/validate`, { method: "POST" });
+}
+
+export function patchAssistantProposalParameters(proposalId: number, parameters: Record<string, unknown>): Promise<AssistantProposal> {
+  return request<AssistantProposal>(`/assistant/proposals/${proposalId}/parameters`, {
+    method: "PATCH",
+    body: JSON.stringify({ parameters }),
+  });
 }
 
 export function getAssistantActionLogs(): Promise<AssistantActionLog[]> {

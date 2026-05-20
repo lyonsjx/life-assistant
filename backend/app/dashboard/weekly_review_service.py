@@ -414,7 +414,7 @@ def get_weekly_review_dashboard(session: Session, week_start: date) -> Dashboard
         calendar_sync_summary=calendar_sync_summary,
         system_health_summary=get_system_health_summary(session),
         suggested_next_week_actions=suggested_next_week_actions,
-        weekly_insights=active_insights(session, limit=8),
+        weekly_insights=active_insights(session, exclude_source_module="ai_insights", limit=8),
         existing_weekly_review=review,
         metrics=saved_metrics,
     )

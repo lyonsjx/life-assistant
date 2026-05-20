@@ -48,6 +48,7 @@ export type Habit = {
   frequency: string;
   area: string | null;
   is_active: boolean;
+  unlocks_habit_id: number | null;
   created_at: string;
 };
 
@@ -57,6 +58,17 @@ export type NewHabit = {
   frequency?: string;
   area?: string | null;
   is_active?: boolean;
+  unlocks_habit_id?: number | null;
+};
+
+export type HabitStreakState = {
+  habit_id: number;
+  habit_name: string;
+  current_streak: number;
+  longest_streak: number;
+  last_completed_on: string | null;
+  at_risk: boolean;
+  recent_completion_rate: number;
 };
 
 export type SmokeStatus = "ok" | "warning" | "error";
@@ -338,6 +350,7 @@ export type AssistantProposal = {
   assistant_message_id: number | null;
   title: string;
   description: string | null;
+  human_preview: string | null;
   proposal_type: string;
   status: string;
   proposed_actions_json: string;
@@ -672,6 +685,35 @@ export type NewScheduleRequest = Omit<ScheduleRequest, "id" | "created_at" | "up
 
 export type ScheduleRequestUpdate = Partial<NewScheduleRequest>;
 
+export type ScheduleSlotSearchRequest = {
+  title: string;
+  estimated_minutes: number;
+  requested_category?: string;
+  rigidity?: string;
+  earliest_date?: string | null;
+  latest_date?: string | null;
+  preferred_window?: "morning" | "afternoon" | "evening" | "night" | "any" | string | null;
+  source_module?: string;
+  source_object_type?: string | null;
+  source_object_id?: number | null;
+  priority?: string;
+};
+
+export type ScheduleSlotPlacementRequest = ScheduleSlotSearchRequest & {
+  target_date: string;
+  start_time: string;
+  end_time: string;
+};
+
+export type ScheduleSlotProposal = {
+  found: boolean;
+  target_date?: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  label?: string | null;
+  reason?: string | null;
+};
+
 export type ScheduleConflict = {
   id: number;
   date: string | null;
@@ -779,7 +821,7 @@ export type Insight = {
   id: number;
   title: string;
   description: string | null;
-  insight_type: "trend" | "warning" | "suggestion" | "reminder" | "pattern" | "missing_data" | "conflict" | "achievement";
+  insight_type: "trend" | "warning" | "suggestion" | "reminder" | "pattern" | "missing_data" | "conflict" | "achievement" | "hypothesis";
   source_module: string;
   severity: "info" | "low" | "medium" | "high" | "critical";
   status: "active" | "dismissed" | "resolved" | "archived";
@@ -794,6 +836,7 @@ export type Insight = {
   data_start_date: string | null;
   data_end_date: string | null;
   raw_context_json: string | null;
+  evidence_json: Array<{ source?: string; key?: string; value?: unknown }> | null;
   created_at: string;
   updated_at: string | null;
   resolved_at: string | null;
@@ -819,7 +862,7 @@ export type InsightRuleUpdate = Partial<Pick<InsightRule, "name" | "description"
 
 export type InsightRun = {
   id: number;
-  run_type: "today" | "weekly" | "module" | "full";
+  run_type: "today" | "weekly" | "module" | "full" | "ai_weekly";
   status: "pending" | "running" | "completed" | "failed";
   started_at: string | null;
   finished_at: string | null;
@@ -827,9 +870,18 @@ export type InsightRun = {
   insights_updated: number;
   insights_resolved: number;
   error_message: string | null;
+  notes: string | null;
   created_at: string;
   updated_at: string | null;
 };
+
+export type AIWeeklyInsightsRunResponse =
+  | (InsightRun & { skipped: false })
+  | {
+      skipped: true;
+      next_available_at: string;
+      last_run_id: number;
+    };
 
 export type TrendMetric = {
   id: number;
@@ -852,9 +904,21 @@ export type DailyAutopilotSummary = {
   last_updated_at: string;
 };
 
+export type DailyBriefing = {
+  target_date: string;
+  weather_sentence: string | null;
+  schedule_sentence: string | null;
+  habit_sentence: string | null;
+  meals_sentence: string | null;
+  finance_sentence: string | null;
+  closing_sentence: string | null;
+  generated_at: string;
+};
+
 export type TodayDashboardSummary = {
   date: string;
   daily_autopilot: DailyAutopilotSummary | null;
+  daily_briefing: DailyBriefing | null;
   today_time_blocks: TimeBlock[];
   top_priority_action_items: ActionItem[];
   open_review_items: ReviewItem[];
@@ -891,6 +955,7 @@ export type TodayDashboardSummary = {
   system_health_summary: SystemHealthSummary;
   setup_status: Record<string, unknown> | null;
   setup_warnings: Record<string, unknown>[];
+  habit_streaks: HabitStreakState[];
   daily_check_in: DailyCheckIn | null;
   daily_closeout: DailyCloseout | null;
 };
@@ -1203,6 +1268,20 @@ export type ReviewQueueGrouped = {
   group_by: string;
   groups: Record<string, ReviewItem[]>;
   total: number;
+};
+
+export type ReviewBulkActionSummary = {
+  resolved: number;
+  dismissed: number;
+  snoozed: number;
+  affected_ids: number[];
+  failed: { item_id: number; reason: string }[];
+};
+
+export type BulkActionSummary = {
+  resolved: number;
+  affected_ids: number[];
+  failed: { item_id: number; reason: string }[];
 };
 
 export type AuditLog = {
@@ -1998,6 +2077,15 @@ export type RecipeDetail = {
   tags: RecipeTag[];
 };
 
+export type RecipePossibleDuplicate = {
+  id: number;
+  recipe: Recipe;
+  candidate_recipe: Recipe;
+  similarity_score: number;
+  status: string;
+  created_at: string;
+};
+
 export type MealPlan = {
   id: number;
   week_start_date: string;
@@ -2115,6 +2203,7 @@ export type ShoppingTrip = {
   planned_start_time: string | null;
   planned_end_time: string | null;
   status: string;
+  completed_at: string | null;
   schedule_request_id: number | null;
   planner_time_block_id: number | null;
   notes: string | null;
@@ -2122,7 +2211,7 @@ export type ShoppingTrip = {
   updated_at: string | null;
 };
 
-export type NewShoppingTrip = Omit<ShoppingTrip, "id" | "created_at" | "updated_at">;
+export type NewShoppingTrip = Omit<ShoppingTrip, "id" | "created_at" | "updated_at" | "completed_at">;
 export type ShoppingTripUpdate = Partial<NewShoppingTrip>;
 
 export type MealPrepSession = {
@@ -2214,6 +2303,11 @@ export type RecipeSiteImportCreateRequest = {
   crawl_delay_seconds?: number | null;
   discovery_method?: string | null;
   sitemap_only?: boolean;
+};
+
+export type RecipeSiteRecommendedSource = {
+  name: string;
+  url: string;
 };
 
 export type RecipeSiteCandidateUrl = {

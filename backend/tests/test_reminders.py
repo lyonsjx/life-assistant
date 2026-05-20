@@ -251,6 +251,99 @@ def test_snoozing_dismissing_and_completing_reminder(client: TestClient) -> None
     assert completed.json()["status"] == "completed"
 
 
+def test_bulk_complete_reminders_happy_path_and_audit_log(client: TestClient) -> None:
+    reminders = [
+        client.post(
+            "/reminders",
+            json={
+                "title": f"Bulk complete {index}",
+                "source_module": "core",
+                "source_object_type": "manual",
+                "source_object_id": 50 + index,
+                "reminder_type": "time_based",
+                "trigger_at": future_time(),
+                "priority": "medium",
+                "status": "pending",
+            },
+        ).json()
+        for index in range(3)
+    ]
+
+    response = client.post("/reminders/bulk/complete", json={"item_ids": [reminder["id"] for reminder in reminders]})
+    audit_rows = client.get("/core/audit-log", params={"module": "reminders", "limit": 10}).json()
+
+    assert response.status_code == 200
+    assert response.json()["resolved"] == 3
+    assert response.json()["failed"] == []
+    assert all(client.get(f"/reminders/{reminder['id']}").json()["status"] == "completed" for reminder in reminders)
+    assert any(row["action"] == "bulk_complete_reminders" and row["object_type"] == "reminder" for row in audit_rows)
+
+
+def test_bulk_snooze_reminders_partial_failure(client: TestClient) -> None:
+    reminder = client.post(
+        "/reminders",
+        json={
+            "title": "Bulk snooze me",
+            "source_module": "core",
+            "source_object_type": "manual",
+            "source_object_id": 60,
+            "reminder_type": "time_based",
+            "trigger_at": future_time(),
+            "priority": "medium",
+            "status": "pending",
+        },
+    ).json()
+    snooze_until = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+
+    response = client.post("/reminders/bulk/snooze", json={"item_ids": [reminder["id"], 999999], "snooze_until": snooze_until})
+
+    assert response.status_code == 200
+    assert response.json()["resolved"] == 1
+    assert response.json()["failed"] == [{"item_id": 999999, "reason": "Reminder not found"}]
+    updated = client.get(f"/reminders/{reminder['id']}").json()
+    assert updated["status"] == "snoozed"
+    assert updated["snoozed_until"] is not None
+
+
+def test_bulk_archive_reminders_and_complete_idempotent(client: TestClient) -> None:
+    reminder = client.post(
+        "/reminders",
+        json={
+            "title": "Bulk archive me",
+            "source_module": "core",
+            "source_object_type": "manual",
+            "source_object_id": 70,
+            "reminder_type": "time_based",
+            "trigger_at": future_time(),
+            "priority": "medium",
+            "status": "pending",
+        },
+    ).json()
+    completed = client.post(
+        "/reminders",
+        json={
+            "title": "Already complete",
+            "source_module": "core",
+            "source_object_type": "manual",
+            "source_object_id": 71,
+            "reminder_type": "time_based",
+            "trigger_at": future_time(),
+            "priority": "medium",
+            "status": "completed",
+        },
+    ).json()
+
+    archived_once = client.post("/reminders/bulk/archive", json={"item_ids": [reminder["id"]]})
+    archived_twice = client.post("/reminders/bulk/archive", json={"item_ids": [reminder["id"]]})
+    completed_again = client.post("/reminders/bulk/complete", json={"item_ids": [completed["id"]]})
+
+    assert archived_once.json()["resolved"] == 1
+    assert archived_twice.json()["resolved"] == 1
+    assert client.get(f"/reminders/{reminder['id']}").json()["status"] == "archived"
+    assert completed_again.json()["resolved"] == 1
+    assert completed_again.json()["failed"] == []
+
+
 def test_overdue_reminder_detection(client: TestClient) -> None:
     client.post(
         "/reminders",

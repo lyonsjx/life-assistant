@@ -558,7 +558,7 @@ export default function SystemSection() {
   async function handleClearDemoData() {
     const confirmed = await confirm({
       title: "Clear demo data?",
-      description: "Only demo-marked data will be removed. A database backup will be created before anything is deleted.",
+      description: "Only demo-marked data will be removed. Real personal records are left alone.",
       confirmLabel: "Clear demo data",
       destructive: true,
     });
@@ -812,7 +812,7 @@ export default function SystemSection() {
           ) : (
             <div className="grid gap-4">
               <div className="rounded-lg border border-cyan-100 bg-cyan-50 p-4 text-sm text-cyan-950">
-                Seeded records use fake names, fake metrics, and demo markers. Clearing demo data deletes only demo-marked rows and creates a database backup first.
+                Seeded records use fake names, fake metrics, and demo markers. Clearing demo data deletes only demo-marked rows.
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button

@@ -37,6 +37,7 @@ from ..models import (
 )
 from ..reminders.service import create_reminder
 from ..scheduling.schedule_requests import create_schedule_request, update_schedule_request
+from .planner_actions import reschedule_blocks_to_window
 from .proposal_schema import parse_actions
 from .proposal_validator import validate_proposal
 from .safety import safe_json
@@ -221,6 +222,16 @@ def execute_action(session: Session, action: dict[str, Any]) -> Any:
     if action_type == "run_backup":
         backup = create_full_backup(session, BackupRunRequest(backup_type="full", backup_folder=payload.get("backup_folder")))
         return {"backup_run_id": backup.id, "status": backup.status, "file_path": backup.file_path}
+
+    if action_type == "open_route":
+        return {"navigate": payload.get("route"), "label": payload.get("label")}
+
+    if action_type == "reschedule_blocks_to_window":
+        return reschedule_blocks_to_window(
+            session,
+            time_block_ids=[int(value) for value in payload.get("time_block_ids") or []],
+            target_window=str(payload.get("target_window") or ""),
+        )
 
     raise ValueError(f"Unsupported assistant action: {action_type}")
 

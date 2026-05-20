@@ -9,6 +9,7 @@ import {
   createScheduleRequest,
   detectScheduleConflicts,
   dismissScheduleConflict,
+  findScheduleSlot,
   generateScheduleWeek,
   getOpenScheduleConflicts,
   getScheduleRequests,
@@ -37,7 +38,7 @@ import { RequestsDrawer } from "./components/planner/RequestsDrawer";
 import { buildScheduleRequestPayload, ScheduleRequestDrawer, type ScheduleRequestForm } from "./components/planner/ScheduleRequestDrawer";
 import { TimeBlockDetailDrawer } from "./components/planner/TimeBlockDetailDrawer";
 import { TimeBlockEditDrawer, type TimeBlockEditForm } from "./components/planner/TimeBlockEditDrawer";
-import type { ScheduleConflict, ScheduleRequest, ScheduleWeek, TimeBlock } from "./types";
+import type { ScheduleConflict, ScheduleRequest, ScheduleSlotProposal, ScheduleSlotSearchRequest, ScheduleWeek, TimeBlock } from "./types";
 
 type WeekDay = {
   key: string;
@@ -70,6 +71,84 @@ type PlannerCalendarPageProps = {
   onDeleteGoogleEvent: (block: TimeBlock) => Promise<void>;
   onNavigate: (view: string) => void;
 };
+
+type PlannerSlotRecovery = {
+  blockTitle: string;
+  attemptedDate: string;
+  attemptedTime: string;
+  request: ScheduleSlotSearchRequest;
+  existingBlockId: number;
+  proposal?: ScheduleSlotProposal | null;
+  reason?: string | null;
+};
+
+type PlannerLoadPhase = "initial" | "deferred" | "drawer" | "interaction";
+type PlannerLoadTiming = {
+  endpoint: string;
+  phase: PlannerLoadPhase;
+  started_at_ms: number;
+  ended_at_ms: number;
+  ms: number;
+  ok: boolean;
+};
+
+function isPlannerLoadMeasurementEnabled() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("measurePlannerLoad") === "1" || window.localStorage.getItem("lifeAssistant.measurePlannerLoad") === "1";
+  } catch {
+    return false;
+  }
+}
+
+function recordPlannerLoadTiming(entry: PlannerLoadTiming) {
+  if (!isPlannerLoadMeasurementEnabled()) return;
+  const target = window as Window & { __lifeAssistantPlannerTimings?: PlannerLoadTiming[] };
+  target.__lifeAssistantPlannerTimings = [...(target.__lifeAssistantPlannerTimings ?? []), entry];
+  console.info("life-assistant:planner-load", entry);
+}
+
+async function timedPlannerLoad<T>(endpoint: string, phase: PlannerLoadPhase, callback: () => Promise<T>): Promise<T> {
+  const shouldMeasure = isPlannerLoadMeasurementEnabled();
+  const startedAt = shouldMeasure ? performance.now() : 0;
+  try {
+    const result = await callback();
+    if (shouldMeasure) {
+      const endedAt = performance.now();
+      recordPlannerLoadTiming({
+        endpoint,
+        phase,
+        started_at_ms: Math.round(startedAt * 10) / 10,
+        ended_at_ms: Math.round(endedAt * 10) / 10,
+        ms: Math.round((endedAt - startedAt) * 10) / 10,
+        ok: true,
+      });
+    }
+    return result;
+  } catch (error) {
+    if (shouldMeasure) {
+      const endedAt = performance.now();
+      recordPlannerLoadTiming({
+        endpoint,
+        phase,
+        started_at_ms: Math.round(startedAt * 10) / 10,
+        ended_at_ms: Math.round(endedAt * 10) / 10,
+        ms: Math.round((endedAt - startedAt) * 10) / 10,
+        ok: false,
+      });
+    }
+    throw error;
+  }
+}
+
+function schedulePlannerIdleWork(callback: () => void) {
+  const requestIdle = (window as Window & { requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number }).requestIdleCallback;
+  if (requestIdle) {
+    requestIdle(callback, { timeout: 1400 });
+    return;
+  }
+  window.setTimeout(callback, 300);
+}
 
 function mobileDefaultView(): PlannerViewName {
   return typeof window !== "undefined" && window.matchMedia("(max-width: 640px)").matches ? "timeGridDay" : "timeGridWeek";
@@ -112,6 +191,30 @@ function rangeEndKey(end: Date | null) {
   return formatDateKey(copy);
 }
 
+function recoveryForMovedBlock(block: TimeBlock, start: Date, end: Date): PlannerSlotRecovery {
+  const attemptedDate = formatDateKey(start);
+  const estimatedMinutes = Math.max(15, Math.round((end.getTime() - start.getTime()) / 60_000) || block.estimated_minutes || 30);
+  return {
+    blockTitle: block.title,
+    attemptedDate,
+    attemptedTime: dateToTime(start),
+    existingBlockId: block.id,
+    request: {
+      title: block.title,
+      estimated_minutes: estimatedMinutes,
+      requested_category: block.category || "general",
+      rigidity: block.rigidity || "flexible",
+      earliest_date: attemptedDate,
+      latest_date: attemptedDate,
+      preferred_window: "any",
+      source_module: "planner",
+      source_object_type: block.source_type,
+      source_object_id: block.source_id,
+      priority: block.priority || "medium",
+    },
+  };
+}
+
 export default function PlannerCalendarPage({
   scheduleWeek,
   weekDays,
@@ -138,6 +241,8 @@ export default function PlannerCalendarPage({
 }: PlannerCalendarPageProps) {
   const { confirm, confirmationDialog } = useConfirmDialog();
   const calendarRef = useRef<FullCalendar>(null);
+  const loadedWeeksRef = useRef<Record<string, ScheduleWeek>>({});
+  const plannerSupportLoadedRef = useRef(false);
   const [view, setView] = useState<PlannerViewName>(mobileDefaultView);
   const [calendarTitle, setCalendarTitle] = useState("Planner");
   const [rangeStart, setRangeStart] = useState<Date | null>(null);
@@ -159,17 +264,32 @@ export default function PlannerCalendarPage({
   const [schedulerRunning, setSchedulerRunning] = useState(false);
   const [calendarError, setCalendarError] = useState<string | null>(null);
   const [calendarMessage, setCalendarMessage] = useState<string | null>(null);
-  const [calendarConstraint, setCalendarConstraint] = useState<{ blockTitle: string; attemptedDate: string; attemptedTime: string } | null>(null);
+  const [calendarConstraint, setCalendarConstraint] = useState<PlannerSlotRecovery | null>(null);
   const [defaultView, setDefaultView] = useState<PlannerViewName>(mobileDefaultView);
   const [dayStart, setDayStart] = useState("06:00");
   const [dayEnd, setDayEnd] = useState("23:59");
   const [slotDuration, setSlotDuration] = useState("01:00:00");
   const [showWeekends, setShowWeekends] = useState(true);
 
+  function cacheScheduleWeeks(weeks: ScheduleWeek[]) {
+    setLoadedWeeks((current) => {
+      const next = { ...current };
+      weeks.forEach((week) => {
+        next[week.week_start] = week;
+      });
+      loadedWeeksRef.current = next;
+      return next;
+    });
+  }
+
   useEffect(() => {
     if (!scheduleWeek) return;
-    setLoadedWeeks((current) => ({ ...current, [scheduleWeek.week_start]: scheduleWeek }));
+    cacheScheduleWeeks([scheduleWeek]);
   }, [scheduleWeek]);
+
+  useEffect(() => {
+    loadedWeeksRef.current = loadedWeeks;
+  }, [loadedWeeks]);
 
   const visibleWeeks = useMemo(() => Object.values(loadedWeeks), [loadedWeeks]);
   const allBlocks = useMemo(() => scheduleWeekToBlocks(visibleWeeks), [visibleWeeks]);
@@ -190,14 +310,18 @@ export default function PlannerCalendarPage({
   const pendingRequestCount = requests.filter((request) => request.status === "pending").length;
   const currentWeekStart = startOfWeekKey(rangeStart ?? new Date(`${weekDays[0]?.key ?? formatDateKey()}T00:00:00`));
 
-  async function loadPlannerDrawers() {
+  async function loadPlannerSupportData(phase: PlannerLoadPhase = "drawer") {
     setDrawerLoading(true);
     setCalendarError(null);
     setCalendarConstraint(null);
     try {
-      const [requestRows, conflictRows] = await Promise.all([getScheduleRequests(), getOpenScheduleConflicts()]);
+      const [requestRows, conflictRows] = await Promise.all([
+        timedPlannerLoad("getScheduleRequests", phase, () => getScheduleRequests()),
+        timedPlannerLoad("getOpenScheduleConflicts", phase, () => getOpenScheduleConflicts()),
+      ]);
       setRequests(requestRows);
       setConflicts(conflictRows);
+      plannerSupportLoadedRef.current = true;
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to load planner requests or conflicts."));
     } finally {
@@ -205,22 +329,19 @@ export default function PlannerCalendarPage({
     }
   }
 
-  async function loadVisibleRange(start = rangeStart, end = rangeEnd) {
+  async function loadVisibleRange(start = rangeStart, end = rangeEnd, phase: PlannerLoadPhase = "initial") {
     if (!start || !end) return;
     setCalendarLoading(true);
     setCalendarError(null);
     setCalendarConstraint(null);
     try {
       const weekKeys = weekStartsForRange(start, end);
-      const weeks = await Promise.all(weekKeys.map((weekStart) => getScheduleWeek(weekStart)));
-      setLoadedWeeks((current) => {
-        const next = { ...current };
-        weeks.forEach((week) => {
-          next[week.week_start] = week;
-        });
-        return next;
-      });
-      await loadPlannerDrawers();
+      const parentOwnedWeekStart = weekDays[0]?.key;
+      const missingWeekKeys = weekKeys.filter((weekStart) => !loadedWeeksRef.current[weekStart] && !(isLoadingSchedule && weekStart === parentOwnedWeekStart));
+      if (missingWeekKeys.length) {
+        const weeks = await Promise.all(missingWeekKeys.map((weekStart) => timedPlannerLoad(`getScheduleWeek:${weekStart}`, phase, () => getScheduleWeek(weekStart))));
+        cacheScheduleWeeks(weeks);
+      }
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to load planner calendar."));
     } finally {
@@ -229,14 +350,32 @@ export default function PlannerCalendarPage({
   }
 
   useEffect(() => {
-    void loadPlannerDrawers();
+    schedulePlannerIdleWork(() => {
+      if (!plannerSupportLoadedRef.current) void loadPlannerSupportData("deferred");
+    });
   }, []);
+
+  function ensurePlannerSupportData() {
+    if (!plannerSupportLoadedRef.current) {
+      void loadPlannerSupportData("drawer");
+    }
+  }
+
+  function openRequestsDrawer() {
+    setShowRequestsDrawer(true);
+    ensurePlannerSupportData();
+  }
+
+  function openConflictsDrawer() {
+    setShowConflictsDrawer(true);
+    ensurePlannerSupportData();
+  }
 
   function handleDatesSet(arg: DatesSetArg) {
     setCalendarTitle(arg.view.title);
     setRangeStart(arg.start);
     setRangeEnd(arg.end);
-    void loadVisibleRange(arg.start, arg.end);
+    void loadVisibleRange(arg.start, arg.end, "initial");
   }
 
   function calendarApi() {
@@ -308,16 +447,76 @@ export default function PlannerCalendarPage({
         start_time: dateToTime(arg.event.start),
         end_time: dateToTime(end),
       });
-      await loadVisibleRange();
+      await loadVisibleRange(undefined, undefined, "interaction");
       await onRefreshSchedule();
       setCalendarMessage(`Moved "${block.title}" to ${formatDateKey(arg.event.start)} at ${dateToTime(arg.event.start)}.`);
     } catch (caught) {
       const message = friendlyErrorMessage(caught, "Unable to move time block.");
       setCalendarError(message);
       if (message.toLowerCase().includes("already has") || message.toLowerCase().includes("already taken")) {
-        setCalendarConstraint({ blockTitle: block.title, attemptedDate: formatDateKey(arg.event.start), attemptedTime: dateToTime(arg.event.start) });
+        setCalendarConstraint(recoveryForMovedBlock(block, arg.event.start, end));
       }
       arg.revert();
+    }
+  }
+
+  async function handleFindConstraintSlot() {
+    if (!calendarConstraint) return;
+    try {
+      const proposal = await findScheduleSlot(calendarConstraint.request);
+      setCalendarConstraint((current) => (current ? { ...current, proposal, reason: proposal.found ? null : proposal.reason || "No open slot fits inside that allowed date window." } : current));
+    } catch (caught) {
+      setCalendarConstraint((current) => (current ? { ...current, proposal: null, reason: friendlyErrorMessage(caught, "I could not check the calendar for another slot.") } : current));
+    }
+  }
+
+  async function handleConfirmConstraintSlot() {
+    if (!calendarConstraint?.proposal?.found || !calendarConstraint.proposal.target_date || !calendarConstraint.proposal.start_time || !calendarConstraint.proposal.end_time) return;
+    try {
+      await updateTimeBlock(calendarConstraint.existingBlockId, {
+        date: calendarConstraint.proposal.target_date,
+        start_time: calendarConstraint.proposal.start_time,
+        end_time: calendarConstraint.proposal.end_time,
+      });
+      await loadVisibleRange(undefined, undefined, "interaction");
+      await onRefreshSchedule();
+      setCalendarMessage(`Placed "${calendarConstraint.blockTitle}" ${calendarConstraint.proposal.label ?? "in the open slot"}.`);
+      setCalendarError(null);
+      setCalendarConstraint(null);
+    } catch (caught) {
+      setCalendarConstraint((current) => (current ? { ...current, reason: friendlyErrorMessage(caught, "That slot is not available anymore.") } : current));
+    }
+  }
+
+  async function handleCreateFlexibleFromConstraint() {
+    if (!calendarConstraint) return;
+    try {
+      await createScheduleRequest({
+        title: calendarConstraint.request.title,
+        description: "Created after a time overlap. The Planner can place this wherever it fits.",
+        source_module: calendarConstraint.request.source_module ?? "planner",
+        source_object_type: calendarConstraint.request.source_object_type ?? null,
+        source_object_id: calendarConstraint.request.source_object_id ?? null,
+        requested_category: calendarConstraint.request.requested_category ?? "general",
+        estimated_minutes: calendarConstraint.request.estimated_minutes,
+        priority: calendarConstraint.request.priority ?? "medium",
+        rigidity: "flexible",
+        earliest_date: calendarConstraint.request.earliest_date ?? calendarConstraint.attemptedDate,
+        latest_date: calendarConstraint.request.latest_date ?? calendarConstraint.attemptedDate,
+        preferred_days: null,
+        preferred_time_of_day: null,
+        avoid_before_time: null,
+        avoid_after_time: null,
+        recurrence_rule: null,
+        status: "pending",
+        notes: "Created from overlap recovery.",
+      });
+      await loadPlannerSupportData("interaction");
+      setCalendarMessage("Created a flexible request. The Planner can place it when there is room.");
+      setCalendarError(null);
+      setCalendarConstraint(null);
+    } catch (caught) {
+      setCalendarConstraint((current) => (current ? { ...current, reason: friendlyErrorMessage(caught, "Unable to create a flexible request.") } : current));
     }
   }
 
@@ -328,8 +527,8 @@ export default function PlannerCalendarPage({
     setCalendarConstraint(null);
     try {
       const week = await generateScheduleWeek({ week_start: currentWeekStart });
-      setLoadedWeeks((current) => ({ ...current, [week.week_start]: week }));
-      await Promise.all([loadVisibleRange(), loadPlannerDrawers()]);
+      cacheScheduleWeeks([week]);
+      await Promise.all([loadVisibleRange(undefined, undefined, "interaction"), loadPlannerSupportData("interaction")]);
       setCalendarMessage("This week has been refreshed.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to generate week."));
@@ -341,7 +540,7 @@ export default function PlannerCalendarPage({
   async function handlePlanToday() {
     await onGenerateDay();
     calendarApi()?.today();
-    await loadVisibleRange();
+    await loadVisibleRange(undefined, undefined, "interaction");
   }
 
   async function handleCreateRequest(event: FormEvent<HTMLFormElement>) {
@@ -362,7 +561,7 @@ export default function PlannerCalendarPage({
         placementAttempted = false;
       }
       setShowRequestDrawer(false);
-      await Promise.all([loadVisibleRange(), loadPlannerDrawers(), onRefreshSchedule()]);
+      await Promise.all([loadVisibleRange(undefined, undefined, "interaction"), loadPlannerSupportData("interaction"), onRefreshSchedule()]);
       setCalendarMessage(placementAttempted ? "Request saved. The Planner tried to place it right away." : "Request saved. It is parked in Requests until the Planner can place it.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to create schedule request."));
@@ -381,7 +580,7 @@ export default function PlannerCalendarPage({
         start_date: rangeStart ? formatDateKey(rangeStart) : currentWeekStart,
         end_date: rangeEndKey(rangeEnd),
       });
-      await Promise.all([loadVisibleRange(), loadPlannerDrawers(), onRefreshSchedule()]);
+      await Promise.all([loadVisibleRange(undefined, undefined, "interaction"), loadPlannerSupportData("interaction"), onRefreshSchedule()]);
       setCalendarMessage("The Planner placed the requests it could fit.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to process pending requests."));
@@ -410,7 +609,7 @@ export default function PlannerCalendarPage({
   async function handleResolveConflict(conflict: ScheduleConflict) {
     try {
       await resolveScheduleConflict(conflict.id);
-      await loadPlannerDrawers();
+      await loadPlannerSupportData("interaction");
       setCalendarMessage("Schedule note marked handled.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to resolve conflict."));
@@ -420,7 +619,7 @@ export default function PlannerCalendarPage({
   async function handleDismissConflict(conflict: ScheduleConflict) {
     try {
       await dismissScheduleConflict(conflict.id);
-      await loadPlannerDrawers();
+      await loadPlannerSupportData("interaction");
       setCalendarMessage("Schedule note dismissed.");
     } catch (caught) {
       setCalendarError(friendlyErrorMessage(caught, "Unable to dismiss conflict."));
@@ -429,12 +628,12 @@ export default function PlannerCalendarPage({
 
   async function refreshAfterBlockAction(action: () => Promise<void>) {
     await action();
-    await loadVisibleRange();
+    await loadVisibleRange(undefined, undefined, "interaction");
   }
 
   async function handleEditSubmit(event: FormEvent<HTMLFormElement>) {
     await onBlockEditSubmit(event);
-    await loadVisibleRange();
+    await loadVisibleRange(undefined, undefined, "interaction");
   }
 
   return (
@@ -455,8 +654,8 @@ export default function PlannerCalendarPage({
         onGenerateWeek={() => void handleGenerateVisibleWeek()}
         onPlanToday={() => void handlePlanToday()}
         onNewRequest={() => openNewRequest(rangeStart ? formatDateKey(rangeStart) : formatDateKey(), "09:00")}
-        onOpenRequests={() => setShowRequestsDrawer(true)}
-        onOpenConflicts={() => setShowConflictsDrawer(true)}
+        onOpenRequests={openRequestsDrawer}
+        onOpenConflicts={openConflictsDrawer}
         onOpenSettings={() => setShowSettingsDrawer(true)}
         onProcessPending={() => void handleProcessPending()}
         onDetectConflicts={() => void handleDetectConflicts()}
@@ -472,23 +671,38 @@ export default function PlannerCalendarPage({
                 <button
                   type="button"
                   className="rounded-md bg-amber-900 px-3 py-2 text-sm font-semibold text-white hover:bg-amber-950"
-                  onClick={() => {
-                    setRequestForm({
-                      ...initialRequestForm(calendarConstraint.attemptedDate, calendarConstraint.attemptedTime),
-                      title: calendarConstraint.blockTitle,
-                    });
-                    setShowRequestDrawer(true);
-                  }}
+                  onClick={() => void handleFindConstraintSlot()}
                 >
-                  Ask Planner for another slot
+                  Find another slot
                 </button>
               ) : null}
+              {calendarConstraint?.proposal?.found ? (
+                <>
+                  <span className="inline-flex items-center rounded-md border border-amber-200 bg-white px-3 py-2 text-sm font-semibold text-amber-950">
+                    Place it {calendarConstraint.proposal.label}?
+                  </span>
+                  <button type="button" className="rounded-md bg-amber-900 px-3 py-2 text-sm font-semibold text-white hover:bg-amber-950" onClick={() => void handleConfirmConstraintSlot()}>
+                    Confirm
+                  </button>
+                  <button type="button" className="rounded-md border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950 hover:border-amber-500" onClick={() => setCalendarConstraint((current) => (current ? { ...current, proposal: null } : current))}>
+                    Cancel
+                  </button>
+                </>
+              ) : null}
+              {calendarConstraint?.reason ? (
+                <>
+                  <span className="inline-flex items-center rounded-md border border-amber-200 bg-white px-3 py-2 text-sm font-semibold text-amber-950">{calendarConstraint.reason}</span>
+                  <button type="button" className="rounded-md border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950 hover:border-amber-500" onClick={() => void handleCreateFlexibleFromConstraint()}>
+                    Create flexible request instead
+                  </button>
+                </>
+              ) : null}
               {calendarConstraint ? (
-                <button type="button" className="rounded-md border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950 hover:border-amber-500" onClick={() => setShowConflictsDrawer(true)}>
+                <button type="button" className="rounded-md border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950 hover:border-amber-500" onClick={openConflictsDrawer}>
                   Open schedule notes
                 </button>
               ) : null}
-              <RetryButton onRetry={() => void loadVisibleRange()} isLoading={calendarLoading} label="Refresh calendar" />
+              <RetryButton onRetry={() => void loadVisibleRange(undefined, undefined, "interaction")} isLoading={calendarLoading} label="Refresh calendar" />
               <button
                 type="button"
                 className="rounded-md border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950 hover:border-amber-500"
@@ -632,7 +846,7 @@ export default function PlannerCalendarPage({
         onSlotDurationChange={setSlotDuration}
         onShowWeekendsChange={setShowWeekends}
         onScheduleChanged={async () => {
-          await Promise.all([loadVisibleRange(), onRefreshSchedule()]);
+          await Promise.all([loadVisibleRange(undefined, undefined, "interaction"), onRefreshSchedule()]);
         }}
       />
     </section>

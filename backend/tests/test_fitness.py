@@ -83,6 +83,31 @@ def test_generating_default_hybrid_plan(client: TestClient) -> None:
     assert all(workout["schedule_request_id"] is not None for workout in runs + lifts if workout["fitness_plan_id"] == plan["id"])
 
 
+def test_fitness_demo_workout_seed_is_local_and_idempotent(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "local")
+
+    first = client.post("/fitness/demo-data/workout")
+    second = client.post("/fitness/demo-data/workout")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["id"] == second.json()["id"]
+    assert first.json()["title"].startswith("[Demo]")
+    workouts = client.get("/fitness/running/workouts").json()
+    demo_workouts = [workout for workout in workouts if workout["title"] == first.json()["title"]]
+    assert len(demo_workouts) == 1
+    assert demo_workouts[0]["status"] == "planned"
+
+
+def test_fitness_demo_workout_rejected_in_production(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("AUTH_REQUIRED", "false")
+
+    response = client.post("/fitness/demo-data/workout")
+
+    assert response.status_code == 403
+
+
 def test_fitness_placement_smoke_valid_chain_returns_ok() -> None:
     test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(test_engine)

@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, time, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlmodel import Session, select
+from sqlmodel import Field, SQLModel, Session, select
 
 from ..database import get_session
 from ..models import (
@@ -23,15 +23,93 @@ from ..models import (
     ScheduleRequestRead,
     ScheduleRequestUpdate,
     SchedulingProcessResult,
+    TimeBlock,
+    TimeBlockRead,
 )
 from .conflict_detection import detect_schedule_conflicts, dismiss_conflict, resolve_conflict
 from .energy_profiles import update_energy_profile
 from .load_limits import update_load_limit
-from .planner_engine import approve_or_schedule_request, generate_day_from_requests, generate_week_from_requests, process_pending_requests
-from .schedule_requests import cancel_schedule_request, create_schedule_request, reject_schedule_request, update_schedule_request
+from .planner_engine import approve_or_schedule_request, find_slot_for_request, generate_day_from_requests, generate_week_from_requests, process_pending_requests
+from .schedule_requests import block_has_overlap, cancel_schedule_request, create_one_off_time_block_from_request, create_schedule_request, reject_schedule_request, update_schedule_request
 
 
 router = APIRouter(prefix="/scheduling", tags=["scheduling"])
+
+
+class SlotSearchRequest(SQLModel):
+    title: str = Field(min_length=1, max_length=200)
+    estimated_minutes: int = Field(ge=1, le=1440)
+    requested_category: str = Field(default="general", max_length=80)
+    rigidity: str = Field(default="flexible", max_length=40)
+    earliest_date: date | None = None
+    latest_date: date | None = None
+    preferred_window: str | None = Field(default="any", max_length=40)
+    source_module: str = Field(default="planner", max_length=80)
+    source_object_type: str | None = Field(default=None, max_length=120)
+    source_object_id: int | None = None
+    priority: str = Field(default="medium", max_length=40)
+
+
+class SlotPlacementRequest(SlotSearchRequest):
+    target_date: date
+    start_time: time
+    end_time: time
+
+
+class SlotSearchResponse(SQLModel):
+    found: bool
+    target_date: date | None = None
+    start_time: time | None = None
+    end_time: time | None = None
+    label: str | None = None
+    reason: str | None = None
+
+
+ALLOWED_PREFERRED_WINDOWS = {"morning", "afternoon", "evening", "night", "any", ""}
+
+
+def _slot_dates(payload: SlotSearchRequest) -> tuple[date, date]:
+    today = date.today()
+    earliest = payload.earliest_date or today
+    latest = payload.latest_date or (today + timedelta(days=14))
+    if latest < earliest:
+        raise HTTPException(status_code=400, detail="latest_date must be on or after earliest_date.")
+    return earliest, latest
+
+
+def _preferred_time_of_day(payload: SlotSearchRequest) -> str | None:
+    preferred = (payload.preferred_window or "any").strip().lower()
+    if preferred not in ALLOWED_PREFERRED_WINDOWS:
+        raise HTTPException(status_code=400, detail="preferred_window must be morning, afternoon, evening, night, or any.")
+    return None if preferred in {"", "any"} else preferred
+
+
+def _request_from_slot_payload(payload: SlotSearchRequest, *, earliest: date, latest: date) -> ScheduleRequest:
+    return ScheduleRequest(
+        title=payload.title,
+        source_module=payload.source_module or "planner",
+        source_object_type=payload.source_object_type,
+        source_object_id=payload.source_object_id,
+        requested_category=payload.requested_category or "general",
+        estimated_minutes=payload.estimated_minutes,
+        priority=payload.priority or "medium",
+        rigidity=payload.rigidity or "flexible",
+        earliest_date=earliest,
+        latest_date=latest,
+        preferred_time_of_day=_preferred_time_of_day(payload),
+        status="pending",
+    )
+
+
+def _slot_label(target_date: date, start_time: time, end_time: time) -> str:
+    today = date.today()
+    if target_date == today:
+        day_label = "Today"
+    elif target_date == today + timedelta(days=1):
+        day_label = "Tomorrow"
+    else:
+        day_label = f"{target_date.strftime('%a %b')} {target_date.day}"
+    return f"{day_label} {start_time.strftime('%H:%M')}-{end_time.strftime('%H:%M')}"
 
 
 def request_or_404(session: Session, request_id: int) -> ScheduleRequest:
@@ -109,6 +187,49 @@ def process_requests(
     session: Session = Depends(get_session),
 ) -> SchedulingProcessResult:
     return process_pending_requests(session, start_date=start_date, end_date=end_date)
+
+
+@router.post("/find-slot", response_model=SlotSearchResponse)
+def find_slot(payload: SlotSearchRequest, session: Session = Depends(get_session)) -> SlotSearchResponse:
+    earliest, latest = _slot_dates(payload)
+    request = _request_from_slot_payload(payload, earliest=earliest, latest=latest)
+    slot = find_slot_for_request(session, request, start_date=earliest, end_date=latest)
+    if slot is None:
+        return SlotSearchResponse(found=False, reason="No open slot fits inside that allowed date window.")
+    target_date, start_time, end_time = slot
+    return SlotSearchResponse(
+        found=True,
+        target_date=target_date,
+        start_time=start_time,
+        end_time=end_time,
+        label=_slot_label(target_date, start_time, end_time),
+    )
+
+
+@router.post("/place-at-slot", response_model=TimeBlockRead, status_code=status.HTTP_201_CREATED)
+def place_at_slot(payload: SlotPlacementRequest, session: Session = Depends(get_session)) -> TimeBlock:
+    earliest, latest = _slot_dates(payload)
+    if payload.target_date < earliest or payload.target_date > latest:
+        raise HTTPException(status_code=400, detail="target_date must stay inside the allowed date window.")
+    if payload.end_time <= payload.start_time:
+        raise HTTPException(status_code=400, detail="end_time must be after start_time.")
+    overlapping = block_has_overlap(session, payload.target_date, payload.start_time, payload.end_time)
+    if overlapping is not None:
+        detail = f"That time already has {overlapping.title}. I left everything unchanged."
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+    request = _request_from_slot_payload(payload, earliest=earliest, latest=latest)
+    try:
+        return create_one_off_time_block_from_request(
+            session,
+            request,
+            target_date=payload.target_date,
+            start_time=payload.start_time,
+            end_time=payload.end_time,
+        )
+    except ValueError as exc:
+        if "overlap" in str(exc).lower():
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"{exc}. I left everything unchanged.") from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/conflicts", response_model=list[ScheduleConflictRead])

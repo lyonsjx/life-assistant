@@ -1,16 +1,20 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlmodel import Session, select
 
+from ..core.audit_log import record_audit_log
 from ..database import get_session
 from ..scheduling.time_utils import week_start_for
 from ..models import (
+    BulkActionFailure,
+    BulkActionSummary,
     NotificationEvent,
     NotificationEventRead,
     Reminder,
+    ReminderBulkActionRequest,
     ReminderCreate,
     ReminderDigest,
     ReminderRead,
@@ -23,6 +27,7 @@ from ..models import (
     ReminderSettingsUpdate,
     ReminderSnoozeRequest,
     ReminderUpdate,
+    utc_now,
 )
 from .digest import build_daily_digest, build_weekly_digest
 from .hygiene import (
@@ -66,6 +71,34 @@ def rule_or_404(session: Session, rule_id: int) -> ReminderRule:
     if rule is None:
         raise HTTPException(status_code=404, detail="Reminder rule not found")
     return rule
+
+
+def reminder_bulk_summary(affected_ids: list[int], failed: list[BulkActionFailure]) -> BulkActionSummary:
+    return BulkActionSummary(resolved=len(affected_ids), affected_ids=affected_ids, failed=failed)
+
+
+def record_reminder_bulk_audit(
+    session: Session,
+    *,
+    action: str,
+    requested_ids: list[int],
+    affected_ids: list[int],
+    failed: list[BulkActionFailure],
+    snooze_until: datetime | None = None,
+) -> None:
+    record_audit_log(
+        session,
+        actor="user",
+        module="reminders",
+        action=f"bulk_{action}_reminders",
+        object_type="reminder",
+        after={
+            "requested_ids": requested_ids,
+            "affected_ids": affected_ids,
+            "failed": [failure.model_dump() for failure in failed],
+            "snooze_until": snooze_until.isoformat() if snooze_until else None,
+        },
+    )
 
 
 @router.get("/settings", response_model=ReminderSettingsRead)
@@ -209,6 +242,71 @@ def hygiene_dedupe(session: Session = Depends(get_session)) -> ReminderHygieneRe
 @router.post("/hygiene/run", response_model=ReminderHygieneResult)
 def hygiene_run(session: Session = Depends(get_session)) -> ReminderHygieneResult:
     return run_reminder_hygiene(session)
+
+
+@router.post("/bulk/snooze", response_model=BulkActionSummary)
+def bulk_snooze(payload: ReminderBulkActionRequest, session: Session = Depends(get_session)) -> BulkActionSummary:
+    if payload.snooze_until is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="snooze_until is required for bulk snooze.")
+    affected_ids: list[int] = []
+    failed: list[BulkActionFailure] = []
+    for reminder_id in payload.item_ids:
+        reminder = session.get(Reminder, reminder_id)
+        if reminder is None:
+            failed.append(BulkActionFailure(item_id=reminder_id, reason="Reminder not found"))
+            continue
+        try:
+            updated = snooze_reminder(session, reminder, snoozed_until=payload.snooze_until)
+            if updated.id is not None:
+                affected_ids.append(updated.id)
+        except Exception as exc:  # pragma: no cover - item-level partial success matters here.
+            failed.append(BulkActionFailure(item_id=reminder_id, reason=str(exc)))
+    record_reminder_bulk_audit(session, action="snooze", requested_ids=payload.item_ids, affected_ids=affected_ids, failed=failed, snooze_until=payload.snooze_until)
+    return reminder_bulk_summary(affected_ids, failed)
+
+
+@router.post("/bulk/complete", response_model=BulkActionSummary)
+def bulk_complete(payload: ReminderBulkActionRequest, session: Session = Depends(get_session)) -> BulkActionSummary:
+    affected_ids: list[int] = []
+    failed: list[BulkActionFailure] = []
+    for reminder_id in payload.item_ids:
+        reminder = session.get(Reminder, reminder_id)
+        if reminder is None:
+            failed.append(BulkActionFailure(item_id=reminder_id, reason="Reminder not found"))
+            continue
+        if reminder.status == "completed":
+            affected_ids.append(reminder_id)
+            continue
+        try:
+            updated = complete_reminder(session, reminder)
+            if updated.id is not None:
+                affected_ids.append(updated.id)
+        except Exception as exc:  # pragma: no cover - item-level partial success matters here.
+            failed.append(BulkActionFailure(item_id=reminder_id, reason=str(exc)))
+    record_reminder_bulk_audit(session, action="complete", requested_ids=payload.item_ids, affected_ids=affected_ids, failed=failed)
+    return reminder_bulk_summary(affected_ids, failed)
+
+
+@router.post("/bulk/archive", response_model=BulkActionSummary)
+def bulk_archive(payload: ReminderBulkActionRequest, session: Session = Depends(get_session)) -> BulkActionSummary:
+    affected_ids: list[int] = []
+    failed: list[BulkActionFailure] = []
+    for reminder_id in payload.item_ids:
+        reminder = session.get(Reminder, reminder_id)
+        if reminder is None:
+            failed.append(BulkActionFailure(item_id=reminder_id, reason="Reminder not found"))
+            continue
+        try:
+            if reminder.status != "archived":
+                reminder.status = "archived"
+                reminder.updated_at = utc_now()
+                session.add(reminder)
+            affected_ids.append(reminder_id)
+        except Exception as exc:  # pragma: no cover - item-level partial success matters here.
+            failed.append(BulkActionFailure(item_id=reminder_id, reason=str(exc)))
+    session.commit()
+    record_reminder_bulk_audit(session, action="archive", requested_ids=payload.item_ids, affected_ids=affected_ids, failed=failed)
+    return reminder_bulk_summary(affected_ids, failed)
 
 
 @router.get("/{reminder_id}", response_model=ReminderRead)

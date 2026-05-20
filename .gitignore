@@ -2,15 +2,21 @@
 
 # Python
 __pycache__/
+*.pyc
 *.py[cod]
 .pytest_cache/
 .venv/
+/life_assistant.db
 life_assistant.db
 backend/life_assistant.db
+*.db-journal
+backend/.venv/
 
 # Node
 node_modules/
 dist/
+frontend/node_modules/
+frontend/dist/
 *.tsbuildinfo
 frontend/.vite/
 
@@ -23,6 +29,7 @@ frontend/.vite/
 !frontend/.env.local.example
 !frontend/.env.production.example
 backend/.env
+backend/.env.local
 frontend/.env.local
 frontend/.env.*.local
 

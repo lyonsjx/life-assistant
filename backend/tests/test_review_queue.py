@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Generator
 from datetime import date, datetime, timedelta, timezone
 
@@ -137,6 +138,90 @@ def test_bulk_snooze_updates_selected_items(client: TestClient, session: Session
 
     assert response.status_code == 200
     assert all(item["snoozed_until"] is not None for item in response.json())
+
+
+def test_bulk_resolve_summary_endpoint_all_succeed(client: TestClient, session: Session) -> None:
+    first = add_review(session, "First")
+    second = add_review(session, "Second")
+
+    response = client.post("/core/review/bulk/resolve", json={"item_ids": [first.id, second.id], "reason": "Handled"})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["resolved"] == 2
+    assert payload["failed"] == []
+    assert set(payload["affected_ids"]) == {first.id, second.id}
+    assert session.get(ReviewItem, first.id).status == "resolved"
+
+
+def test_bulk_dismiss_summary_endpoint_all_succeed(client: TestClient, session: Session) -> None:
+    first = add_review(session, "First")
+    second = add_review(session, "Second")
+
+    response = client.post("/core/review/bulk/dismiss", json={"item_ids": [first.id, second.id], "reason": "No longer needed"})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["dismissed"] == 2
+    assert payload["failed"] == []
+    assert session.get(ReviewItem, second.id).dismissed_reason == "No longer needed"
+
+
+def test_bulk_snooze_summary_endpoint_all_succeed(client: TestClient, session: Session) -> None:
+    first = add_review(session, "First")
+    second = add_review(session, "Second")
+    snooze_until = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+
+    response = client.post("/core/review/bulk/snooze", json={"item_ids": [first.id, second.id], "snooze_until": snooze_until})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["snoozed"] == 2
+    assert payload["failed"] == []
+    assert session.get(ReviewItem, first.id).snoozed_until is not None
+
+
+def test_bulk_summary_endpoint_reports_partial_failures(client: TestClient, session: Session) -> None:
+    item = add_review(session, "Valid")
+
+    response = client.post("/core/review/bulk/resolve", json={"item_ids": [item.id, 999_999], "reason": "Handled"})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["resolved"] == 1
+    assert payload["affected_ids"] == [item.id]
+    assert payload["failed"] == [{"item_id": 999999, "reason": "Review item not found"}]
+    assert session.get(ReviewItem, item.id).status == "resolved"
+
+
+def test_bulk_summary_endpoint_is_idempotent_for_resolved_items(client: TestClient, session: Session) -> None:
+    item = add_review(session, "Already handled")
+    item.status = "resolved"
+    session.add(item)
+    session.commit()
+
+    response = client.post("/core/review/bulk/resolve", json={"item_ids": [item.id], "reason": "Still handled"})
+
+    assert response.status_code == 200
+    assert response.json()["resolved"] == 1
+    assert response.json()["failed"] == []
+    assert session.get(ReviewItem, item.id).resolved_reason == "Still handled"
+
+
+def test_bulk_summary_endpoint_writes_single_audit_log_with_ids(client: TestClient, session: Session) -> None:
+    first = add_review(session, "First")
+    second = add_review(session, "Second")
+
+    response = client.post("/core/review/bulk/dismiss", json={"item_ids": [first.id, second.id, 987_654], "reason": "Bulk cleanup"})
+
+    assert response.status_code == 200
+    audit = session.exec(select(AuditLog).where(AuditLog.action == "bulk_dismiss_review_items")).first()
+    assert audit is not None
+    assert audit.object_type == "review_item"
+    after = json.loads(audit.after_json or "{}")
+    assert after["requested_ids"] == [first.id, second.id, 987654]
+    assert after["affected_ids"] == [first.id, second.id]
+    assert after["failed"] == [{"item_id": 987654, "reason": "Review item not found"}]
 
 
 def test_pin_and_unpin_review_item(client: TestClient, session: Session) -> None:

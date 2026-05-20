@@ -21,7 +21,7 @@ This pass covered the recent high-risk areas:
 Backend:
 
 - `pytest -q`
-- Result: `258 passed`
+- Result: `321 passed` on 2026-05-19
 
 Frontend:
 
@@ -30,6 +30,7 @@ Frontend:
 - `npm run test:states`
 - `npm run test:data`
 - `npm run test:forms`
+- `npm run test:smoke`
 - `npm run build`
 
 Frontend result:
@@ -37,6 +38,14 @@ Frontend result:
 - All checker scripts passed.
 - Production build passed.
 - Previous build note resolved in the stabilization follow-up: Vite no longer reports chunks larger than 500 kB after targeted chunk splitting.
+- Browser smoke coverage added on 2026-05-19:
+  - `npm run test:smoke`
+  - Boots a disposable authenticated FastAPI backend with a temp SQLite database and temp storage directory.
+  - Builds and serves the React app with Vite preview pointed at that backend.
+  - Logs in through the UI and walks every primary route and alias declared in `frontend/src/routes.ts`, plus an intentional 404 route.
+  - Fails on uncaught browser console errors, failed network requests, 5xx responses, or a blank/unmounted app shell.
+  - Failure screenshots are written to `.dev/smoke-failures/`.
+  - Failure mode was verified by temporarily injecting a Planner route console error; the smoke script failed that route and saved a screenshot, then the injected break was removed.
 
 Targeted backend tests after fixes:
 
@@ -176,7 +185,7 @@ Follow-up triage on 2026-05-13 categorized the remaining report items:
 - Critical: none.
 - High: none.
 - Medium: large frontend bundle warning. Fixed with targeted Vite chunk splitting.
-- Medium: lack of automated browser smoke script. Deferred as QA tooling, not a runtime regression.
+- Medium: lack of automated browser smoke script. Fixed on 2026-05-19 with `npm run test:smoke` and `make smoke`.
 - Medium: no seeded browser workflow fixture mode. Deferred because it needs careful demo-data boundaries.
 - Low: `/search` is Command Palette-only. Deferred because this is current intended behavior, not a broken route.
 - Low: local smoke warnings on temporary QA data. Accepted as expected behavior.
@@ -184,6 +193,6 @@ Follow-up triage on 2026-05-13 categorized the remaining report items:
 
 ## Recommended Next Fixes
 
-- Add a small automated browser smoke script to CI/local tooling so route rendering and console-error checks can run with one command.
+- Add CI wiring for `npm run test:smoke` once CI environment provisioning is available.
 - Add a standalone Search page if the Command Palette-only search experience starts feeling too hidden.
 - Add a small seeded QA fixture mode for browser workflow checks that need real records without touching personal data.

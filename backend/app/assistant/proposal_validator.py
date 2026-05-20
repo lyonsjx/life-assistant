@@ -30,6 +30,8 @@ REQUIRED_FIELDS: dict[str, set[str]] = {
     "run_google_calendar_sync": set(),
     "run_insights": set(),
     "run_backup": set(),
+    "open_route": {"route"},
+    "reschedule_blocks_to_window": {"time_block_ids", "target_window"},
 }
 
 FEATURE_BY_ACTION = {
@@ -104,7 +106,15 @@ def validate_proposal(session: Session, proposal: AssistantProposal) -> list[str
                 errors.append(f"Action {index} references a missing ReviewItem")
         if action_type == "create_reminder":
             _validate_datetime(payload.get("trigger_at"), "trigger_at", errors)
+        if action_type == "reschedule_blocks_to_window":
+            ids = payload.get("time_block_ids")
+            if not isinstance(ids, list) or not ids:
+                errors.append(f"Action {index} needs at least one time_block_id")
+            if str(payload.get("target_window") or "").lower() not in {"morning", "afternoon", "evening", "night"}:
+                errors.append(f"Action {index} target_window must be morning, afternoon, evening, or night")
         for field in ["earliest_date", "latest_date", "week_start_date", "planned_date"]:
+            _validate_date(payload.get(field), field, errors)
+        for field in ["start_date", "end_date"]:
             _validate_date(payload.get(field), field, errors)
     proposal.validation_errors_json = safe_json(errors) if errors else None
     proposal.updated_at = utc_now()

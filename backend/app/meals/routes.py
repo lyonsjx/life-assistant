@@ -64,6 +64,8 @@ from ..models import (
     RecipeInstructionCreate,
     RecipeInstructionRead,
     RecipeInstructionUpdate,
+    RecipePossibleDuplicate,
+    RecipePossibleDuplicateRead,
     RecipeRead,
     RecipeRecommendation,
     RecipeRecommendationGenerateRequest,
@@ -88,6 +90,8 @@ from ..models import (
     ShoppingTripCreate,
     ShoppingTripRead,
     ShoppingTripUpdate,
+    TimeBlock,
+    TimeBlockRead,
     utc_now,
 )
 from .bulk_import_service import import_selected_recipes, parse_site_import_previews
@@ -95,10 +99,13 @@ from .grocery import add_low_stock_staples_to_grocery_list, generate_grocery_lis
 from .importer import approve_recipe_import, import_recipe_url, reject_recipe_import
 from .meal_planning import duplicate_meal_plan, generate_simple_meal_plan
 from .normalization import GROCERY_CATEGORIES, normalize_ingredient_name, parse_ingredient_line
+from .recipe_dedupe import find_recipe_duplicate_or_likely, record_possible_duplicate_recipe
 from .recipe_discovery import create_site_import_run, discover_recipe_candidates
 from .recipe_feedback import create_recipe_feedback, mark_meal_entry_made, mark_meal_entry_skipped, update_recipe_feedback
 from .recipe_recommendations import generate_recipe_recommendations
+from .recommended_sources import RECIPE_SITE_KNOWN_WORKING
 from .scheduling_hooks import create_grocery_shopping_request, create_meal_prep_request
+from ..scheduling.planner_engine import schedule_request_if_possible
 
 
 router = APIRouter(prefix="/meals", tags=["meals"])
@@ -113,6 +120,165 @@ def get_recipe_or_404(session: Session, recipe_id: int) -> Recipe:
     if recipe is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe not found")
     return recipe
+
+
+def build_possible_duplicate_read(session: Session, possible: RecipePossibleDuplicate) -> RecipePossibleDuplicateRead:
+    recipe = session.get(Recipe, possible.recipe_id)
+    candidate = session.get(Recipe, possible.candidate_recipe_id)
+    if recipe is None or candidate is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe duplicate pair not found")
+    return RecipePossibleDuplicateRead(
+        id=possible.id or 0,
+        recipe=recipe,
+        candidate_recipe=candidate,
+        similarity_score=possible.similarity_score,
+        status=possible.status,
+        created_at=possible.created_at,
+    )
+
+
+def copy_missing_recipe_fields(kept: Recipe, candidate: Recipe) -> None:
+    nullable_fields = [
+        "description",
+        "source_url",
+        "canonical_url",
+        "source_domain",
+        "source_site_name",
+        "source_import_run_id",
+        "image_url",
+        "servings",
+        "prep_minutes",
+        "cook_minutes",
+        "total_minutes",
+        "difficulty",
+        "cuisine",
+        "meal_type",
+        "health_score",
+        "calories_per_serving",
+        "protein_grams",
+        "carbs_grams",
+        "fat_grams",
+        "fiber_grams",
+        "sugar_grams",
+        "sodium_mg",
+        "notes",
+        "user_notes",
+        "imported_at",
+    ]
+    for field in nullable_fields:
+        current = getattr(kept, field)
+        candidate_value = getattr(candidate, field)
+        if (current is None or current in {"", "unknown"}) and candidate_value not in {None, "", "unknown"}:
+            setattr(kept, field, candidate_value)
+    kept.favorite = kept.favorite or candidate.favorite
+    kept.do_not_suggest = kept.do_not_suggest or candidate.do_not_suggest
+    kept.needs_modification = kept.needs_modification or candidate.needs_modification
+
+
+def copy_recipe_children_if_missing(session: Session, kept: Recipe, candidate: Recipe) -> None:
+    kept_ingredients = list(session.exec(select(RecipeIngredient).where(RecipeIngredient.recipe_id == kept.id)).all())
+    candidate_ingredients = list(session.exec(select(RecipeIngredient).where(RecipeIngredient.recipe_id == candidate.id).order_by(RecipeIngredient.id)).all())
+    if not kept_ingredients:
+        for ingredient in candidate_ingredients:
+            session.add(
+                RecipeIngredient(
+                    recipe_id=kept.id,
+                    ingredient_name=ingredient.ingredient_name,
+                    normalized_ingredient_name=ingredient.normalized_ingredient_name,
+                    quantity=ingredient.quantity,
+                    unit=ingredient.unit,
+                    preparation_note=ingredient.preparation_note,
+                    optional=ingredient.optional,
+                    grocery_category=ingredient.grocery_category,
+                    pantry_match_id=ingredient.pantry_match_id,
+                )
+            )
+    kept_instructions = list(session.exec(select(RecipeInstruction).where(RecipeInstruction.recipe_id == kept.id)).all())
+    candidate_instructions = list(session.exec(select(RecipeInstruction).where(RecipeInstruction.recipe_id == candidate.id).order_by(RecipeInstruction.step_number)).all())
+    if not kept_instructions:
+        for index, instruction in enumerate(candidate_instructions, start=1):
+            session.add(RecipeInstruction(recipe_id=kept.id, step_number=index, instruction_text=instruction.instruction_text))
+
+
+def get_or_create_recommendation_plan(session: Session, recommendation: RecipeRecommendation) -> MealPlan:
+    run = session.get(RecipeRecommendationRun, recommendation.recommendation_run_id)
+    start = week_start_for(run.week_start_date if run and run.week_start_date else date.today())
+    plans = list(
+        session.exec(
+            select(MealPlan)
+            .where(MealPlan.week_start_date == start, MealPlan.status.in_(["active", "draft"]))
+            .order_by(MealPlan.status, MealPlan.created_at.desc())
+        ).all()
+    )
+    active = next((plan for plan in plans if plan.status == "active"), None)
+    if active is not None:
+        return active
+    if plans:
+        return plans[0]
+    plan = MealPlan(week_start_date=start, name=f"Meal Plan {start.isoformat()}", status="active", notes="Created from recipe suggestions.")
+    session.add(plan)
+    session.commit()
+    session.refresh(plan)
+    return plan
+
+
+def recommendation_meal_slot(recommendation: RecipeRecommendation, recipe: Recipe | None) -> str:
+    candidate = recommendation.meal_type or (recipe.meal_type if recipe else None) or "dinner"
+    return candidate if candidate in {"breakfast", "lunch", "dinner", "snack"} else "dinner"
+
+
+def choose_recommendation_date(session: Session, plan: MealPlan, meal_slot: str) -> date:
+    entries = list(session.exec(select(MealPlanEntry).where(MealPlanEntry.meal_plan_id == plan.id)).all())
+    counts: dict[date, int] = {plan.week_start_date + timedelta(days=offset): 0 for offset in range(7)}
+    for entry in entries:
+        if entry.meal_slot == meal_slot and entry.date in counts:
+            counts[entry.date] += 1
+    return min(counts, key=lambda value: (counts[value], value))
+
+
+def add_recommendation_to_plan(session: Session, recommendation: RecipeRecommendation) -> MealPlanEntry | None:
+    recipe = session.get(Recipe, recommendation.recipe_id)
+    if recipe is None:
+        return None
+    plan = get_or_create_recommendation_plan(session, recommendation)
+    existing = session.exec(
+        select(MealPlanEntry).where(
+            MealPlanEntry.meal_plan_id == plan.id,
+            MealPlanEntry.recipe_id == recipe.id,
+            MealPlanEntry.notes == f"Added from recipe recommendation {recommendation.id}.",
+        )
+    ).first()
+    if existing is not None:
+        return existing
+    meal_slot = recommendation_meal_slot(recommendation, recipe)
+    entry = MealPlanEntry(
+        meal_plan_id=plan.id,
+        recipe_id=recipe.id,
+        date=choose_recommendation_date(session, plan, meal_slot),
+        meal_slot=meal_slot,
+        servings_planned=max(float(recipe.servings or 1), 1.0),
+        notes=f"Added from recipe recommendation {recommendation.id}.",
+    )
+    session.add(entry)
+    session.commit()
+    session.refresh(entry)
+    return entry
+
+
+def schedule_meals_request_now(session: Session, request: ScheduleRequest) -> TimeBlock:
+    if request.generated_time_block_id is not None:
+        block = session.get(TimeBlock, request.generated_time_block_id)
+        if block is not None:
+            return block
+    start = request.earliest_date or date.today()
+    end = request.latest_date or start
+    try:
+        block = schedule_request_if_possible(session, request, start_date=start, end_date=end)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    if block is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Planner could not find an open slot for this meals request.")
+    return block
 
 
 def build_recipe_detail(session: Session, recipe: Recipe) -> RecipeDetail:
@@ -247,6 +413,77 @@ def create_recipe_tag(tag: RecipeTagCreate, session: Session = Depends(get_sessi
     return db_tag
 
 
+@router.get("/possible-duplicates", response_model=list[RecipePossibleDuplicateRead])
+def list_recipe_possible_duplicates(session: Session = Depends(get_session)) -> list[RecipePossibleDuplicateRead]:
+    pairs = list(
+        session.exec(
+            select(RecipePossibleDuplicate)
+            .where(RecipePossibleDuplicate.status == "pending")
+            .order_by(RecipePossibleDuplicate.similarity_score.desc(), RecipePossibleDuplicate.created_at.desc())
+        ).all()
+    )
+    return [build_possible_duplicate_read(session, pair) for pair in pairs]
+
+
+@router.post("/possible-duplicates/{duplicate_id}/confirm-duplicate", response_model=RecipePossibleDuplicateRead)
+def confirm_recipe_possible_duplicate(duplicate_id: int, session: Session = Depends(get_session)) -> RecipePossibleDuplicateRead:
+    pair = session.get(RecipePossibleDuplicate, duplicate_id)
+    if pair is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Possible duplicate not found")
+    kept = session.get(Recipe, pair.recipe_id)
+    candidate = session.get(Recipe, pair.candidate_recipe_id)
+    if kept is None or candidate is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe duplicate pair not found")
+
+    before = {"kept": kept.model_dump(), "candidate": candidate.model_dump()}
+    copy_missing_recipe_fields(kept, candidate)
+    copy_recipe_children_if_missing(session, kept, candidate)
+    candidate.active = False
+    candidate.user_status = "archived"
+    candidate.updated_at = utc_now()
+    kept.updated_at = utc_now()
+    pair.status = "confirmed_duplicate"
+    session.add(kept)
+    session.add(candidate)
+    session.add(pair)
+    session.commit()
+    session.refresh(pair)
+    record_audit_log(
+        session,
+        actor="user",
+        module="meals",
+        action="confirm_recipe_duplicate",
+        object_type="recipe_possible_duplicate",
+        object_id=pair.id,
+        before=before,
+        after={"kept_recipe_id": kept.id, "archived_recipe_id": candidate.id, "similarity_score": pair.similarity_score},
+    )
+    return build_possible_duplicate_read(session, pair)
+
+
+@router.post("/possible-duplicates/{duplicate_id}/confirm-distinct", response_model=RecipePossibleDuplicateRead)
+def confirm_recipe_possible_duplicate_distinct(duplicate_id: int, session: Session = Depends(get_session)) -> RecipePossibleDuplicateRead:
+    pair = session.get(RecipePossibleDuplicate, duplicate_id)
+    if pair is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Possible duplicate not found")
+    before = pair.model_dump()
+    pair.status = "confirmed_distinct"
+    session.add(pair)
+    session.commit()
+    session.refresh(pair)
+    record_audit_log(
+        session,
+        actor="user",
+        module="meals",
+        action="confirm_recipe_distinct",
+        object_type="recipe_possible_duplicate",
+        object_id=pair.id,
+        before=before,
+        after=pair.model_dump(),
+    )
+    return build_possible_duplicate_read(session, pair)
+
+
 @router.get("/recipes", response_model=list[RecipeRead])
 def list_recipes(
     search: str | None = None,
@@ -278,8 +515,20 @@ def list_recipes(
 
 @router.post("/recipes", response_model=RecipeRead, status_code=status.HTTP_201_CREATED)
 def create_recipe(recipe: RecipeCreate, session: Session = Depends(get_session)) -> Recipe:
+    duplicate = find_recipe_duplicate_or_likely(
+        session,
+        source_url=recipe.source_url,
+        canonical_url=recipe.canonical_url,
+        title=recipe.title,
+        source_domain=recipe.source_domain,
+    )
+    if duplicate is not None:
+        return duplicate
     db_recipe = Recipe.model_validate(recipe)
     session.add(db_recipe)
+    session.commit()
+    session.refresh(db_recipe)
+    record_possible_duplicate_recipe(session, db_recipe)
     session.commit()
     session.refresh(db_recipe)
     record_audit_log(session, actor="user", module="meals", action="create_recipe", object_type="recipe", object_id=db_recipe.id, after=db_recipe.model_dump())
@@ -548,6 +797,11 @@ def list_site_imports(session: Session = Depends(get_session)) -> list[RecipeSit
     return list(session.exec(select(RecipeSiteImportRun).order_by(RecipeSiteImportRun.created_at.desc())).all())
 
 
+@router.get("/site-imports/recommended-sources")
+def recommended_recipe_site_sources() -> list[dict[str, str]]:
+    return RECIPE_SITE_KNOWN_WORKING
+
+
 @router.get("/site-imports/{run_id}", response_model=RecipeSiteImportRunRead)
 def get_site_import(run_id: int, session: Session = Depends(get_session)) -> RecipeSiteImportRun:
     run = session.get(RecipeSiteImportRun, run_id)
@@ -752,6 +1006,7 @@ def mark_recommendation_planned(recommendation_id: int, session: Session = Depen
     recommendation = session.get(RecipeRecommendation, recommendation_id)
     if recommendation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe recommendation not found")
+    add_recommendation_to_plan(session, recommendation)
     recommendation.status = "planned"
     recommendation.updated_at = utc_now()
     session.add(recommendation)
@@ -868,15 +1123,38 @@ def mark_grocery_list_completed(grocery_list_id: int, session: Session = Depends
     grocery_list = session.get(GroceryList, grocery_list_id)
     if grocery_list is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grocery list not found")
+    completed_at = utc_now()
     grocery_list.status = "completed"
-    grocery_list.updated_at = utc_now()
+    grocery_list.updated_at = completed_at
     for item in session.exec(select(GroceryListItem).where(GroceryListItem.grocery_list_id == grocery_list_id)).all():
         item.checked = True
-        item.updated_at = utc_now()
+        item.updated_at = completed_at
         session.add(item)
+    cascaded_trips: list[tuple[ShoppingTrip, dict]] = []
+    for trip in session.exec(select(ShoppingTrip).where(ShoppingTrip.grocery_list_id == grocery_list_id)).all():
+        if trip.status == "completed":
+            continue
+        before = trip.model_dump()
+        trip.status = "completed"
+        trip.completed_at = completed_at
+        trip.updated_at = completed_at
+        session.add(trip)
+        cascaded_trips.append((trip, before))
     session.add(grocery_list)
     session.commit()
     session.refresh(grocery_list)
+    for trip, before in cascaded_trips:
+        session.refresh(trip)
+        record_audit_log(
+            session,
+            actor="user",
+            module="meals",
+            action="complete_shopping_trip_from_grocery_list",
+            object_type="shopping_trip",
+            object_id=trip.id,
+            before=before,
+            after=trip.model_dump(),
+        )
     return grocery_list
 
 
@@ -1007,9 +1285,10 @@ def request_trip_schedule(trip_id: int, session: Session = Depends(get_session))
     return create_grocery_shopping_request(session, trip)
 
 
-@router.post("/shopping-trips/{trip_id}/create-planner-block", response_model=ScheduleRequestRead)
-def create_trip_planner_block(trip_id: int, session: Session = Depends(get_session)) -> ScheduleRequest:
-    return request_trip_schedule(trip_id, session)
+@router.post("/shopping-trips/{trip_id}/create-planner-block", response_model=TimeBlockRead)
+def create_trip_planner_block(trip_id: int, session: Session = Depends(get_session)) -> TimeBlock:
+    request = request_trip_schedule(trip_id, session)
+    return schedule_meals_request_now(session, request)
 
 
 @router.post("/shopping-trips/{trip_id}/complete", response_model=ShoppingTripRead)
@@ -1017,8 +1296,10 @@ def complete_shopping_trip(trip_id: int, session: Session = Depends(get_session)
     trip = session.get(ShoppingTrip, trip_id)
     if trip is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shopping trip not found")
+    completed_at = utc_now()
     trip.status = "completed"
-    trip.updated_at = utc_now()
+    trip.completed_at = completed_at
+    trip.updated_at = completed_at
     session.add(trip)
     session.commit()
     session.refresh(trip)
@@ -1075,9 +1356,10 @@ def request_meal_prep_schedule(session_id: int, session: Session = Depends(get_s
     return create_meal_prep_request(session, meal_prep)
 
 
-@router.post("/meal-prep/{session_id}/create-planner-block", response_model=ScheduleRequestRead)
-def create_meal_prep_planner_block(session_id: int, session: Session = Depends(get_session)) -> ScheduleRequest:
-    return request_meal_prep_schedule(session_id, session)
+@router.post("/meal-prep/{session_id}/create-planner-block", response_model=TimeBlockRead)
+def create_meal_prep_planner_block(session_id: int, session: Session = Depends(get_session)) -> TimeBlock:
+    request = request_meal_prep_schedule(session_id, session)
+    return schedule_meals_request_now(session, request)
 
 
 @router.post("/meal-prep/{session_id}/complete", response_model=MealPrepSessionRead)

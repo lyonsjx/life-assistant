@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import json
+import re
 from datetime import date, timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
-from sqlmodel import Session, select
+from sqlmodel import SQLModel, Session, select
 
+from ..assistant.openai_client import generate_cleaning_job_inventory
+from ..assistant.safety import openai_configured
 from ..core.audit_log import record_audit_log
 from ..core.system_log import record_system_log
 from ..database import get_session
@@ -72,6 +76,31 @@ from .supplies import list_low_stock_supplies
 
 
 router = APIRouter(prefix="/housework", tags=["housework"])
+
+MAX_PHOTO_UPLOAD_BYTES = 10 * 1024 * 1024
+
+
+class GenerateJobInventoryRequest(SQLModel):
+    photo_ids: list[int] | None = None
+
+
+RECURRENCE_TO_RRULE = {
+    "daily": "FREQ=DAILY",
+    "weekly": "FREQ=WEEKLY",
+    "biweekly": "FREQ=WEEKLY;INTERVAL=2",
+    "monthly": "FREQ=MONTHLY",
+    "quarterly": "FREQ=MONTHLY;INTERVAL=3",
+}
+
+
+def normalize_job_title(title: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", title.lower())).strip()
+
+
+def cleaning_recurrence_to_rrule(recurrence: str | None) -> str | None:
+    if not recurrence:
+        return None
+    return RECURRENCE_TO_RRULE.get(recurrence)
 
 
 def apply_update(instance, update_model) -> None:
@@ -253,6 +282,8 @@ async def upload_photo(
         get_zone_or_404(session, zone_id)
     settings = get_housework_settings(session)
     contents = await file.read()
+    if len(contents) > MAX_PHOTO_UPLOAD_BYTES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Housework photo uploads must be 10 MB or smaller.")
     file_hash = compute_file_hash(contents)
     duplicate = session.exec(select(HomePhoto).where(HomePhoto.file_hash == file_hash, HomePhoto.status != "deleted")).first()
     warning = privacy_warning_for(file.filename or "photo", notes)
@@ -328,6 +359,173 @@ def archive_photo(photo_id: int, session: Session = Depends(get_session)) -> Hom
     session.refresh(photo)
     record_audit_log(session, actor="user", module="housework", action="archive_photo", object_type="home_photo", object_id=photo.id, before=before, after=photo.model_dump())
     return photo
+
+
+@router.post("/rooms/{room_id}/generate-job-inventory", response_model=list[CleaningJobRead])
+def generate_room_job_inventory(
+    room_id: int,
+    request: GenerateJobInventoryRequest | None = None,
+    session: Session = Depends(get_session),
+) -> list[CleaningJob]:
+    room = get_room_or_404(session, room_id)
+    if not openai_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Vision analysis requires OPENAI_API_KEY — set it in backend/.env.local and restart.",
+        )
+
+    requested_photo_ids = request.photo_ids if request else None
+    if requested_photo_ids is not None and len(requested_photo_ids) > 5:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Choose up to 5 room photos for one inventory generation.")
+
+    if requested_photo_ids is None:
+        assessed_photo_ids = {
+            assessment.photo_id
+            for assessment in session.exec(
+                select(HomePhotoAssessment).where(
+                    HomePhotoAssessment.room_id == room_id,
+                    HomePhotoAssessment.assessment_source == "vision_inventory",
+                )
+            ).all()
+        }
+        photos = [
+            photo
+            for photo in session.exec(
+                select(HomePhoto)
+                .where(HomePhoto.room_id == room_id, HomePhoto.status != "deleted", HomePhoto.status != "archived")
+                .order_by(HomePhoto.created_at)
+            ).all()
+            if photo.id not in assessed_photo_ids
+        ]
+    else:
+        photos = []
+        for photo_id in requested_photo_ids:
+            photo = get_photo_or_404(session, photo_id)
+            if photo.room_id != room_id:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="All selected photos must belong to this room.")
+            if photo.status in {"deleted", "archived"}:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Archived or deleted photos cannot be used for job inventory.")
+            photos.append(photo)
+
+    if not photos:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No eligible room photos found for job inventory generation.")
+    if len(photos) > 5:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Choose up to 5 room photos for one inventory generation.")
+    if any(photo.privacy_flag == "sensitive" for photo in photos):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Sensitive photos cannot be sent to vision analysis.")
+
+    image_paths: list[Path] = []
+    for photo in photos:
+        image_path = Path(photo.stored_file_path)
+        if not image_path.exists():
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Photo file is missing for {photo.filename}.")
+        if image_path.stat().st_size > MAX_PHOTO_UPLOAD_BYTES:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{photo.filename} is larger than 10 MB and cannot be analyzed.")
+        image_paths.append(image_path)
+
+    existing_jobs = list(
+        session.exec(
+            select(CleaningJob).where(
+                CleaningJob.room_id == room_id,
+                CleaningJob.status != "archived",
+                CleaningJob.status != "dismissed",
+            )
+        ).all()
+    )
+    existing_titles = [job.title for job in existing_jobs]
+    try:
+        inventory = generate_cleaning_job_inventory(
+            image_paths=image_paths,
+            room_name=room.name,
+            room_type=room.room_type,
+            existing_job_titles=existing_titles,
+        )
+    except RuntimeError as exc:
+        record_system_log(
+            session,
+            level="warning",
+            module="housework",
+            message="Cleaning job inventory generation failed",
+            details={"room_id": room_id, "error": str(exc)},
+        )
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+    summary = str(inventory.get("summary") or "Suggested recurring cleaning jobs for this room.")
+    assessments: list[HomePhotoAssessment] = []
+    raw_inventory_json = json.dumps(inventory, default=str)
+    for photo in photos:
+        assessment = HomePhotoAssessment(
+            photo_id=photo.id,
+            room_id=room_id,
+            zone_id=photo.zone_id,
+            assessment_source="vision_inventory",
+            status="completed",
+            summary=summary,
+            clutter_score=None,
+            cleanliness_score=None,
+            confidence_score=1.0,
+            raw_model_json=raw_inventory_json,
+        )
+        photo.status = "assessed"
+        photo.updated_at = utc_now()
+        session.add(photo)
+        session.add(assessment)
+        assessments.append(assessment)
+    session.flush()
+
+    source_photo = photos[0]
+    source_assessment = assessments[0]
+    normalized_titles = {normalize_job_title(title) for title in existing_titles}
+    created_jobs: list[CleaningJob] = []
+    for suggested in inventory.get("suggested_jobs", []):
+        if not isinstance(suggested, dict):
+            continue
+        title = str(suggested.get("title") or "").strip()
+        normalized_title = normalize_job_title(title)
+        if not title or normalized_title in normalized_titles:
+            continue
+        normalized_titles.add(normalized_title)
+        minimum_chunk = max(5, min(30, int(suggested.get("minimum_chunk_minutes") or 10)))
+        maximum_chunk = max(10, min(60, int(suggested.get("maximum_chunk_minutes") or 20)))
+        if maximum_chunk < minimum_chunk:
+            maximum_chunk = minimum_chunk
+        estimated = max(5, min(120, int(suggested.get("estimated_minutes") or maximum_chunk)))
+        job = CleaningJob(
+            room_id=room_id,
+            zone_id=source_photo.zone_id,
+            title=title,
+            description=str(suggested.get("description") or "Recurring room cleaning task."),
+            job_type="clean",
+            source="vision_inventory",
+            source_photo_id=source_photo.id,
+            source_assessment_id=source_assessment.id,
+            priority=suggested.get("priority") if suggested.get("priority") in {"low", "medium", "high"} else "medium",
+            effort_level=suggested.get("effort_level") if suggested.get("effort_level") in {"tiny", "small", "medium", "large"} else effort_for_minutes(estimated),
+            estimated_minutes=estimated,
+            minimum_chunk_minutes=minimum_chunk,
+            maximum_chunk_minutes=maximum_chunk,
+            recurrence_rule=cleaning_recurrence_to_rrule(str(suggested.get("recurrence") or "monthly")),
+            status="suggested",
+        )
+        session.add(job)
+        created_jobs.append(job)
+
+    session.commit()
+    for job in created_jobs:
+        session.refresh(job)
+        create_chunks_for_job(session, job)
+        session.refresh(job)
+
+    record_audit_log(
+        session,
+        actor="user",
+        module="housework",
+        action="generate_cleaning_job_inventory",
+        object_type="home_room",
+        object_id=room_id,
+        after={"photo_ids": [photo.id for photo in photos], "created_job_ids": [job.id for job in created_jobs]},
+    )
+    return created_jobs
 
 
 @router.post("/photos/{photo_id}/analyze", response_model=HomePhotoAssessmentRead)

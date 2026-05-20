@@ -1,0 +1,54 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Length 456 >>
+stream
+BT
+/F1 10 Tf
+50 760 Td
+(American Express) Tj
+0 -14 Td
+(Card Ending 1004) Tj
+0 -14 Td
+(Statement Date May 20, 2026) Tj
+0 -14 Td
+(Transactions May 1, 2026 - May 20, 2026) Tj
+0 -14 Td
+(New Balance $321.09) Tj
+0 -14 Td
+(Minimum Payment Due $25.00) Tj
+0 -14 Td
+(Payment Due Date June 10, 2026) Tj
+0 -14 Td
+(May 2 May 3 [Demo] Coffee Shop $4.50) Tj
+0 -14 Td
+(May 4 May 5 [Demo] Airline Refund \($50.00\)) Tj
+0 -14 Td
+(May 6 May 6 [Demo] Annual Fee $120.00) Tj
+ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000311 00000 n 
+trailer
+<< /Root 1 0 R /Size 6 >>
+startxref
+818
+%%EOF

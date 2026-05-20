@@ -988,10 +988,12 @@ def run_insights(session: Session, *, run_type: str = "full", start_date: date |
         return run
 
 
-def active_insights(session: Session, *, source_module: str | None = None, limit: int | None = None) -> list[Insight]:
+def active_insights(session: Session, *, source_module: str | None = None, exclude_source_module: str | None = None, limit: int | None = None) -> list[Insight]:
     statement = select(Insight).where(Insight.status == "active")
     if source_module:
         statement = statement.where(Insight.source_module == source_module)
+    if exclude_source_module:
+        statement = statement.where(Insight.source_module != exclude_source_module)
     rows = list(session.exec(statement.order_by(Insight.created_at.desc())).all())
     rows = sorted(rows, key=lambda item: (SEVERITY_WEIGHT.get(item.severity, 4), item.created_at), reverse=False)
     return rows[:limit] if limit else rows

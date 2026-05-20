@@ -52,6 +52,13 @@ else
   echo "OK: frontend node_modules exists"
 fi
 
+if [ "${SKIP_PLAYWRIGHT_INSTALL:-0}" = "1" ]; then
+  echo "Warning: SKIP_PLAYWRIGHT_INSTALL=1; browser smoke tests may need Chromium installed later."
+else
+  echo "Installing Playwright Chromium for browser smoke tests..."
+  (cd "$ROOT_DIR/frontend" && npx playwright install chromium)
+fi
+
 FRONTEND_ENV="$ROOT_DIR/frontend/.env.local"
 LINE="VITE_API_BASE_URL=$BACKEND_URL"
 if [ ! -f "$FRONTEND_ENV" ]; then
@@ -78,4 +85,3 @@ echo "Next steps:"
 echo "  make dev"
 echo "  make mobile-url"
 echo "  open http://localhost:5173"
-

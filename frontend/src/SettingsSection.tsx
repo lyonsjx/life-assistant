@@ -6,6 +6,7 @@ import { Archive, CheckCircle2, Loader2, RotateCw, ShieldCheck, ToggleLeft, Togg
 import {
   addAllowedOrigin,
   changePassword,
+  clearDemoData,
   completeOnboarding,
   completeOnboardingStep,
   createScheduleAnchor,
@@ -35,6 +36,7 @@ import {
   runDatabaseBackup,
   runFullBackup,
   runSetupChecks,
+  seedDemoData,
   seedAllSettingsDefaults,
   seedScheduleAnchors,
   skipOnboardingStep,
@@ -52,6 +54,7 @@ import type {
   AuthSession,
   AuthStatus,
   DataSummary,
+  DemoDataResult,
   EnergyProfile,
   FeatureFlag,
   ModuleSetting,
@@ -91,6 +94,7 @@ type Props = {
   onModulesChange?: (modules: ModuleSetting[]) => void;
   openSystem?: () => void;
   openCalendar?: () => void;
+  onDemoDataChange?: () => void | Promise<void>;
   initialTab?: SettingsView;
 };
 
@@ -103,7 +107,7 @@ const tabs: { key: SettingsView; label: string }[] = [
   { key: "anchors", label: "Schedule Anchors" },
   { key: "energy", label: "Energy Profile" },
   { key: "load", label: "Load Limits" },
-  { key: "calendar", label: "Calendar" },
+  { key: "calendar", label: "Google Calendar" },
   { key: "finance", label: "Finance" },
   { key: "meals", label: "Meals" },
   { key: "housework", label: "Housework" },
@@ -117,14 +121,46 @@ const tabs: { key: SettingsView; label: string }[] = [
   { key: "flags", label: "Feature Flags" },
 ];
 
-const tabGroups: { label: string; keys: SettingsView[] }[] = [
-  { label: "Setup", keys: ["dashboard", "onboarding", "profile", "modules"] },
-  { label: "Planning", keys: ["planner", "anchors", "energy", "load", "calendar", "reminders"] },
-  { label: "Life modules", keys: ["finance", "meals", "housework", "fitness", "assistant"] },
-  { label: "Safety and system", keys: ["security", "backups", "privacy", "system", "flags"] },
+type SettingsCategoryKey = "profile_preferences" | "modules" | "integrations" | "notifications" | "advanced";
+
+const settingsCategoryStorageKey = "lifeAssistant.settings.selectedCategory";
+
+const settingsCategories: { key: SettingsCategoryKey; label: string; description: string; keys: SettingsView[] }[] = [
+  {
+    key: "profile_preferences",
+    label: "Profile & preferences",
+    description: "Profile, first-run setup, planner defaults, schedule anchors, energy, and load preferences.",
+    keys: ["dashboard", "onboarding", "profile", "planner", "anchors", "energy", "load"],
+  },
+  {
+    key: "modules",
+    label: "Modules",
+    description: "Enable modules and tune module-level settings for meals, housework, fitness, and assistant.",
+    keys: ["modules", "meals", "housework", "fitness", "assistant"],
+  },
+  {
+    key: "integrations",
+    label: "Integrations",
+    description: "External connections and import sources.",
+    keys: ["calendar", "finance"],
+  },
+  {
+    key: "notifications",
+    label: "Notifications",
+    description: "Reminder timing, hygiene, and notification rules.",
+    keys: ["reminders"],
+  },
+  {
+    key: "advanced",
+    label: "Advanced",
+    description: "Security, backups, privacy export, system diagnostics, feature flags, and demo data.",
+    keys: ["security", "backups", "privacy", "system", "flags"],
+  },
 ];
 
 const tabLabelByKey = new Map(tabs.map((tab) => [tab.key, tab.label]));
+const categoryByKey = new Map(settingsCategories.map((category) => [category.key, category]));
+const categoryByTab = new Map(settingsCategories.flatMap((category) => category.keys.map((key) => [key, category] as const)));
 
 const moduleDescriptions: Record<string, string> = {
   planner: "Automatic schedule placement, time blocks, schedule notes, and requests.",
@@ -154,9 +190,34 @@ function timeValue(value: string) {
   return value.length >= 5 ? value.slice(0, 5) : value;
 }
 
-export default function SettingsSection({ onModulesChange, openSystem, openCalendar, initialTab = "dashboard" }: Props) {
+function isSettingsCategoryKey(value: string | null): value is SettingsCategoryKey {
+  return Boolean(value && categoryByKey.has(value as SettingsCategoryKey));
+}
+
+function categoryForTab(tab: SettingsView): SettingsCategoryKey {
+  return categoryByTab.get(tab)?.key ?? "profile_preferences";
+}
+
+function firstTabForCategory(categoryKey: SettingsCategoryKey): SettingsView {
+  return categoryByKey.get(categoryKey)?.keys[0] ?? "dashboard";
+}
+
+function initialCategoryForTab(initialTab: SettingsView): SettingsCategoryKey {
+  if (initialTab !== "dashboard") return categoryForTab(initialTab);
+  const stored = window.localStorage.getItem(settingsCategoryStorageKey);
+  return isSettingsCategoryKey(stored) ? stored : "profile_preferences";
+}
+
+function initialActiveTabForCategory(initialTab: SettingsView, categoryKey: SettingsCategoryKey): SettingsView {
+  if (initialTab !== "dashboard") return initialTab;
+  return categoryKey === "profile_preferences" ? "dashboard" : firstTabForCategory(categoryKey);
+}
+
+export default function SettingsSection({ onModulesChange, openSystem, openCalendar, onDemoDataChange, initialTab = "dashboard" }: Props) {
   const { confirm, confirmationDialog } = useConfirmDialog();
-  const [activeTab, setActiveTab] = useState<SettingsView>(initialTab);
+  const [activeCategory, setActiveCategory] = useState<SettingsCategoryKey>(() => initialCategoryForTab(initialTab));
+  const [activeTab, setActiveTab] = useState<SettingsView>(() => initialActiveTabForCategory(initialTab, initialCategoryForTab(initialTab)));
+  const [settingsSearch, setSettingsSearch] = useState("");
   const [setup, setSetup] = useState<SetupStatusSummary | null>(null);
   const [onboarding, setOnboarding] = useState<OnboardingPayload | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -180,13 +241,44 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
   const [isLoading, setIsLoading] = useState(true);
   const [activeJob, setActiveJob] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [demoResult, setDemoResult] = useState<DemoDataResult | null>(null);
 
   useEffect(() => {
-    setActiveTab(initialTab);
+    const nextCategory = initialCategoryForTab(initialTab);
+    setActiveCategory(nextCategory);
+    setActiveTab(initialActiveTabForCategory(initialTab, nextCategory));
   }, [initialTab]);
   const [error, setError] = useState<string | null>(null);
 
   const currentStep = useMemo(() => onboarding?.steps.find((step) => step.step_key === onboarding.state.current_step) ?? onboarding?.steps.find((step) => step.status === "pending") ?? null, [onboarding]);
+  const activeCategoryConfig = categoryByKey.get(activeCategory) ?? settingsCategories[0];
+  const normalizedSettingsSearch = settingsSearch.trim().toLowerCase();
+  const filteredSettingsTabs = useMemo(
+    () =>
+      normalizedSettingsSearch
+        ? tabs.filter((tab) => {
+            const category = categoryByTab.get(tab.key);
+            return `${tab.label} ${tab.key} ${category?.label ?? ""} ${category?.description ?? ""}`.toLowerCase().includes(normalizedSettingsSearch);
+          })
+        : [],
+    [normalizedSettingsSearch],
+  );
+
+  function handleSelectCategory(categoryKey: SettingsCategoryKey) {
+    setActiveCategory(categoryKey);
+    window.localStorage.setItem(settingsCategoryStorageKey, categoryKey);
+    const category = categoryByKey.get(categoryKey);
+    if (category && !category.keys.includes(activeTab)) {
+      setActiveTab(category.keys[0]);
+    }
+  }
+
+  function handleSelectTab(tab: SettingsView) {
+    const categoryKey = categoryForTab(tab);
+    setActiveCategory(categoryKey);
+    window.localStorage.setItem(settingsCategoryStorageKey, categoryKey);
+    setActiveTab(tab);
+  }
 
   async function loadSettings() {
     setIsLoading(true);
@@ -272,6 +364,39 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
       await seedAllSettingsDefaults();
       setMessage("Default settings and module seed data verified.");
       await loadSettings();
+    });
+  }
+
+  async function handleLoadDemoDayOfLife() {
+    const confirmed = await confirm({
+      title: "Load demo day-of-life?",
+      description: "This adds fake demo-marked records across Today, Planner, habits, reminders, meals, finance, fitness, insights, and housework. It is local-only and will not overwrite personal records.",
+      confirmLabel: "Load demo data",
+    });
+    if (!confirmed) return;
+    await withJob("demo-seed", async () => {
+      const result = await seedDemoData(true);
+      setDemoResult(result);
+      setMessage(result.message || "Demo day-of-life loaded.");
+      await loadSettings();
+      await onDemoDataChange?.();
+    });
+  }
+
+  async function handleClearDemoDayOfLife() {
+    const confirmed = await confirm({
+      title: "Clear demo day-of-life?",
+      description: "Only records marked with [Demo] or demo-mode metadata will be removed. Real personal records are left alone.",
+      confirmLabel: "Clear demo data",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    await withJob("demo-clear", async () => {
+      const result = await clearDemoData(true);
+      setDemoResult(result);
+      setMessage(result.message || "Demo data cleared.");
+      await loadSettings();
+      await onDemoDataChange?.();
     });
   }
 
@@ -431,24 +556,136 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
           </>
         }
       >
-        <nav aria-label="Settings sections" className="mt-4 grid gap-3">
-          {tabGroups.map((group) => (
-            <div key={group.label} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
-              <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">{group.label}</p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {group.keys.map((key) => (
+        <nav aria-label="Settings sections" className="mt-4 grid gap-3 rounded-lg border border-stone-200 bg-white p-3">
+          <FormField id="settings-search" label="Search settings" helperText="Find a settings page by name. Results show the category where each page lives.">
+            <input
+              id="settings-search"
+              type="search"
+              value={settingsSearch}
+              onChange={(event) => setSettingsSearch(event.target.value)}
+              placeholder="Search settings, e.g. Calendar"
+              aria-describedby={fieldDescribedBy("settings-search", "Find a settings page by name. Results show the category where each page lives.")}
+              className="min-h-11 w-full rounded-md border border-stone-300 px-3 py-2 text-sm focus:border-cyan-700 focus:outline-none focus:ring-2 focus:ring-cyan-700"
+            />
+          </FormField>
+
+          {normalizedSettingsSearch ? (
+            <div className="grid gap-2" aria-label="Settings search results">
+              {filteredSettingsTabs.length ? (
+                filteredSettingsTabs.map((tab) => {
+                  const category = categoryByTab.get(tab.key);
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      className={`flex min-h-11 items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm font-semibold ring-1 transition ${activeTab === tab.key ? "bg-cyan-800 text-white ring-cyan-800" : "bg-stone-50 text-slate-700 ring-stone-200 hover:ring-cyan-700"}`}
+                      onClick={() => handleSelectTab(tab.key)}
+                    >
+                      <span>{tab.label}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${activeTab === tab.key ? "bg-white/20 text-white" : "bg-white text-stone-500 ring-1 ring-stone-200"}`}>
+                        {category?.label ?? "Settings"}
+                      </span>
+                    </button>
+                  );
+                })
+              ) : (
+                <p className="rounded-md bg-stone-50 px-3 py-3 text-sm text-stone-600">No settings pages match “{settingsSearch}”.</p>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="hidden flex-wrap gap-2 md:flex" aria-label="Settings categories">
+                {settingsCategories.map((category) => (
                   <button
-                    key={key}
+                    key={category.key}
                     type="button"
-                    className={`rounded-md px-3 py-2 text-sm font-semibold transition ${activeTab === key ? "bg-cyan-800 text-white" : "bg-white text-slate-700 ring-1 ring-stone-200 hover:ring-cyan-700"}`}
-                    onClick={() => setActiveTab(key)}
+                    className={`min-h-11 rounded-md px-3 py-2 text-sm font-semibold transition ${activeCategory === category.key ? "bg-cyan-800 text-white" : "bg-stone-50 text-slate-700 ring-1 ring-stone-200 hover:ring-cyan-700"}`}
+                    onClick={() => handleSelectCategory(category.key)}
                   >
-                    {tabLabelByKey.get(key) ?? key}
+                    {category.label}
                   </button>
                 ))}
               </div>
-            </div>
-          ))}
+
+              <div className="md:hidden">
+                <label htmlFor="settings-category-select" className="text-sm font-semibold text-slate-800">
+                  Settings category
+                </label>
+                <select
+                  id="settings-category-select"
+                  value={activeCategory}
+                  onChange={(event) => handleSelectCategory(event.target.value as SettingsCategoryKey)}
+                  className="mt-2 min-h-11 w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 focus:border-cyan-700 focus:outline-none focus:ring-2 focus:ring-cyan-700"
+                >
+                  {settingsCategories.map((category) => (
+                    <option key={category.key} value={category.key}>
+                      {category.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="rounded-md bg-stone-50 p-3">
+                <div className="flex flex-col gap-1">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">{activeCategoryConfig.label}</p>
+                  <p className="text-sm text-stone-600">{activeCategoryConfig.description}</p>
+                </div>
+                <div className="mt-3 grid gap-2 sm:flex sm:flex-wrap">
+                  {activeCategoryConfig.keys.map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`min-h-11 rounded-md px-3 py-2 text-left text-sm font-semibold transition ${activeTab === key ? "bg-cyan-800 text-white" : "bg-white text-slate-700 ring-1 ring-stone-200 hover:ring-cyan-700"}`}
+                      onClick={() => handleSelectTab(key)}
+                    >
+                      {tabLabelByKey.get(key) ?? key}
+                    </button>
+                  ))}
+                </div>
+
+                {activeCategory === "advanced" ? (
+                  <div className="mt-4 rounded-lg border border-cyan-100 bg-white p-4">
+                    <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+                      <div>
+                        <h3 className="font-semibold text-slate-950">Demo data</h3>
+                        <p className="mt-1 text-sm text-stone-600">
+                          Load one coherent fake day so a fresh local app feels alive across Today, Planner, meals, finance, fitness, habits, and reminders.
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap gap-2">
+                        <Button
+                          onClick={() => void handleLoadDemoDayOfLife()}
+                          disabled={activeJob !== null}
+                          icon={activeJob === "demo-seed" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
+                        >
+                          Load demo day-of-life
+                        </Button>
+                        <Button
+                          variant="destructive"
+                          onClick={() => void handleClearDemoDayOfLife()}
+                          disabled={activeJob !== null}
+                          icon={activeJob === "demo-clear" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Archive className="h-4 w-4" aria-hidden="true" />}
+                        >
+                          Clear demo data
+                        </Button>
+                      </div>
+                    </div>
+                    {demoResult ? (
+                      <div className="mt-3 rounded-md border border-stone-200 bg-stone-50 p-3 text-sm">
+                        <p className="font-semibold text-slate-900">{demoResult.message}</p>
+                        {Object.keys(demoResult.created).length ? (
+                          <p className="mt-2 text-stone-600">Loaded: {Object.entries(demoResult.created).map(([key, value]) => `${key.replace(/_/g, " ")} ${value}`).join(", ")}</p>
+                        ) : null}
+                        {Object.keys(demoResult.deleted).length ? (
+                          <p className="mt-2 text-stone-600">Cleared: {Object.entries(demoResult.deleted).map(([key, value]) => `${key.replace(/_/g, " ")} ${value}`).join(", ")}</p>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            </>
+          )}
         </nav>
       </PageHeader>
 

@@ -8,6 +8,7 @@ from sqlmodel import Session, select
 from ..core.audit_log import record_audit_log
 from ..core.review_queue import create_review_item
 from ..core.system_log import record_system_log
+from ..config import app_env
 from ..database import get_session
 from ..models import (
     FitnessDashboardSummary,
@@ -62,7 +63,7 @@ from .scheduling_hooks import (
     create_next_week_fitness_requests,
     create_running_schedule_request,
 )
-from .seed import seed_default_fitness_data
+from .seed import seed_default_fitness_data, seed_demo_workout
 from .smoke import FitnessPlacementSmokeResult, run_fitness_placement_smoke
 
 
@@ -208,6 +209,13 @@ def fitness_placement_smoke(session: Session = Depends(get_session)) -> FitnessP
 @router.post("/smoke/placement/run", response_model=FitnessPlacementSmokeResult)
 def run_fitness_placement_smoke_endpoint(session: Session = Depends(get_session)) -> FitnessPlacementSmokeResult:
     return run_fitness_placement_smoke(session, create_reviews=True)
+
+
+@router.post("/demo-data/workout", response_model=RunningWorkoutRead)
+def seed_fitness_demo_workout(session: Session = Depends(get_session)) -> RunningWorkout:
+    if app_env() != "local":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Fitness demo workouts can only be seeded in local mode.")
+    return seed_demo_workout(session)
 
 
 @router.get("/plans", response_model=list[FitnessPlanRead])

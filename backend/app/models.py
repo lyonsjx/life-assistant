@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from datetime import date as Date, datetime, time, timezone
+from typing import Any
 
+from sqlalchemy import Column, JSON
 from sqlmodel import Field, SQLModel
 
 from .config import backup_dir, finance_import_dir, housework_photo_dir
@@ -81,6 +83,7 @@ class HabitBase(SQLModel):
     frequency: str = Field(default="daily", max_length=40)
     area: str | None = Field(default=None, max_length=120)
     is_active: bool = True
+    unlocks_habit_id: int | None = Field(default=None, foreign_key="habit.id")
 
 
 class Habit(HabitBase, table=True):
@@ -95,6 +98,25 @@ class HabitCreate(HabitBase):
 class HabitRead(HabitBase):
     id: int
     created_at: datetime
+
+
+class HabitUpdate(SQLModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=1000)
+    frequency: str | None = Field(default=None, max_length=40)
+    area: str | None = Field(default=None, max_length=120)
+    is_active: bool | None = None
+    unlocks_habit_id: int | None = None
+
+
+class HabitStreakState(SQLModel):
+    habit_id: int
+    habit_name: str
+    current_streak: int
+    longest_streak: int
+    last_completed_on: Date | None = None
+    at_risk: bool = False
+    recent_completion_rate: float = 0
 
 
 class HabitLog(SQLModel, table=True):
@@ -254,6 +276,33 @@ class DailyCloseoutUpdate(SQLModel):
     blockers: str | None = Field(default=None, max_length=4000)
     carried_forward_notes: str | None = Field(default=None, max_length=4000)
     completed_at: datetime | None = None
+
+
+class DailyBriefing(SQLModel):
+    target_date: Date
+    weather_sentence: str | None = None
+    schedule_sentence: str | None = None
+    habit_sentence: str | None = None
+    meals_sentence: str | None = None
+    finance_sentence: str | None = None
+    closing_sentence: str | None = None
+    generated_at: datetime
+
+
+class DailyBriefingCache(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    target_date: Date = Field(index=True)
+    weather_sentence: str | None = Field(default=None, max_length=1000)
+    schedule_sentence: str | None = Field(default=None, max_length=1000)
+    habit_sentence: str | None = Field(default=None, max_length=1000)
+    meals_sentence: str | None = Field(default=None, max_length=1000)
+    finance_sentence: str | None = Field(default=None, max_length=1000)
+    closing_sentence: str | None = Field(default=None, max_length=1000)
+    generated_at: datetime = Field(default_factory=utc_now, nullable=False, index=True)
+
+
+class DailyBriefingRead(DailyBriefing):
+    pass
 
 
 class HabitCompletionSummary(SQLModel):
@@ -772,6 +821,7 @@ class InsightBase(SQLModel):
     data_start_date: Date | None = Field(default=None, index=True)
     data_end_date: Date | None = Field(default=None, index=True)
     raw_context_json: str | None = None
+    evidence_json: list[dict[str, Any]] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
 
 
 class Insight(InsightBase, table=True):
@@ -809,6 +859,7 @@ class InsightUpdate(SQLModel):
     data_start_date: Date | None = None
     data_end_date: Date | None = None
     raw_context_json: str | None = None
+    evidence_json: list[dict[str, Any]] | None = None
 
 
 class InsightRuleBase(SQLModel):
@@ -856,6 +907,7 @@ class InsightRunBase(SQLModel):
     insights_updated: int = 0
     insights_resolved: int = 0
     error_message: str | None = Field(default=None, max_length=4000)
+    notes: str | None = Field(default=None, max_length=4000)
 
 
 class InsightRun(InsightRunBase, table=True):
@@ -985,6 +1037,7 @@ class AssistantProposalBase(SQLModel):
     assistant_message_id: int | None = Field(default=None, foreign_key="assistantmessage.id", index=True)
     title: str = Field(min_length=1, max_length=220)
     description: str | None = Field(default=None, max_length=4000)
+    human_preview: str | None = Field(default=None, max_length=400)
     proposal_type: str = Field(default="other", max_length=80, index=True)
     status: str = Field(default="proposed", max_length=40, index=True)
     proposed_actions_json: str = Field(default="[]")
@@ -1011,6 +1064,10 @@ class AssistantProposalRead(AssistantProposalBase):
     updated_at: datetime | None
     approved_at: datetime | None
     applied_at: datetime | None
+
+
+class AssistantProposalParameterPatch(SQLModel):
+    parameters: dict = Field(default_factory=dict)
 
 
 class AssistantActionLogBase(SQLModel):
@@ -1352,6 +1409,7 @@ class LocalNetworkSettingsUpdate(SQLModel):
 class TodayDashboardSummary(SQLModel):
     date: Date
     daily_autopilot: dict | None = None
+    daily_briefing: DailyBriefingRead | None = None
     top_insights: list[InsightRead] = Field(default_factory=list)
     today_time_blocks: list[TimeBlockRead] = Field(default_factory=list)
     top_priority_action_items: list[ActionItemRead] = Field(default_factory=list)
@@ -1388,6 +1446,7 @@ class TodayDashboardSummary(SQLModel):
     system_health_summary: SystemHealthSummary
     setup_status: dict | None = None
     setup_warnings: list[dict] = Field(default_factory=list)
+    habit_streaks: list[HabitStreakState] = Field(default_factory=list)
     daily_check_in: DailyCheckInRead | None = None
     daily_closeout: DailyCloseoutRead | None = None
 
@@ -1764,6 +1823,15 @@ class Recipe(RecipeBase, table=True):
     updated_at: datetime | None = None
 
 
+class RecipePossibleDuplicate(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    recipe_id: int = Field(foreign_key="recipe.id", index=True)
+    candidate_recipe_id: int = Field(foreign_key="recipe.id", index=True)
+    similarity_score: float
+    status: str = Field(default="pending", max_length=40)
+    created_at: datetime = Field(default_factory=utc_now, nullable=False)
+
+
 class RecipeCreate(RecipeBase):
     pass
 
@@ -1772,6 +1840,15 @@ class RecipeRead(RecipeBase):
     id: int
     created_at: datetime
     updated_at: datetime | None
+
+
+class RecipePossibleDuplicateRead(SQLModel):
+    id: int
+    recipe: RecipeRead
+    candidate_recipe: RecipeRead
+    similarity_score: float
+    status: str
+    created_at: datetime
 
 
 class RecipeUpdate(SQLModel):
@@ -2140,6 +2217,7 @@ class ShoppingTripBase(SQLModel):
     planned_start_time: time | None = None
     planned_end_time: time | None = None
     status: str = Field(default="planned", max_length=40)
+    completed_at: datetime | None = None
     schedule_request_id: int | None = Field(default=None, foreign_key="schedulerequest.id")
     planner_time_block_id: int | None = Field(default=None, foreign_key="timeblock.id")
     notes: str | None = Field(default=None, max_length=1000)
@@ -2168,6 +2246,7 @@ class ShoppingTripUpdate(SQLModel):
     planned_start_time: time | None = None
     planned_end_time: time | None = None
     status: str | None = Field(default=None, max_length=40)
+    completed_at: datetime | None = None
     schedule_request_id: int | None = None
     planner_time_block_id: int | None = None
     notes: str | None = Field(default=None, max_length=1000)
@@ -3344,6 +3423,23 @@ class RawBulkActionRequest(SQLModel):
     transaction_type: str | None = None
 
 
+class BulkActionFailure(SQLModel):
+    item_id: int
+    reason: str
+
+
+class BulkActionSummary(SQLModel):
+    resolved: int = 0
+    affected_ids: list[int] = Field(default_factory=list)
+    failed: list[BulkActionFailure] = Field(default_factory=list)
+
+
+class FinanceImportRowBulkActionRequest(SQLModel):
+    item_ids: list[int] = Field(default_factory=list)
+    category_id: int | None = None
+    transaction_type: str | None = None
+
+
 class SpendingSummary(SQLModel):
     name: str
     amount: float
@@ -4338,6 +4434,25 @@ class ReviewItemBulkRequest(SQLModel):
     snoozed_until: datetime | None = None
 
 
+class ReviewItemBulkActionRequest(SQLModel):
+    item_ids: list[int] = Field(default_factory=list)
+    reason: str | None = Field(default=None, max_length=500)
+    snooze_until: datetime | None = None
+
+
+class ReviewItemBulkActionFailure(SQLModel):
+    item_id: int
+    reason: str
+
+
+class ReviewItemBulkActionSummary(SQLModel):
+    resolved: int = 0
+    dismissed: int = 0
+    snoozed: int = 0
+    affected_ids: list[int] = Field(default_factory=list)
+    failed: list[ReviewItemBulkActionFailure] = Field(default_factory=list)
+
+
 class ReviewItemCreateActionRequest(SQLModel):
     title: str | None = Field(default=None, max_length=200)
     notes: str | None = Field(default=None, max_length=2000)
@@ -4845,6 +4960,11 @@ class ReminderUpdate(SQLModel):
 class ReminderSnoozeRequest(SQLModel):
     minutes: int | None = Field(default=None, ge=1, le=10080)
     snoozed_until: datetime | None = None
+
+
+class ReminderBulkActionRequest(SQLModel):
+    item_ids: list[int] = Field(default_factory=list)
+    snooze_until: datetime | None = None
 
 
 class ReminderRuleBase(SQLModel):

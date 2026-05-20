@@ -1,0 +1,4 @@
+Date,Description,Debit,Credit,Balance,Currency
+2026-05-06,[Demo] Debit adjustment with negative sign,-5.00,,2595.00,CAD
+2026-05-07,[Demo] US terminal purchase,18.99,,2576.01,USD
+2026-05-08,[Demo] Store refund,,12.34,2588.35,CAD

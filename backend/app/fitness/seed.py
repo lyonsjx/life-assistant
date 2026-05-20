@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from sqlmodel import Session, select
 
-from ..models import FitnessSettings, LiftingExerciseTemplate, LiftingWorkoutTemplate
+from ..models import FitnessSettings, LiftingExerciseTemplate, LiftingWorkoutTemplate, RunningWorkout, utc_now
 
 
 DEFAULT_TEMPLATES = {
@@ -40,3 +42,34 @@ def seed_default_fitness_data(session: Session) -> None:
                 )
     session.commit()
 
+
+DEMO_WORKOUT_TITLE = "[Demo] Mobile check easy run"
+
+
+def seed_demo_workout(session: Session) -> RunningWorkout:
+    target_date = date.today() + timedelta(days=1)
+    existing = session.exec(select(RunningWorkout).where(RunningWorkout.title == DEMO_WORKOUT_TITLE)).first()
+    if existing is not None:
+        if existing.planned_date < date.today():
+            existing.planned_date = target_date
+            existing.updated_at = utc_now()
+            session.add(existing)
+            session.commit()
+            session.refresh(existing)
+        return existing
+
+    workout = RunningWorkout(
+        title=DEMO_WORKOUT_TITLE,
+        workout_type="easy",
+        planned_date=target_date,
+        planned_distance=3,
+        planned_distance_unit="mi",
+        planned_duration_minutes=35,
+        planned_intensity="easy",
+        status="planned",
+        notes="Demo planned workout for mobile QA. Safe to edit or delete.",
+    )
+    session.add(workout)
+    session.commit()
+    session.refresh(workout)
+    return workout

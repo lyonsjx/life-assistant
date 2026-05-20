@@ -20,7 +20,7 @@ from .core.feature_flags import seed_default_feature_flags
 from .core.production import validate_production_configuration
 from .core.system_log import record_system_log
 from .core.routes import router as core_router
-from .config import ensure_storage_dirs, is_production, scheduler_enabled
+from .config import app_env, ensure_storage_dirs, is_production, scheduler_enabled
 from .dashboard.routes import router as dashboard_router
 from .database import create_db_and_tables, engine, get_session
 from .finance_imports.cleanup import cleanup_archives
@@ -39,6 +39,7 @@ from .finance_imports.import_service import (
     retry_import_run,
     scan_inbox,
 )
+from .finance_imports.demo_seed import seed_demo_finance_review_data
 from .finance_imports.watcher import build_import_status, start_finance_watcher, stop_finance_watcher
 from .fitness.routes import router as fitness_router
 from .fitness.seed import seed_default_fitness_data
@@ -82,6 +83,8 @@ from .models import (
     BillCreate,
     BillRead,
     BillUpdate,
+    BulkActionFailure,
+    BulkActionSummary,
     Budget,
     BudgetCreate,
     BudgetRead,
@@ -104,6 +107,7 @@ from .models import (
     FinanceImportSourceUpdate,
     FinanceImportStatus,
     FinanceOpenInboxResult,
+    FinanceImportRowBulkActionRequest,
     FinanceMapImportRunRequest,
     FinanceProcessFileRequest,
     FinanceResolveImportRunAccountRequest,
@@ -123,6 +127,7 @@ from .models import (
     HabitLogCreate,
     HabitLogRead,
     HabitRead,
+    HabitStreakState,
     ImportedTransactionRaw,
     ImportedTransactionRawRead,
     ImportedTransactionRawUpdate,
@@ -187,6 +192,7 @@ from .models import (
     TransactionImportRuleUpdate,
     utc_now,
 )
+from .core.habit_streaks import compute_active_habit_streaks, compute_habit_streak_state
 
 
 PRIORITY_WEIGHT = {"high": 0, "medium": 1, "low": 2}
@@ -1565,10 +1571,25 @@ def list_habits(session: Session = Depends(get_session)) -> list[Habit]:
 @app.post("/habits", response_model=HabitRead, status_code=status.HTTP_201_CREATED)
 def create_habit(habit: HabitCreate, session: Session = Depends(get_session)) -> Habit:
     db_habit = Habit.model_validate(habit)
+    if db_habit.unlocks_habit_id is not None and session.get(Habit, db_habit.unlocks_habit_id) is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unlocked habit was not found")
     session.add(db_habit)
     session.commit()
     session.refresh(db_habit)
     return db_habit
+
+
+@app.get("/habits/streak-summary", response_model=list[HabitStreakState])
+def habit_streak_summary(session: Session = Depends(get_session)) -> list[HabitStreakState]:
+    return compute_active_habit_streaks(session)
+
+
+@app.get("/habits/{habit_id}/streak", response_model=HabitStreakState)
+def habit_streak(habit_id: int, session: Session = Depends(get_session)) -> HabitStreakState:
+    habit = session.get(Habit, habit_id)
+    if habit is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Habit not found")
+    return compute_habit_streak_state(session, habit)
 
 
 @app.get("/habit-logs/week", response_model=list[HabitLogRead])
@@ -2130,6 +2151,13 @@ def open_finance_inbox(session: Session = Depends(get_session)) -> FinanceOpenIn
     return FinanceOpenInboxResult(path=str(folders.inbox), opened=True)
 
 
+@app.post("/finance/demo-data/review-rows", response_model=FinanceImportRunRead)
+def seed_finance_demo_review_rows(session: Session = Depends(get_session)) -> FinanceImportRun:
+    if app_env() != "local":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Finance demo review rows can only be seeded in local mode.")
+    return seed_demo_finance_review_data(session)
+
+
 @app.get("/finance/import-runs", response_model=list[FinanceImportRunRead])
 def list_import_runs(session: Session = Depends(get_session)) -> list[FinanceImportRun]:
     return list(session.exec(select(FinanceImportRun).order_by(FinanceImportRun.started_at.desc())).all())
@@ -2208,6 +2236,85 @@ def list_import_review_rows(session: Session = Depends(get_session)) -> dict[str
             ).all()
         ),
     }
+
+
+def finance_bulk_summary(affected_ids: list[int], failed: list[BulkActionFailure]) -> BulkActionSummary:
+    return BulkActionSummary(resolved=len(affected_ids), affected_ids=affected_ids, failed=failed)
+
+
+def record_finance_import_row_bulk_audit(
+    session: Session,
+    *,
+    action: str,
+    row_type: str,
+    requested_ids: list[int],
+    affected_ids: list[int],
+    failed: list[BulkActionFailure],
+) -> None:
+    record_audit_log(
+        session,
+        actor="user",
+        module="finance",
+        action=f"bulk_{action}_{row_type}_import_rows",
+        object_type=row_type,
+        after={
+            "requested_ids": requested_ids,
+            "affected_ids": affected_ids,
+            "failed": [failure.model_dump() for failure in failed],
+        },
+    )
+
+
+@app.post("/finance/imports/raw/bulk/approve", response_model=BulkActionSummary)
+def bulk_approve_import_raw_summary(payload: FinanceImportRowBulkActionRequest, session: Session = Depends(get_session)) -> BulkActionSummary:
+    affected_ids: list[int] = []
+    failed: list[BulkActionFailure] = []
+    for raw_id in payload.item_ids:
+        raw = session.get(ImportedTransactionRaw, raw_id)
+        if raw is None:
+            failed.append(BulkActionFailure(item_id=raw_id, reason="Raw transaction not found"))
+            continue
+        if raw.status == "imported" and raw.transaction_id is not None:
+            affected_ids.append(raw_id)
+            continue
+        if payload.category_id is not None:
+            raw.suggested_category_id = payload.category_id
+        if payload.transaction_type is not None:
+            raw.parsed_transaction_type = payload.transaction_type
+        if payload.category_id is not None or payload.transaction_type is not None:
+            raw.updated_at = utc_now()
+            session.add(raw)
+            session.commit()
+        try:
+            transaction = approve_raw_transaction(session, raw_id)
+            if transaction.id is not None:
+                affected_ids.append(raw_id)
+        except ValueError as exc:
+            failed.append(BulkActionFailure(item_id=raw_id, reason=str(exc)))
+    record_finance_import_row_bulk_audit(session, action="approve", row_type="imported_transaction_raw", requested_ids=payload.item_ids, affected_ids=affected_ids, failed=failed)
+    return finance_bulk_summary(affected_ids, failed)
+
+
+@app.post("/finance/imports/raw/bulk/exclude", response_model=BulkActionSummary)
+def bulk_exclude_import_raw_summary(payload: FinanceImportRowBulkActionRequest, session: Session = Depends(get_session)) -> BulkActionSummary:
+    affected_ids: list[int] = []
+    failed: list[BulkActionFailure] = []
+    for raw_id in payload.item_ids:
+        raw = session.get(ImportedTransactionRaw, raw_id)
+        if raw is None:
+            failed.append(BulkActionFailure(item_id=raw_id, reason="Raw transaction not found"))
+            continue
+        if raw.status == "excluded":
+            affected_ids.append(raw_id)
+            continue
+        try:
+            updated = exclude_raw_transaction(session, raw_id)
+            if updated.id is not None:
+                affected_ids.append(updated.id)
+        except ValueError as exc:
+            failed.append(BulkActionFailure(item_id=raw_id, reason=str(exc)))
+    record_finance_import_row_bulk_audit(session, action="exclude", row_type="imported_transaction_raw", requested_ids=payload.item_ids, affected_ids=affected_ids, failed=failed)
+    return finance_bulk_summary(affected_ids, failed)
 
 
 @app.patch("/finance/imports/raw/{raw_id}", response_model=ImportedTransactionRawRead)
@@ -2289,6 +2396,50 @@ def get_statement(statement_id: int, session: Session = Depends(get_session)) ->
 @app.get("/finance/statements/{statement_id}/transactions", response_model=list[StatementTransactionRawRead])
 def get_statement_transactions(statement_id: int, session: Session = Depends(get_session)) -> list[StatementTransactionRaw]:
     return list(session.exec(select(StatementTransactionRaw).where(StatementTransactionRaw.statement_id == statement_id)).all())
+
+
+@app.post("/finance/statements/raw-transactions/bulk/approve", response_model=BulkActionSummary)
+def bulk_approve_statement_raw_summary(payload: FinanceImportRowBulkActionRequest, session: Session = Depends(get_session)) -> BulkActionSummary:
+    affected_ids: list[int] = []
+    failed: list[BulkActionFailure] = []
+    for raw_id in payload.item_ids:
+        raw = session.get(StatementTransactionRaw, raw_id)
+        if raw is None:
+            failed.append(BulkActionFailure(item_id=raw_id, reason="Statement row not found"))
+            continue
+        if raw.status == "imported" and raw.transaction_id is not None:
+            affected_ids.append(raw_id)
+            continue
+        try:
+            transaction = approve_statement_row(session, raw_id)
+            if transaction.id is not None:
+                affected_ids.append(raw_id)
+        except ValueError as exc:
+            failed.append(BulkActionFailure(item_id=raw_id, reason=str(exc)))
+    record_finance_import_row_bulk_audit(session, action="approve", row_type="statement_transaction_raw", requested_ids=payload.item_ids, affected_ids=affected_ids, failed=failed)
+    return finance_bulk_summary(affected_ids, failed)
+
+
+@app.post("/finance/statements/raw-transactions/bulk/exclude", response_model=BulkActionSummary)
+def bulk_exclude_statement_raw_summary(payload: FinanceImportRowBulkActionRequest, session: Session = Depends(get_session)) -> BulkActionSummary:
+    affected_ids: list[int] = []
+    failed: list[BulkActionFailure] = []
+    for raw_id in payload.item_ids:
+        raw = session.get(StatementTransactionRaw, raw_id)
+        if raw is None:
+            failed.append(BulkActionFailure(item_id=raw_id, reason="Statement row not found"))
+            continue
+        if raw.status == "excluded":
+            affected_ids.append(raw_id)
+            continue
+        try:
+            updated = exclude_statement_row(session, raw_id)
+            if updated.id is not None:
+                affected_ids.append(updated.id)
+        except ValueError as exc:
+            failed.append(BulkActionFailure(item_id=raw_id, reason=str(exc)))
+    record_finance_import_row_bulk_audit(session, action="exclude", row_type="statement_transaction_raw", requested_ids=payload.item_ids, affected_ids=affected_ids, failed=failed)
+    return finance_bulk_summary(affected_ids, failed)
 
 
 @app.patch("/finance/statements/raw-transactions/{raw_id}", response_model=StatementTransactionRawRead)

@@ -126,6 +126,103 @@ def test_duplicate_photo_file_hash_detection(client: TestClient) -> None:
     assert second.json()["photo"]["id"] == first.json()["photo"]["id"]
 
 
+def test_upload_rejects_oversized_photo(client: TestClient) -> None:
+    response = client.post(
+        "/housework/photos/upload",
+        files={"file": ("huge.png", b"x" * (10 * 1024 * 1024 + 1), "image/png")},
+    )
+
+    assert response.status_code == 400
+    assert "10 MB" in response.json()["detail"]
+
+
+def test_room_photo_inventory_requires_openai_key(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    room = create_room(client, "Vision Room")
+    upload = client.post(
+        "/housework/photos/upload",
+        files={"file": ("vision.png", tiny_png(), "image/png")},
+        data={"room_id": str(room["id"])},
+    )
+
+    response = client.post(
+        f"/housework/rooms/{room['id']}/generate-job-inventory",
+        json={"photo_ids": [upload.json()["photo"]["id"]]},
+    )
+
+    assert response.status_code == 503
+    assert "OPENAI_API_KEY" in response.json()["detail"]
+
+
+def test_room_photo_inventory_generates_suggested_jobs(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    room = create_room(client, "Kitchen Vision")
+    existing = create_job(client, "Wipe down kitchen counters", room_id=room["id"])
+    upload = client.post(
+        "/housework/photos/upload",
+        files={"file": ("kitchen.png", tiny_png(), "image/png")},
+        data={"room_id": str(room["id"])},
+    )
+    photo_id = upload.json()["photo"]["id"]
+
+    def fake_inventory(*, image_paths, room_name, room_type, existing_job_titles, model=None):  # noqa: ANN001
+        assert room_name == "Kitchen Vision"
+        assert existing["title"] in existing_job_titles
+        assert len(image_paths) == 1
+        return {
+            "summary": "Kitchen recurring job inventory.",
+            "suggested_jobs": [
+                {
+                    "title": "Wipe down kitchen counters",
+                    "description": "Duplicate from the existing job list.",
+                    "estimated_minutes": 10,
+                    "minimum_chunk_minutes": 5,
+                    "maximum_chunk_minutes": 15,
+                    "recurrence": "weekly",
+                    "priority": "medium",
+                    "effort_level": "tiny",
+                },
+                {
+                    "title": "Clean inside microwave",
+                    "description": "Wipe the tray and interior walls so splatter does not build up.",
+                    "zone_hint": "microwave",
+                    "estimated_minutes": 12,
+                    "minimum_chunk_minutes": 5,
+                    "maximum_chunk_minutes": 15,
+                    "recurrence": "monthly",
+                    "priority": "medium",
+                    "effort_level": "small",
+                },
+            ],
+        }
+
+    monkeypatch.setattr("app.housework.routes.generate_cleaning_job_inventory", fake_inventory)
+
+    response = client.post(
+        f"/housework/rooms/{room['id']}/generate-job-inventory",
+        json={"photo_ids": [photo_id]},
+    )
+
+    assert response.status_code == 200
+    jobs = response.json()
+    assert len(jobs) == 1
+    assert jobs[0]["title"] == "Clean inside microwave"
+    assert jobs[0]["status"] == "suggested"
+    assert jobs[0]["source"] == "vision_inventory"
+    assert jobs[0]["recurrence_rule"] == "FREQ=MONTHLY"
+    assert jobs[0]["source_photo_id"] == photo_id
+    assessments = client.get("/housework/assessments").json()
+    inventory_assessments = [item for item in assessments if item["assessment_source"] == "vision_inventory"]
+    assert len(inventory_assessments) == 1
+    assert inventory_assessments[0]["clutter_score"] is None
+    assert inventory_assessments[0]["cleanliness_score"] is None
+    chunks = client.get("/housework/chunks").json()
+    assert any(chunk["cleaning_job_id"] == jobs[0]["id"] and chunk["status"] == "suggested" for chunk in chunks)
+
+
 def test_manual_cleaning_job_creation(client: TestClient) -> None:
     job = create_job(client, "Reset desk", minutes=15)
     chunks = client.get("/housework/chunks").json()
