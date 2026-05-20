@@ -67,6 +67,7 @@ import {
   getRecipeSiteImportCandidates,
   getRecipeSiteImportItems,
   getRecipeSiteImports,
+  getRecipeSiteRecommendedSources,
   getRecipeTags,
   getRecipes,
   getShoppingTrips,
@@ -126,6 +127,7 @@ import type {
   RecipeRecommendation,
   RecipeSiteCandidateUrl,
   RecipeSiteImportRun,
+  RecipeSiteRecommendedSource,
   RecipeTag,
   ShoppingTrip,
 } from "./types";
@@ -232,6 +234,11 @@ function isBackendReachabilityMessage(message: string) {
   return lower.includes("could not reach the backend") || lower.includes("cannot reach the backend") || lower.includes("cannot run until the backend is reachable");
 }
 
+function isBlockedRecipeImportMessage(message: string | null | undefined) {
+  const lower = (message ?? "").toLowerCase();
+  return lower.includes("refused automated access") || lower.includes("restricted") || lower.includes("blocked") || lower.includes("http 401") || lower.includes("http 403") || lower.includes("http 451");
+}
+
 function siteStepProgress(active: "create" | "discover" | "load" | "done" | "failed"): ImportStep[] {
   return [
     { label: "Start recipe discovery", status: active === "create" ? "running" : active === "failed" ? "failed" : "done" },
@@ -250,7 +257,7 @@ function failedSiteStepProgress(failedStep: "create" | "discover" | "load"): Imp
 
 function summarizeSiteImport(run: RecipeSiteImportRun, candidates: RecipeSiteCandidateUrl[], items: RecipeBulkImportItem[]): ImportProgress {
   const failedCandidates = candidates.filter((candidate) => candidate.status === "failed");
-  const blockedCandidates = failedCandidates.filter((candidate) => candidate.error_message?.toLowerCase().includes("restricted") || candidate.error_message?.toLowerCase().includes("blocked"));
+  const blockedCandidates = failedCandidates.filter((candidate) => isBlockedRecipeImportMessage(candidate.error_message));
   const notRecipes = candidates.filter((candidate) => candidate.status === "not_recipe");
   const previewedItems = items.filter((item) => item.status === "previewed");
   const duplicateItems = items.filter((item) => item.status === "duplicate");
@@ -263,7 +270,7 @@ function summarizeSiteImport(run: RecipeSiteImportRun, candidates: RecipeSiteCan
   if (candidates.length === 0) {
     detail = run.error_message || "No candidate recipe URLs were found from the sitemap or submitted page.";
   } else if (previewedItems.length === 0 && blockedCandidates.length > 0) {
-    detail = `${blockedCandidates.length} candidate page${blockedCandidates.length === 1 ? "" : "s"} could not be fetched because the source site returned a restricted or blocked response. Open the candidate list below for the exact HTTP message.`;
+    detail = `${blockedCandidates.length} candidate page${blockedCandidates.length === 1 ? "" : "s"} could not be fetched because the source site refused automated access. Open the candidate list below for the exact HTTP message.`;
   } else if (previewedItems.length === 0 && failedCandidates.length > 0) {
     detail = `${failedCandidates.length} candidate page${failedCandidates.length === 1 ? "" : "s"} could not be previewed. The sitemap may be returning collection pages, or the site may be blocking automated access.`;
   } else if (previewedItems.length === 0 && notRecipes.length > 0) {
@@ -516,6 +523,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [imports, setImports] = useState<RecipeImportRun[]>([]);
   const [selectedImport, setSelectedImport] = useState<RecipeImportDetail | null>(null);
   const [siteImports, setSiteImports] = useState<RecipeSiteImportRun[]>([]);
+  const [recommendedSources, setRecommendedSources] = useState<RecipeSiteRecommendedSource[]>([]);
   const [selectedSiteImportRun, setSelectedSiteImportRun] = useState<RecipeSiteImportRun | null>(null);
   const [selectedSiteImportId, setSelectedSiteImportId] = useState<number | null>(null);
   const [siteCandidates, setSiteCandidates] = useState<RecipeSiteCandidateUrl[]>([]);
@@ -581,9 +589,10 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setError(null);
     }
     try {
-      const [importList, siteImportList] = await Promise.all([getRecipeImports(), getRecipeSiteImports()]);
+      const [importList, siteImportList, recommendedSourceList] = await Promise.all([getRecipeImports(), getRecipeSiteImports(), getRecipeSiteRecommendedSources()]);
       setImports(importList);
       setSiteImports(siteImportList);
+      setRecommendedSources(recommendedSourceList);
     } catch (caught) {
       if (options.showError !== false) {
         const message = readableError(caught, "Unable to load recipe imports");
@@ -601,7 +610,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     }
 
     try {
-      const [summary, recipeList, tagList, categoryList, planList, groceryListList, pantryList, lowStockList, storeList, tripList, prepList, importList, siteImportList, recommendationList] =
+      const [summary, recipeList, tagList, categoryList, planList, groceryListList, pantryList, lowStockList, storeList, tripList, prepList, importList, siteImportList, recommendationList, recommendedSourceList] =
         await Promise.all([
           getMealsDashboard(weekStart()),
           getRecipes(),
@@ -617,6 +626,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
           getRecipeImports(),
           getRecipeSiteImports(),
           getRecipeRecommendations(),
+          getRecipeSiteRecommendedSources(),
         ]);
 
       const detailPairs = await Promise.all(
@@ -654,6 +664,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setMealPrepSessions(prepList);
       setImports(importList);
       setSiteImports(siteImportList);
+      setRecommendedSources(recommendedSourceList);
       setRecommendations(recommendationList);
     } catch (caught) {
       if (options.showError !== false) {
@@ -691,6 +702,10 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     ? Math.min(siteImportMaxPagesLimit, Math.max(50, selectedSiteImportRun.sitemap_total_urls_found))
     : siteImportMaxPagesLimit;
   const maxPagesPresetValues = useMemo(() => Array.from(new Set([50, 100, maxPagesRecommendedPreset])).sort((first, second) => first - second), [maxPagesRecommendedPreset]);
+  const siteImportBlockedFailure =
+    siteCandidates.length > 0 &&
+    siteCandidates.every((candidate) => candidate.status === "failed") &&
+    siteCandidates.filter((candidate) => isBlockedRecipeImportMessage(candidate.error_message)).length >= Math.ceil(siteCandidates.length * 0.6);
 
   const filteredRecipes = useMemo(() => {
     return recipes.filter((recipe) => {
@@ -2478,6 +2493,10 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
               <FormField id="recipe-site-url" label="Recipe site URL" required helperText="Paste a recipe site, category page, sitemap, or individual recipe URL.">
                 <input id="recipe-site-url" aria-describedby={fieldDescribedBy("recipe-site-url", "Paste a recipe site, category page, sitemap, or individual recipe URL.")} className={inputClass} placeholder="https://example.com/recipes" value={siteImportForm.source_url} onChange={(event) => setSiteImportForm({ ...siteImportForm, source_url: event.target.value })} />
               </FormField>
+              <KnownWorkingSitesHint
+                sources={recommendedSources}
+                onPick={(source) => setSiteImportForm({ ...siteImportForm, source_url: source.url })}
+              />
               <Checkbox label="Auto-count pages from sitemap" checked={siteImportForm.auto_max_pages} onChange={(checked) => setSiteImportForm({ ...siteImportForm, auto_max_pages: checked, max_pages: checked ? null : siteImportForm.max_pages ?? 100 })} />
               <div className="grid gap-3 sm:grid-cols-2">
                 <NumberInput
@@ -2565,6 +2584,20 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
           {selectedSiteImportId ? (
             <Panel title="Bulk Recipe Preview">
               {selectedSiteImportRun ? <SiteImportRunSummary run={selectedSiteImportRun} candidates={siteCandidates} items={bulkItems} /> : null}
+              {siteImportBlockedFailure ? (
+                <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                  <p className="font-semibold">This site is blocking automated import.</p>
+                  <p className="mt-1">Try the suggested sites below or import individual recipes by URL.</p>
+                  <KnownWorkingSitesHint
+                    sources={recommendedSources}
+                    compact
+                    onPick={(source) => {
+                      setSiteImportForm({ ...siteImportForm, source_url: source.url });
+                      setSelectedSiteImportId(null);
+                    }}
+                  />
+                </div>
+              ) : null}
               <div className="mb-4 flex flex-wrap gap-2">
                 <button type="button" className={secondaryButtonClass} onClick={() => parseSelectedSitePreviews(selectedSiteImportId)} disabled={isSaving}>
                   {importProgress?.operation === "site-previews" && importProgress.state === "running" ? (
@@ -2606,7 +2639,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                           type="checkbox"
                           className="mt-1 h-5 w-5"
                           checked={selectedBulkItemIds.includes(item.id)}
-                          disabled={item.status === "duplicate" || item.status === "imported" || item.status === "failed"}
+                          disabled={item.status === "duplicate" || item.status === "imported" || item.status === "failed" || item.status === "excluded"}
                           onChange={(event) =>
                             setSelectedBulkItemIds((current) => (event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id)))
                           }
@@ -2635,7 +2668,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 {selectedImport.run.error_message ? <StatusLine label="Error" value={selectedImport.run.error_message} /> : null}
                 {selectedImport.run.status === "failed" ? (
                   <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-950">
-                    This import did not produce parsed recipe metadata, so there is nothing to approve. If the error says restricted or login-required, the source site blocked the backend fetch even though the page may open in your browser.
+                    This import did not produce parsed recipe metadata, so there is nothing to approve. If the error says the site refused automated access, the source site blocked the backend fetch even though the page may open in your browser.
                   </div>
                 ) : null}
                 {selectedImport.raw?.parsed_ingredients_json ? <JsonPreview title="Parsed ingredients" value={selectedImport.raw.parsed_ingredients_json} /> : null}
@@ -2972,9 +3005,30 @@ function EditableRow({ value, meta, onSave, onDelete }: { value: string; meta: s
   );
 }
 
+function KnownWorkingSitesHint({ sources, onPick, compact = false }: { sources: RecipeSiteRecommendedSource[]; onPick: (source: RecipeSiteRecommendedSource) => void; compact?: boolean }) {
+  if (sources.length === 0) return null;
+  return (
+    <div className={compact ? "mt-3" : "rounded-md border border-stone-200 bg-stone-50 p-3 text-sm"}>
+      <p className={compact ? "text-xs font-semibold uppercase tracking-wide text-amber-900" : "font-medium text-slate-800"}>Sites known to work</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {sources.map((source) => (
+          <button
+            key={source.url}
+            type="button"
+            className="min-h-10 rounded-full border border-stone-300 bg-white px-3 py-1 text-sm font-medium text-slate-700 hover:border-cyan-700 hover:text-cyan-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-700"
+            onClick={() => onPick(source)}
+          >
+            {source.name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function SiteImportRunSummary({ run, candidates, items }: { run: RecipeSiteImportRun; candidates: RecipeSiteCandidateUrl[]; items: RecipeBulkImportItem[] }) {
   const failedCandidates = candidates.filter((candidate) => candidate.status === "failed");
-  const blockedCandidates = failedCandidates.filter((candidate) => candidate.error_message?.toLowerCase().includes("restricted") || candidate.error_message?.toLowerCase().includes("blocked"));
+  const blockedCandidates = failedCandidates.filter((candidate) => isBlockedRecipeImportMessage(candidate.error_message));
   const previewedItems = items.filter((item) => item.status === "previewed");
   const duplicateItems = items.filter((item) => item.status === "duplicate");
   const failedItems = items.filter((item) => item.status === "failed");
@@ -2994,7 +3048,7 @@ function SiteImportRunSummary({ run, candidates, items }: { run: RecipeSiteImpor
       </div>
       <p className="mt-3 text-stone-600">
         {blockedCandidates.length > 0
-          ? "The source site returned a restricted or blocked response for these pages. That means the app cannot import them with the normal local-first fetcher."
+          ? "The source site refused automated access for these pages. That means the app cannot import them with the normal local-first fetcher."
           : failedCandidates.length + failedItems.length > 0
             ? "Some pages could not be previewed. The exact reason is shown on each candidate row below."
             : nonRecipeCount > 0
@@ -3064,7 +3118,7 @@ function importProgressTips(progress: ImportProgress) {
   if (isBackendReachabilityMessage(progress.detail)) {
     return ["Try again once the server connection is back.", "For large recipe sites, switch auto-count off and try a smaller manual Max pages batch first."];
   }
-  if (lower.includes("restricted") || lower.includes("blocked") || lower.includes("login")) {
+  if (lower.includes("refused automated access") || lower.includes("restricted") || lower.includes("blocked") || lower.includes("login")) {
     return ["This site is not accessible to the normal importer. The app will not bypass login, paywalls, CAPTCHAs, or bot protections.", "Try a site with public schema.org Recipe metadata, or import individual recipes from another source."];
   }
   if (lower.includes("schema.org") || lower.includes("metadata") || lower.includes("not contain")) {

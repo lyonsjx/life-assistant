@@ -231,6 +231,7 @@ import type {
   RecipeSiteCandidateUrl,
   RecipeSiteImportCreateRequest,
   RecipeSiteImportRun,
+  RecipeSiteRecommendedSource,
   RecipeTag,
   RecipeUpdate,
   NotificationEvent,
@@ -1918,6 +1919,10 @@ export function createRecipeSiteImport(payload: RecipeSiteImportCreateRequest): 
 
 export function getRecipeSiteImports(): Promise<RecipeSiteImportRun[]> {
   return request<RecipeSiteImportRun[]>("/meals/site-imports");
+}
+
+export function getRecipeSiteRecommendedSources(): Promise<RecipeSiteRecommendedSource[]> {
+  return request<RecipeSiteRecommendedSource[]>("/meals/site-imports/recommended-sources");
 }
 
 export function getRecipeSiteImport(runId: number): Promise<RecipeSiteImportRun> {

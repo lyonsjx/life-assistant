@@ -5,6 +5,7 @@ from collections.abc import Generator
 from datetime import date, time, timedelta
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
@@ -13,7 +14,8 @@ from sqlmodel import Session, SQLModel, create_engine
 from app.database import get_session
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
 from app.meals.robots_checker import RobotsResult, block_private_target, normalize_source_url
-from app.meals.recipe_discovery import sitemap_is_likely_recipe_catalog
+from app.meals.recipe_discovery import is_obvious_non_recipe_url, sitemap_is_likely_recipe_catalog
+from app.meals.importer import fetch_url
 from app.meals.sitemap_parser import parse_sitemap_xml
 from app.meals.seed import seed_default_meals_data
 from app.meals.normalization import format_grocery_quantity, parse_ingredient_line, round_grocery_quantity
@@ -241,6 +243,19 @@ def test_failed_url_import_is_recorded(client: TestClient, monkeypatch: pytest.M
 
     review_items = client.get("/core/review", params={"source_module": "meals"}).json()
     assert any(item["source_object_id"] == run["id"] and "Recipe import failed" in item["title"] for item in review_items)
+
+
+def test_fetch_url_reports_blocked_sites_honestly(monkeypatch: pytest.MonkeyPatch) -> None:
+    request = httpx.Request("GET", "https://example.com/recipe")
+
+    monkeypatch.setattr("app.meals.importer.block_private_target", lambda url: None)
+    monkeypatch.setattr("app.meals.importer.httpx.get", lambda *args, **kwargs: httpx.Response(403, request=request))
+
+    with pytest.raises(RuntimeError) as exc:
+        fetch_url("https://example.com/recipe")
+
+    assert "example.com refused automated access (HTTP 403)" in str(exc.value)
+    assert "Some sites actively block scrapers" in str(exc.value)
 
 
 def test_generate_meal_plan_from_favorite_recipes(client: TestClient) -> None:
@@ -691,6 +706,20 @@ def test_post_sitemap_is_treated_as_recipe_catalog() -> None:
     assert not sitemap_is_likely_recipe_catalog("https://example.com/page-sitemap.xml")
 
 
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://www.eatingwell.com/low-carb-weight-loss-dinner-recipes-11978491", True),
+        ("https://www.eatingwell.com/best-quick-dinner-recipes-11972852", True),
+        ("https://www.eatingwell.com/recipes/", True),
+        ("https://www.eatingwell.com/recipe/255849/spicy-lentil-stew/", False),
+        ("https://www.bbcgoodfood.com/recipes/easy-chicken-curry", False),
+    ],
+)
+def test_obvious_non_recipe_filter_handles_aggregate_and_real_recipe_urls(url: str, expected: bool) -> None:
+    assert is_obvious_non_recipe_url(url) is expected
+
+
 def test_site_import_respects_robots_disallow(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     run = client.post("/meals/site-imports", json={"source_url": "https://example.com/recipes", "crawl_delay_seconds": 0}).json()
 
@@ -732,6 +761,15 @@ def test_sitemap_discovers_recipe_candidates(client: TestClient, monkeypatch: py
     assert candidates[0]["normalized_url"] == "https://example.com/recipes/test-quinoa-bowl"
 
 
+def test_site_import_recommended_sources_endpoint(client: TestClient) -> None:
+    response = client.get("/meals/site-imports/recommended-sources")
+
+    assert response.status_code == 200
+    sources = response.json()
+    assert any(source["name"] == "BBC Good Food" for source in sources)
+    assert all(source["url"].startswith("https://") for source in sources)
+
+
 def test_post_sitemap_discovers_plain_recipe_slugs(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     run = client.post("/meals/site-imports", json={"source_url": "https://example.com/recipes", "crawl_delay_seconds": 0}).json()
 
@@ -768,6 +806,45 @@ def test_post_sitemap_discovers_plain_recipe_slugs(client: TestClient, monkeypat
     assert payload["sitemap_total_urls_found"] == 4
     assert payload["sitemap_urls_skipped"] == 3
     assert any(candidate["normalized_url"] == "https://example.com/egg-roll-in-a-bowl" for candidate in candidates)
+
+
+def test_site_import_itemlist_page_queues_linked_recipe_candidates(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = create_discovered_site_import(client)
+    monkeypatch.setattr("app.meals.recipe_discovery.fetch_robots", lambda url: RobotsResult(robots_url="https://example.com/robots.txt", checked=True, allowed=True, sitemaps=["https://example.com/sitemap.xml"]))
+    monkeypatch.setattr(
+        "app.meals.recipe_discovery.fetch_text",
+        lambda url, timeout=15: (
+            """<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+            <url><loc>https://example.com/recipes/dinner-roundup</loc></url>
+            </urlset>""",
+            url,
+            "application/xml",
+        ),
+    )
+    client.post(f"/meals/site-imports/{run['id']}/discover", params={"sitemap_only": True})
+    itemlist_html = """
+    <html><head><script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "ItemList",
+      "itemListElement": [
+        {"@type": "ListItem", "position": 1, "url": "https://example.com/recipes/soup-night"},
+        {"@type": "ListItem", "position": 2, "item": {"@type": "Recipe", "url": "https://example.com/recipe/42/stew"}}
+      ]
+    }
+    </script></head></html>
+    """
+    monkeypatch.setattr("app.meals.bulk_import_service.fetch_text", lambda url, timeout=15: (itemlist_html, url, "text/html"))
+
+    preview = client.post(f"/meals/site-imports/{run['id']}/parse-previews", params={"limit": 1})
+    candidates = client.get(f"/meals/site-imports/{run['id']}/candidates").json()
+    items = client.get(f"/meals/site-imports/{run['id']}/items").json()
+
+    assert preview.status_code == 200
+    assert any(candidate["status"] == "aggregate" and "queued 2 linked recipe URLs" in candidate["error_message"] for candidate in candidates)
+    assert any(candidate["normalized_url"] == "https://example.com/recipes/soup-night" and candidate["discovery_source"] == "item_list" for candidate in candidates)
+    assert any(candidate["normalized_url"] == "https://example.com/recipe/42/stew" and candidate["discovery_source"] == "item_list" for candidate in candidates)
+    assert items[0]["status"] == "excluded"
 
 
 def test_auto_max_pages_uses_sitemap_candidate_count(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

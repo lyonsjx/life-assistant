@@ -11,8 +11,9 @@ from ..core.system_log import record_system_log
 from ..models import Recipe, RecipeBulkImportItem, RecipeSiteCandidateUrl, RecipeSiteImportRun, utc_now
 from .importer import create_recipe_from_parsed, parse_recipe_json
 from .recipe_dedupe import find_duplicate_recipe
-from .recipe_page_parser import parse_page_metadata, parse_recipe_page
-from .robots_checker import fetch_text
+from .recipe_discovery import add_candidate_urls, is_obvious_non_recipe_url
+from .recipe_page_parser import extract_item_list_recipe_urls_from_html, parse_page_metadata, parse_recipe_page
+from .robots_checker import fetch_text, normalized_url, same_domain
 
 
 DEFAULT_PREVIEW_BATCH_SIZE = 5
@@ -86,6 +87,31 @@ def parse_candidate_preview(session: Session, run: RecipeSiteImportRun, candidat
     candidate.title = metadata.get("title") if isinstance(metadata.get("title"), str) else candidate.title
     candidate.canonical_url = parsed.get("canonical_url") if parsed else (metadata.get("canonical_url") if isinstance(metadata.get("canonical_url"), str) else None)
     if parsed is None or raw_json is None:
+        aggregate_urls: list[str] = []
+        for url in extract_item_list_recipe_urls_from_html(html, final_url):
+            try:
+                normalized = normalized_url(url)
+            except ValueError:
+                continue
+            if same_domain(normalized, run.normalized_domain) and not is_obvious_non_recipe_url(normalized):
+                aggregate_urls.append(normalized)
+        if aggregate_urls:
+            added = add_candidate_urls(session, run, [(url, "item_list") for url in aggregate_urls])
+            candidate.status = "aggregate"
+            candidate.error_message = f"Aggregate recipe list page; queued {added} linked recipe URL{'' if added == 1 else 's'}."
+            candidate.updated_at = utc_now()
+            run.candidate_urls_found = len(list(session.exec(select(RecipeSiteCandidateUrl).where(RecipeSiteCandidateUrl.import_run_id == run.id)).all()))
+            session.add(candidate)
+            session.add(run)
+            session.commit()
+            item = existing_item or RecipeBulkImportItem(import_run_id=run.id, candidate_url_id=candidate.id)
+            item.status = "excluded"
+            item.error_message = candidate.error_message
+            item.updated_at = utc_now()
+            session.add(item)
+            session.commit()
+            session.refresh(item)
+            return item
         candidate.status = "not_recipe"
         candidate.error_message = "No schema.org Recipe JSON-LD metadata found."
         candidate.updated_at = utc_now()

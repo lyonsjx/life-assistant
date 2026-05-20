@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlparse
 
@@ -207,10 +208,22 @@ def sitemap_is_likely_recipe_catalog(sitemap_url: str) -> bool:
 
 
 def is_obvious_non_recipe_url(url: str) -> bool:
-    path = urlparse(url).path.lower().strip("/")
+    parsed_path = urlparse(url).path.lower()
+    path = parsed_path.strip("/")
     if not path:
         return True
+    if "/recipe/" in parsed_path or path.startswith("recipe/"):
+        return False
     first_segment = path.split("/", 1)[0]
+    slug = path.rsplit("/", 1)[-1]
+    if path == "recipes" or slug == "recipes":
+        return True
+    if re.search(r"-recipes-\d+$", slug):
+        return True
+    if slug.endswith("-recipes"):
+        return True
+    if re.search(r"/(?:best|top|easy-weeknight|quick|healthy)-[^/]*-recipes(?:-\d+)?/?$", parsed_path):
+        return True
     blocked_exact = {
         "about",
         "blog",

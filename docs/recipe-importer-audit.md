@@ -120,3 +120,13 @@ The raw run output and excerpts are intentionally local-only:
 - `.dev/recipe-audit/artifacts/*.recipe-jsonld.json`
 
 These files are not committed because they are generated network artifacts.
+
+## Site Importer Hardening
+
+The site importer now filters obvious aggregate/listicle URLs before preview parsing, including plural `-recipes-NNNN` slugs, recipe category landing pages, and common listicle phrases such as `best-*recipes` and `quick-*recipes`. Single-recipe URLs such as `/recipe/...` and normal recipe slugs under `/recipes/...` remain eligible.
+
+Aggregate pages that expose schema.org `ItemList` data are no longer treated as failed recipes. The preview step marks the aggregate candidate as skipped/excluded, extracts same-domain linked recipe URLs, deduplicates them, and queues them as new candidates for a later preview pass.
+
+The recipe fetchers now use browser-shaped request headers and clearer blocked-site copy. HTTP 401/403/451 responses say the domain refused automated access and suggest trying a specific recipe URL or a different source, instead of implying the user did something wrong.
+
+The Meals import UI now fetches a backend-maintained "Sites known to work" list and shows clickable starter chips. When a bulk preview batch fails mostly because a site blocks automated access, the UI shows an honest blocked-site banner and links the user back to those suggested sources.

@@ -2265,6 +2265,11 @@ export type RecipeSiteImportCreateRequest = {
   sitemap_only?: boolean;
 };
 
+export type RecipeSiteRecommendedSource = {
+  name: string;
+  url: string;
+};
+
 export type RecipeSiteCandidateUrl = {
   id: number;
   import_run_id: number;

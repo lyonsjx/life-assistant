@@ -100,6 +100,7 @@ from .normalization import GROCERY_CATEGORIES, normalize_ingredient_name, parse_
 from .recipe_discovery import create_site_import_run, discover_recipe_candidates
 from .recipe_feedback import create_recipe_feedback, mark_meal_entry_made, mark_meal_entry_skipped, update_recipe_feedback
 from .recipe_recommendations import generate_recipe_recommendations
+from .recommended_sources import RECIPE_SITE_KNOWN_WORKING
 from .scheduling_hooks import create_grocery_shopping_request, create_meal_prep_request
 from ..scheduling.planner_engine import schedule_request_if_possible
 
@@ -630,6 +631,11 @@ def create_site_import(request: RecipeSiteImportCreateRequest, session: Session 
 @router.get("/site-imports", response_model=list[RecipeSiteImportRunRead])
 def list_site_imports(session: Session = Depends(get_session)) -> list[RecipeSiteImportRun]:
     return list(session.exec(select(RecipeSiteImportRun).order_by(RecipeSiteImportRun.created_at.desc())).all())
+
+
+@router.get("/site-imports/recommended-sources")
+def recommended_recipe_site_sources() -> list[dict[str, str]]:
+    return RECIPE_SITE_KNOWN_WORKING
 
 
 @router.get("/site-imports/{run_id}", response_model=RecipeSiteImportRunRead)

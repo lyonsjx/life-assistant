@@ -12,7 +12,8 @@ import httpx
 from ..config import is_production
 
 
-USER_AGENT = "LifeAssistantRecipeImporter/0.2 (+local-first user-triggered import)"
+BROWSER_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:126.0) Gecko/20100101 Firefox/126.0"
+USER_AGENT = BROWSER_USER_AGENT
 BLOCKED_PATH_HINTS = ("/login", "/signin", "/sign-in", "/account", "/checkout", "/cart", "/wp-admin")
 
 
@@ -50,6 +51,22 @@ def normalized_url(value: str) -> str:
 
 def same_domain(url: str, domain: str) -> bool:
     return urlparse(url).netloc.lower() == domain.lower()
+
+
+def fetch_headers(url: str) -> dict[str, str]:
+    parsed = urlparse(normalize_source_url(url))
+    root = f"{parsed.scheme}://{parsed.netloc}/"
+    return {
+        "User-Agent": USER_AGENT,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": root,
+    }
+
+
+def blocked_access_message(url: str, status_code: int) -> str:
+    domain = urlparse(normalize_source_url(url)).netloc.lower()
+    return f"{domain} refused automated access (HTTP {status_code}). Some sites actively block scrapers. Try a specific recipe URL after browsing the site yourself, or use a different source."
 
 
 def _resolve_host_addresses(host: str, timeout_seconds: float) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
@@ -95,9 +112,9 @@ def block_private_target(url: str, *, allow_private: bool = False, resolve_dns: 
 
 def fetch_text(url: str, *, timeout: float = 15) -> tuple[str, str, str]:
     block_private_target(url)
-    response = httpx.get(url, follow_redirects=True, timeout=timeout, headers={"User-Agent": USER_AGENT})
-    if response.status_code in {401, 402, 403}:
-        raise RuntimeError(f"Page appears restricted, blocked, or login-required. HTTP {response.status_code}.")
+    response = httpx.get(url, follow_redirects=True, timeout=timeout, headers=fetch_headers(url))
+    if response.status_code in {401, 402, 403, 451}:
+        raise RuntimeError(blocked_access_message(url, response.status_code))
     response.raise_for_status()
     return response.text, str(response.url), response.headers.get("content-type", "")
 

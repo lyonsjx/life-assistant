@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import json
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
-from .importer import extract_recipe_json_ld, find_recipe_object, parse_recipe_json
+from .importer import JsonLdParser, extract_recipe_json_ld, find_recipe_object, parse_recipe_json
 
 
 class PageMetadataParser(HTMLParser):
@@ -62,6 +63,19 @@ def parse_recipe_page(html: str, source_url: str, final_url: str | None = None) 
     return parsed, recipe_json
 
 
+def extract_item_list_recipe_urls_from_html(html: str, base_url: str) -> list[str]:
+    parser = JsonLdParser()
+    parser.feed(html)
+    urls: list[str] = []
+    for script in parser.scripts:
+        try:
+            loaded = json.loads(script)
+        except json.JSONDecodeError:
+            continue
+        urls.extend(extract_item_list_recipe_urls(loaded, base_url))
+    return list(dict.fromkeys(urls))
+
+
 def extract_item_list_recipe_urls(value, base_url: str) -> list[str]:  # type: ignore[no-untyped-def]
     urls: list[str] = []
     if isinstance(value, list):
@@ -73,14 +87,15 @@ def extract_item_list_recipe_urls(value, base_url: str) -> list[str]:  # type: i
         if is_item_list:
             for element in value.get("itemListElement") or []:
                 if isinstance(element, dict):
-                    candidate = element.get("url") or element.get("item")
+                    candidate = element.get("url") or element.get("item") or element.get("@id")
                     if isinstance(candidate, dict):
-                        candidate = candidate.get("url")
+                        candidate = candidate.get("url") or candidate.get("@id")
                     if isinstance(candidate, str):
                         urls.append(urljoin(base_url, candidate))
-        graph = value.get("@graph")
-        if graph:
-            urls.extend(extract_item_list_recipe_urls(graph, base_url))
+        for nested_key in ("@graph", "mainEntity", "mainEntityOfPage", "itemListElement", "hasPart"):
+            nested = value.get(nested_key)
+            if nested:
+                urls.extend(extract_item_list_recipe_urls(nested, base_url))
     return urls
 
 

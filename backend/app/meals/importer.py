@@ -24,7 +24,7 @@ from ..models import (
     utc_now,
 )
 from .normalization import parse_ingredient_line
-from .robots_checker import USER_AGENT, block_private_target
+from .robots_checker import blocked_access_message, block_private_target, fetch_headers
 
 
 class JsonLdParser(HTMLParser):
@@ -63,10 +63,10 @@ def fetch_url(url: str) -> tuple[str, str]:
         url,
         follow_redirects=True,
         timeout=15,
-        headers={"User-Agent": USER_AGENT},
+        headers=fetch_headers(url),
     )
-    if response.status_code in {401, 402, 403}:
-        raise RuntimeError(f"Recipe page appears restricted or login-required. HTTP {response.status_code}.")
+    if response.status_code in {401, 402, 403, 451}:
+        raise RuntimeError(blocked_access_message(url, response.status_code))
     response.raise_for_status()
     content_type = response.headers.get("content-type", "")
     if "text/html" not in content_type and "application/xhtml" not in content_type and not response.text.lstrip().startswith("<"):
