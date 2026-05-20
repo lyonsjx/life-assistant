@@ -124,6 +124,21 @@ def test_daily_briefing_schedule_sentence_in_isolation(session: Session) -> None
     assert briefing.closing_sentence is None
 
 
+def test_daily_briefing_schedule_sentence_ignores_structural_blocks(session: Session) -> None:
+    target = date(2026, 5, 11)
+    add_time_block(session, title="Sleep", category="sleep", target_date=target, start=time(0, 0), end=time(8, 0))
+
+    sleep_only = generate_daily_briefing(session, target)
+
+    assert sleep_only.schedule_sentence is None
+
+    add_time_block(session, title="Workout", category="fitness", target_date=target, start=time(9, 0), end=time(10, 0))
+
+    with_workout = generate_daily_briefing(session, target)
+
+    assert with_workout.schedule_sentence == "Today you have 1 block; first up is 'Workout' at 9 AM."
+
+
 def test_daily_briefing_habit_sentence_uses_longest_streak(session: Session) -> None:
     today = date.today()
     habit = Habit(name="Reading", frequency="daily", area="mind")

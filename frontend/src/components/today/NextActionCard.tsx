@@ -55,7 +55,7 @@ export function NextActionCard({ todayDashboard, dashboardWeeklyReview, now = ne
 
   return (
     <section className="rounded-xl border border-stone-200 bg-[#fffdf8] px-5 py-4 shadow-sm">
-      <p className="text-sm font-semibold uppercase tracking-wide text-stone-500">Right now</p>
+      <p className="text-xl font-bold text-slate-950 sm:text-sm sm:font-semibold sm:uppercase sm:tracking-wide sm:text-stone-500">Right now</p>
       <p className="mt-2 text-lg font-semibold leading-7 text-slate-950">{action.prompt}</p>
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <button
