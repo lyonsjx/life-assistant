@@ -50,7 +50,7 @@ def parse_page_metadata(html: str, base_url: str) -> dict[str, str | list[str] |
 def parse_recipe_page(html: str, source_url: str, final_url: str | None = None) -> tuple[dict | None, dict | None]:
     """Return parsed recipe fields plus raw schema metadata when the page is clearly a recipe."""
     effective_url = final_url or source_url
-    recipe_json = extract_recipe_json_ld(html)
+    recipe_json = extract_recipe_json_ld(html, effective_url)
     if recipe_json is None:
         return None, None
     parsed = parse_recipe_json(recipe_json, effective_url)

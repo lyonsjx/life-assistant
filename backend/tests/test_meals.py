@@ -16,6 +16,7 @@ from app.meals.robots_checker import RobotsResult, block_private_target, normali
 from app.meals.recipe_discovery import sitemap_is_likely_recipe_catalog
 from app.meals.sitemap_parser import parse_sitemap_xml
 from app.meals.seed import seed_default_meals_data
+from app.meals.normalization import parse_ingredient_line
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -103,6 +104,67 @@ def test_import_recipe_from_mocked_json_ld(client: TestClient, monkeypatch: pyte
     assert recipe["image_url"] == "https://example.com/quinoa.jpg"
 
 
+def test_import_recipe_chooses_json_ld_matching_source_url(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = (FIXTURES / "recipe_multiple_jsonld_page.html").read_text()
+
+    def fake_fetch(url: str) -> tuple[str, str]:
+        return html, "https://example.com/recipes/pan-seared-thick-cut-bone-in-pork-chops"
+
+    monkeypatch.setattr("app.meals.importer.fetch_url", fake_fetch)
+    response = client.post("/meals/imports/url", json={"source_url": "https://example.com/recipes/pan-seared-thick-cut-bone-in-pork-chops"})
+    import_run = response.json()
+    recipe = client.get(f"/meals/recipes/{import_run['recipe_id']}").json()["recipe"]
+
+    assert response.status_code == 201
+    assert import_run["status"] == "imported"
+    assert recipe["title"] == "Pan-Seared Pork Chops"
+
+
+def test_import_recipe_splits_numbered_instruction_blob(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = (FIXTURES / "recipe_numbered_instruction_blob.html").read_text()
+
+    monkeypatch.setattr("app.meals.importer.fetch_url", lambda url: (html, url))
+    import_run = client.post("/meals/imports/url", json={"source_url": "https://example.com/recipes/one-pan-chicken"}).json()
+    detail = client.get(f"/meals/recipes/{import_run['recipe_id']}").json()
+
+    assert import_run["status"] == "imported"
+    assert [instruction["instruction_text"] for instruction in detail["instructions"]] == [
+        "Preheat the oven to 400°.",
+        "Toss chicken with spices.",
+        "Bake 30-40 minutes.",
+        "Serve warm.",
+    ]
+
+
+def test_import_recipe_from_microdata_fallback(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = (FIXTURES / "recipe_microdata_page.html").read_text()
+
+    monkeypatch.setattr("app.meals.importer.fetch_url", lambda url: (html, url))
+    import_run = client.post("/meals/imports/url", json={"source_url": "https://example.com/recipes/chocolate-puddle-cakes"}).json()
+    detail = client.get(f"/meals/recipes/{import_run['recipe_id']}").json()
+
+    assert import_run["status"] == "imported"
+    assert detail["recipe"]["title"] == "Chocolate Puddle Cakes"
+    assert [ingredient["ingredient_name"] for ingredient in detail["ingredients"]] == ["egg yolk", "sugar"]
+    assert [instruction["instruction_text"] for instruction in detail["instructions"]] == ["Whisk the egg yolk and sugar.", "Bake until the cakes puff."]
+
+
+def test_imported_ingredient_parser_handles_real_world_fractions_and_units() -> None:
+    flour = parse_ingredient_line("½ cups plus 1 Tbsp. (200 g) all-purpose flour")
+    salt = parse_ingredient_line("¼ tsp. (4 g) Diamond Crystal or ¾ tsp. (4 g) Morton kosher salt")
+    cumin = parse_ingredient_line("1/2 tablespoons (9g) whole cumin seeds")
+
+    assert flour.quantity == 0.5
+    assert flour.unit == "cup"
+    assert flour.normalized_name == "all-purpose flour"
+    assert salt.quantity == 0.25
+    assert salt.unit == "tsp"
+    assert salt.normalized_name == "kosher salt"
+    assert cumin.quantity == 0.5
+    assert cumin.unit == "tbsp"
+    assert cumin.normalized_name == "whole cumin seed"
+
+
 def test_failed_url_import_is_recorded(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     def fake_fetch(url: str) -> tuple[str, str]:
         raise RuntimeError("restricted")
@@ -167,6 +229,30 @@ def test_generate_grocery_list_from_meal_plan_and_combine_same_units(client: Tes
     rice_items = [item for item in detail["items"] if item["normalized_ingredient_name"] == "rice"]
     assert len(rice_items) == 1
     assert rice_items[0]["quantity"] == 3
+
+
+def test_grocery_list_normalizes_unit_aliases_before_aggregating(client: TestClient) -> None:
+    sugar_a = create_recipe_with_ingredient(
+        client,
+        "Sugar A",
+        {"ingredient_name": "dark brown sugar", "normalized_ingredient_name": "dark brown sugar", "quantity": 1, "unit": "cup", "grocery_category": "Pantry"},
+    )
+    sugar_b = create_recipe_with_ingredient(
+        client,
+        "Sugar B",
+        {"ingredient_name": "dark brown sugar", "normalized_ingredient_name": "dark brown sugar", "quantity": 2, "unit": "cups", "grocery_category": "Pantry"},
+    )
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Sugar week"}).json()
+    client.post(f"/meals/plans/{plan['id']}/entries", json={"meal_plan_id": plan["id"], "recipe_id": sugar_a, "date": date.today().isoformat(), "meal_slot": "dinner"})
+    client.post(f"/meals/plans/{plan['id']}/entries", json={"meal_plan_id": plan["id"], "recipe_id": sugar_b, "date": date.today().isoformat(), "meal_slot": "lunch"})
+
+    grocery = client.post("/meals/grocery-lists/generate", json={"meal_plan_id": plan["id"]})
+    detail = client.get(f"/meals/grocery-lists/{grocery.json()['id']}").json()
+    sugar_items = [item for item in detail["items"] if item["normalized_ingredient_name"] == "dark brown sugar"]
+
+    assert len(sugar_items) == 1
+    assert sugar_items[0]["quantity"] == 3
+    assert sugar_items[0]["unit"] == "cup"
 
 
 def test_grocery_list_preserves_separate_items_when_units_differ(client: TestClient) -> None:

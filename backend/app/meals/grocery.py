@@ -15,15 +15,17 @@ from ..models import (
     RecipeIngredient,
     utc_now,
 )
-from .normalization import normalize_ingredient_name
+from .normalization import normalize_ingredient_name, normalize_unit
 
 
 def pantry_matches(session: Session, normalized_name: str, unit: str | None = None) -> PantryItem | None:
+    canonical_unit = normalize_unit(unit)
     pantry_items = session.exec(
         select(PantryItem).where(PantryItem.active == True, PantryItem.normalized_name == normalized_name)  # noqa: E712
     ).all()
     for item in pantry_items:
-        if unit is None or item.unit is None or item.unit == unit:
+        item_unit = normalize_unit(item.unit)
+        if canonical_unit is None or item_unit is None or item_unit == canonical_unit:
             return item
     return None
 
@@ -64,7 +66,8 @@ def generate_grocery_list_from_meal_plan(
         ingredients = session.exec(select(RecipeIngredient).where(RecipeIngredient.recipe_id == recipe.id)).all()
         for ingredient in ingredients:
             normalized = ingredient.normalized_ingredient_name or normalize_ingredient_name(ingredient.ingredient_name)
-            key = (normalized, ingredient.unit)
+            unit = normalize_unit(ingredient.unit)
+            key = (normalized, unit)
             quantity = ingredient.quantity * multiplier if ingredient.quantity is not None else None
             existing = aggregates.get(key)
             if existing is None:
@@ -72,7 +75,7 @@ def generate_grocery_list_from_meal_plan(
                     "ingredient_name": ingredient.ingredient_name,
                     "normalized_ingredient_name": normalized,
                     "quantity": quantity,
-                    "unit": ingredient.unit,
+                    "unit": unit,
                     "grocery_category": ingredient.grocery_category,
                     "source_recipe_ids": {recipe.id},
                 }

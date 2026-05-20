@@ -50,12 +50,27 @@ Examples from the generated list:
 
 ## Fix List
 
-1. Harden ingredient parsing: decode HTML entities, normalize Unicode fractions, parse mixed fractions and ranges, ignore parenthetical metric/package sizes when they are secondary, and avoid pushing leftover quantity text into ingredient names.
-2. Normalize unit aliases before grocery aggregation and pantry matching.
-3. Rank Recipe JSON-LD candidates by URL/canonical/page title/mainEntityOfPage instead of accepting the first Recipe object.
-4. Split single instruction blobs that contain numbered steps into separate RecipeInstruction rows.
-5. Add a conservative microdata/Jetpack fallback for pages with explicit `recipeIngredient` and recipe direction markup.
+1. Harden ingredient parsing: decode HTML entities, normalize Unicode fractions, parse mixed fractions and ranges, ignore parenthetical metric/package sizes when they are secondary, and avoid pushing leftover quantity text into ingredient names. **Fixed in Phase 2.**
+2. Normalize unit aliases before grocery aggregation and pantry matching. **Fixed in Phase 2.**
+3. Rank Recipe JSON-LD candidates by URL/canonical/page title/mainEntityOfPage instead of accepting the first Recipe object. **Fixed in Phase 2.**
+4. Split single instruction blobs that contain numbered steps into separate RecipeInstruction rows. **Fixed in Phase 2.**
+5. Add a conservative microdata/Jetpack fallback for pages with explicit `recipeIngredient` and recipe direction markup. **Fixed in Phase 2.**
 6. Keep Article-only newsletter pages as failed/manual-review with clearer wording, not silent broken imports.
+
+## Phase 2 Fixes
+
+Phase 2 addressed the top deterministic importer gaps without adding AI or a broad scraper:
+
+- Ingredient parsing now decodes HTML entities, handles Unicode vulgar fractions, mixed fractions, unit aliases, and common parenthetical package-size clutter.
+- Grocery generation now canonicalizes unit aliases before aggregation and pantry matching, so `cup` and `cups` combine.
+- JSON-LD extraction now ranks multiple Recipe candidates against the requested/final URL instead of blindly using the first Recipe object.
+- Instruction flattening now splits single numbered blobs into separate steps.
+- The URL importer now has a conservative fallback for explicit recipe microdata/Jetpack-style recipe cards with `recipeIngredient` and recipe direction markup.
+
+Still deferred:
+
+- Article-only newsletter pages without Recipe JSON-LD or explicit recipe microdata still fail intentionally. They need either manual entry or a separately designed article-to-recipe parser.
+- Phase 3 should re-run the same 10 live URLs and regenerate the grocery sanity check to confirm the fixes hold outside fixtures.
 
 ## Audit Artifacts
 

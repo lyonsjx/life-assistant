@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
@@ -78,9 +79,9 @@ def import_recipe_url(session: Session, url: str) -> RecipeImportRun:
     session.refresh(run)
     try:
         html, final_url = fetch_url(url)
-        recipe_json = extract_recipe_json_ld(html)
+        recipe_json = extract_recipe_metadata(html, final_url)
         if recipe_json is None:
-            raise RuntimeError("No schema.org Recipe JSON-LD metadata found.")
+            raise RuntimeError("No schema.org Recipe JSON-LD or supported recipe microdata found.")
         parsed = parse_recipe_json(recipe_json, final_url)
         run.source_url = final_url
         run.detected_site_name = parsed["source_site_name"]
@@ -244,26 +245,35 @@ def reject_recipe_import(session: Session, run_id: int) -> RecipeImportRun:
     return run
 
 
-def extract_recipe_json_ld(html: str) -> dict | None:
+def extract_recipe_json_ld(html: str, source_url: str | None = None) -> dict | None:
+    return extract_recipe_metadata(html, source_url)
+
+
+def extract_recipe_metadata(html: str, source_url: str | None = None) -> dict | None:
     parser = JsonLdParser()
     parser.feed(html)
+    candidates: list[dict] = []
     for script in parser.scripts:
         try:
             loaded = json.loads(script)
         except json.JSONDecodeError:
             continue
-        recipe = find_recipe_object(loaded)
-        if recipe:
-            return recipe
-    return None
+        candidates.extend(find_recipe_objects(loaded))
+    if candidates:
+        return choose_recipe_candidate(candidates, source_url)
+    return extract_microdata_recipe(html, source_url)
 
 
 def find_recipe_object(value) -> dict | None:  # type: ignore[no-untyped-def]
+    objects = find_recipe_objects(value)
+    return objects[0] if objects else None
+
+
+def find_recipe_objects(value) -> list[dict]:  # type: ignore[no-untyped-def]
+    recipes: list[dict] = []
     if isinstance(value, list):
         for item in value:
-            found = find_recipe_object(item)
-            if found:
-                return found
+            recipes.extend(find_recipe_objects(item))
     if isinstance(value, dict):
         recipe_type = value.get("@type")
         if isinstance(recipe_type, list):
@@ -271,11 +281,149 @@ def find_recipe_object(value) -> dict | None:  # type: ignore[no-untyped-def]
         else:
             is_recipe = str(recipe_type).lower() == "recipe"
         if is_recipe:
-            return value
-        graph = value.get("@graph")
-        if graph:
-            return find_recipe_object(graph)
-    return None
+            recipes.append(value)
+        for nested_key in ("@graph", "mainEntity", "mainEntityOfPage", "itemListElement", "about", "hasPart"):
+            nested = value.get(nested_key)
+            if nested:
+                recipes.extend(find_recipe_objects(nested))
+    return recipes
+
+
+def choose_recipe_candidate(candidates: list[dict], source_url: str | None = None) -> dict:
+    if not source_url or len(candidates) == 1:
+        return candidates[0]
+    source = normalize_url_for_match(source_url)
+    source_path = urlparse(source).path.strip("/")
+    source_slug = re.sub(r"[^a-z0-9]+", "-", source_path.lower()).strip("-")
+
+    def score(candidate: dict) -> tuple[int, int]:
+        score_value = 0
+        urls = candidate_urls(candidate)
+        for candidate_url in urls:
+            normalized_candidate = normalize_url_for_match(candidate_url)
+            candidate_path = urlparse(normalized_candidate).path.strip("/")
+            if normalized_candidate == source:
+                score_value += 100
+            elif candidate_path and source_path and candidate_path == source_path:
+                score_value += 80
+            elif candidate_path and source_path and (candidate_path in source_path or source_path in candidate_path):
+                score_value += 40
+        title_slug = re.sub(r"[^a-z0-9]+", "-", str(candidate.get("name") or "").lower()).strip("-")
+        if title_slug and source_slug:
+            title_words = {word for word in title_slug.split("-") if len(word) > 2}
+            source_words = {word for word in source_slug.split("-") if len(word) > 2}
+            score_value += len(title_words & source_words) * 4
+        score_value += 3 if candidate.get("recipeIngredient") else 0
+        score_value += 3 if candidate.get("recipeInstructions") else 0
+        return score_value, len(str(candidate.get("name") or ""))
+
+    return max(candidates, key=score)
+
+
+def candidate_urls(candidate: dict) -> list[str]:
+    urls: list[str] = []
+    for key in ("url", "@id", "mainEntityOfPage"):
+        value = candidate.get(key)
+        if isinstance(value, str):
+            urls.append(value)
+        elif isinstance(value, dict):
+            for nested_key in ("url", "@id"):
+                nested = value.get(nested_key)
+                if isinstance(nested, str):
+                    urls.append(nested)
+        elif isinstance(value, list):
+            for item in value:
+                if isinstance(item, str):
+                    urls.append(item)
+                elif isinstance(item, dict):
+                    nested = item.get("url") or item.get("@id")
+                    if isinstance(nested, str):
+                        urls.append(nested)
+    return urls
+
+
+def normalize_url_for_match(value: str) -> str:
+    parsed = urlparse(value)
+    scheme = parsed.scheme or "https"
+    netloc = parsed.netloc.lower()
+    path = parsed.path.rstrip("/")
+    return f"{scheme}://{netloc}{path}"
+
+
+class MicrodataRecipeParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.title_parts: list[str] = []
+        self._in_title = False
+        self.ingredients: list[str] = []
+        self.instructions: list[str] = []
+        self.site_name: str | None = None
+        self.image_url: str | None = None
+        self._captures: list[tuple[str, str, list[str]]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attrs_dict = {key.lower(): value or "" for key, value in attrs}
+        if tag.lower() == "title":
+            self._in_title = True
+        if self._captures and tag.lower() in {"p", "li", "br"}:
+            self._captures[-1][2].append("\n")
+        if tag.lower() == "meta":
+            property_name = (attrs_dict.get("property") or attrs_dict.get("name") or "").lower()
+            content = attrs_dict.get("content") or ""
+            if property_name == "og:site_name" and content:
+                self.site_name = clean_text(content)
+            if property_name == "og:image" and content:
+                self.image_url = content
+        itemprop = attrs_dict.get("itemprop", "").lower()
+        classes = attrs_dict.get("class", "").lower()
+        capture_kind = None
+        if "recipeingredient" in itemprop:
+            capture_kind = "ingredient"
+        elif "recipeinstructions" in itemprop or "recipe-directions" in classes or "e-instructions" in classes:
+            capture_kind = "instruction"
+        if capture_kind:
+            self._captures.append((tag.lower(), capture_kind, []))
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.title_parts.append(data)
+        if self._captures:
+            self._captures[-1][2].append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "title":
+            self._in_title = False
+        if self._captures and self._captures[-1][0] == tag.lower():
+            _, kind, parts = self._captures.pop()
+            raw_text = "".join(parts)
+            text = clean_text(raw_text)
+            if not text:
+                return
+            if kind == "ingredient":
+                self.ingredients.append(text)
+            else:
+                self.instructions.extend(split_instruction_text(raw_text))
+
+    @property
+    def title(self) -> str:
+        title = clean_text(" ".join(part.strip() for part in self.title_parts if part.strip()))
+        title = re.sub(r"\s*[|–-]\s*.+$", "", title).strip()
+        return title or "Imported recipe"
+
+
+def extract_microdata_recipe(html: str, source_url: str | None = None) -> dict | None:
+    parser = MicrodataRecipeParser()
+    parser.feed(html)
+    if not parser.ingredients or not parser.instructions:
+        return None
+    return {
+        "@type": "Recipe",
+        "name": parser.title,
+        "image": parser.image_url,
+        "recipeIngredient": parser.ingredients,
+        "recipeInstructions": parser.instructions,
+        "publisher": {"@type": "Organization", "name": parser.site_name or (urlparse(source_url or "").netloc or None)},
+    }
 
 
 def parse_recipe_json(recipe_json: dict, source_url: str) -> dict:
@@ -302,7 +450,7 @@ def parse_recipe_json(recipe_json: dict, source_url: str) -> dict:
     if isinstance(recipe_category, list):
         recipe_category = recipe_category[0] if recipe_category else None
 
-    title = str(recipe_json.get("name") or "").strip()
+    title = clean_text(recipe_json.get("name") or "")
     confidence = 0
     confidence += 0.35 if title else 0
     confidence += 0.35 if ingredients else 0
@@ -321,7 +469,7 @@ def parse_recipe_json(recipe_json: dict, source_url: str) -> dict:
 
     return {
         "title": title or "Imported recipe",
-        "description": recipe_json.get("description"),
+        "description": clean_text(recipe_json.get("description") or "") or None,
         "source_url": source_url,
         "canonical_url": source_url,
         "source_domain": urlparse(source_url).netloc.lower(),
@@ -333,7 +481,7 @@ def parse_recipe_json(recipe_json: dict, source_url: str) -> dict:
         "total_minutes": parse_duration_minutes(recipe_json.get("totalTime")),
         "cuisine": recipe_json.get("recipeCuisine") if isinstance(recipe_json.get("recipeCuisine"), str) else None,
         "meal_type": normalize_meal_type(recipe_category),
-        "ingredients": [str(ingredient).strip() for ingredient in ingredients if str(ingredient).strip()],
+        "ingredients": [clean_text(str(ingredient)) for ingredient in ingredients if clean_text(str(ingredient))],
         "instructions": instructions,
         "nutrition": {
             "calories_per_serving": parse_number(nutrition.get("calories")),
@@ -418,7 +566,7 @@ def add_recipe_tag(session: Session, recipe_id: int, name: str, tag_type: str = 
 def flatten_instructions(value) -> list[str]:  # type: ignore[no-untyped-def]
     instructions: list[str] = []
     if isinstance(value, str):
-        return [value.strip()] if value.strip() else []
+        return split_instruction_text(value)
     if isinstance(value, list):
         for item in value:
             instructions.extend(flatten_instructions(item))
@@ -426,14 +574,40 @@ def flatten_instructions(value) -> list[str]:  # type: ignore[no-untyped-def]
         if "itemListElement" in value:
             instructions.extend(flatten_instructions(value["itemListElement"]))
         elif "text" in value:
-            text = str(value["text"]).strip()
-            if text:
-                instructions.append(text)
+            instructions.extend(split_instruction_text(str(value["text"])))
         elif "name" in value:
-            text = str(value["name"]).strip()
-            if text:
-                instructions.append(text)
+            instructions.extend(split_instruction_text(str(value["name"])))
     return instructions
+
+
+def clean_text(value: object) -> str:
+    text = unescape(str(value or "")).replace("\xa0", " ").replace("\u202f", " ")
+    text = re.sub(r"\s+", " ", text)
+    return text.strip()
+
+
+def split_instruction_text(value: str) -> list[str]:
+    text = clean_text(value)
+    if not text:
+        return []
+    if "\n" in value:
+        lines = [clean_text(line) for line in value.splitlines()]
+        lines = [line for line in lines if line]
+        if len(lines) > 1:
+            return lines
+    text = re.sub(r"(?<=[a-zA-Z0-9°.!?])(?=\d+[.)]\s*[A-Z])", " ", text)
+    matches = list(re.finditer(r"(?:^|\s)(\d+)[.)]\s*", text))
+    if len(matches) >= 2:
+        parts: list[str] = []
+        for index, match in enumerate(matches):
+            start = match.end()
+            end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+            part = clean_text(text[start:end])
+            if part:
+                parts.append(part)
+        if parts:
+            return parts
+    return [text]
 
 
 def parse_duration_minutes(value) -> int | None:  # type: ignore[no-untyped-def]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import dataclass
 
@@ -71,6 +72,80 @@ COMMON_UNITS = {
     "cans",
     "clove",
     "cloves",
+    "stick",
+    "sticks",
+    "pinch",
+    "pinches",
+    "dash",
+    "dashes",
+    "ml",
+    "milliliter",
+    "milliliters",
+    "l",
+    "liter",
+    "liters",
+}
+
+UNIT_ALIASES = {
+    "cup": "cup",
+    "cups": "cup",
+    "tbsp": "tbsp",
+    "tbsp.": "tbsp",
+    "tablespoon": "tbsp",
+    "tablespoons": "tbsp",
+    "tsp": "tsp",
+    "tsp.": "tsp",
+    "teaspoon": "tsp",
+    "teaspoons": "tsp",
+    "lb": "lb",
+    "lbs": "lb",
+    "pound": "lb",
+    "pounds": "lb",
+    "oz": "oz",
+    "oz.": "oz",
+    "ounce": "oz",
+    "ounces": "oz",
+    "g": "g",
+    "gram": "g",
+    "grams": "g",
+    "kg": "kg",
+    "can": "can",
+    "cans": "can",
+    "clove": "clove",
+    "cloves": "clove",
+    "stick": "stick",
+    "sticks": "stick",
+    "pinch": "pinch",
+    "pinches": "pinch",
+    "dash": "dash",
+    "dashes": "dash",
+    "ml": "ml",
+    "milliliter": "ml",
+    "milliliters": "ml",
+    "l": "l",
+    "liter": "l",
+    "liters": "l",
+}
+
+VULGAR_FRACTIONS = {
+    "¼": "1/4",
+    "½": "1/2",
+    "¾": "3/4",
+    "⅐": "1/7",
+    "⅑": "1/9",
+    "⅒": "1/10",
+    "⅓": "1/3",
+    "⅔": "2/3",
+    "⅕": "1/5",
+    "⅖": "2/5",
+    "⅗": "3/5",
+    "⅘": "4/5",
+    "⅙": "1/6",
+    "⅚": "5/6",
+    "⅛": "1/8",
+    "⅜": "3/8",
+    "⅝": "5/8",
+    "⅞": "7/8",
 }
 
 
@@ -84,9 +159,51 @@ class ParsedIngredientLine:
     grocery_category: str
 
 
-def normalize_ingredient_name(value: str) -> str:
-    text = value.lower().strip()
+def normalize_fraction_text(value: str) -> str:
+    text = html.unescape(value).replace("\xa0", " ").replace("\u202f", " ")
+    text = text.replace("⁄", "/")
+    text = re.sub(r"[–—]", "-", text)
+    for char, replacement in VULGAR_FRACTIONS.items():
+        text = re.sub(rf"(?<=\d){re.escape(char)}", f" {replacement}", text)
+        text = text.replace(char, replacement)
+    return text
+
+
+def normalize_unit(unit: str | None) -> str | None:
+    if unit is None:
+        return None
+    cleaned = unit.lower().strip()
+    cleaned = cleaned.rstrip(".")
+    if cleaned.endswith("s") and cleaned not in UNIT_ALIASES:
+        cleaned = cleaned[:-1]
+    return UNIT_ALIASES.get(cleaned, cleaned or None)
+
+
+def clean_ingredient_display_name(value: str) -> str:
+    text = normalize_fraction_text(value)
     text = re.sub(r"\([^)]*\)", " ", text)
+    text = re.sub(
+        r"^\s*plus\s+\d+(?:\.\d+)?(?:\s+\d+/\d+|/\d+)?\s+[A-Za-z.]+\s+",
+        " ",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(r"\s+", " ", text)
+    return text.strip(" ,.;:-")
+
+
+def normalize_ingredient_name(value: str) -> str:
+    text = clean_ingredient_display_name(value).lower().strip()
+    if "kosher salt" in text:
+        text = "kosher salt"
+    if re.search(r"\bsalt\s+or\b", text):
+        text = text.split(" or ", 1)[0]
+    text = re.sub(r"\([^)]*\)", " ", text)
+    text = re.sub(
+        r"\b\d+(?:\.\d+)?(?:\s+\d+/\d+|/\d+)?\s*(?:cup|cups|tbsp|tablespoons?|tsp|teaspoons?|lb|lbs|pounds?|oz|ounces?|g|grams?|kg|ml|l|sticks?)\b",
+        " ",
+        text,
+    )
     text = re.sub(r"[^a-z0-9\s-]", " ", text)
     words = [word for word in text.split() if word not in PREPARATION_WORDS]
     normalized = " ".join(words).strip()
@@ -104,6 +221,15 @@ def parse_quantity(value: str) -> float | None:
     value = value.strip()
     if not value:
         return None
+    if " " in value:
+        total = 0.0
+        parsed_any = False
+        for part in value.split():
+            parsed = parse_quantity(part)
+            if parsed is not None:
+                total += parsed
+                parsed_any = True
+        return total if parsed_any else None
     if "/" in value:
         try:
             numerator, denominator = value.split("/", 1)
@@ -138,22 +264,29 @@ def guess_grocery_category(name: str) -> str:
 
 
 def parse_ingredient_line(line: str) -> ParsedIngredientLine:
-    original = " ".join(line.strip().split())
-    match = re.match(r"^(?P<quantity>\d+(?:\.\d+)?|\d+/\d+)?\s*(?P<unit>[A-Za-z]+)?\s*(?P<name>.*)$", original)
+    original = " ".join(normalize_fraction_text(line).strip().split())
+    original = re.sub(r"^[•*\-]\s*", "", original)
+    quantity_pattern = r"\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?"
+    match = re.match(
+        rf"^(?P<quantity>{quantity_pattern})?\s*(?:[-–]\s*{quantity_pattern}\s*)?(?P<unit>[A-Za-z.]+)?\s*(?P<name>.*)$",
+        original,
+    )
     quantity = None
     unit = None
     ingredient_name = original
     if match:
         maybe_quantity = parse_quantity(match.group("quantity") or "")
-        maybe_unit = (match.group("unit") or "").lower()
+        maybe_unit = normalize_unit(match.group("unit") or "")
         remainder = (match.group("name") or "").strip()
         if maybe_quantity is not None:
             quantity = maybe_quantity
             if maybe_unit in COMMON_UNITS:
                 unit = maybe_unit
-                ingredient_name = remainder or original
+                ingredient_name = clean_ingredient_display_name(remainder or original)
             else:
-                ingredient_name = " ".join(part for part in [maybe_unit, remainder] if part).strip() or original
+                ingredient_name = clean_ingredient_display_name(" ".join(part for part in [maybe_unit, remainder] if part).strip() or original)
+        else:
+            ingredient_name = clean_ingredient_display_name(original)
     note_words = [word for word in PREPARATION_WORDS if re.search(rf"\b{re.escape(word)}\b", original.lower())]
     normalized = normalize_ingredient_name(ingredient_name)
     return ParsedIngredientLine(
