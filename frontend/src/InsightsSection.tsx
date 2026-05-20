@@ -11,6 +11,7 @@ import {
   getInsights,
   getTrendMetrics,
   recalculateInsightTrends,
+  runAIWeeklyInsights,
   resolveInsight,
   runInsights,
   runTodayInsights,
@@ -40,7 +41,32 @@ function formatDateTime(value: string | null): string {
 }
 
 function sourceLabel(value: string): string {
-  return value.replace("_", " ");
+  return value.replace(/_/g, " ");
+}
+
+function evidenceItems(insight: Insight): Array<{ source?: string; key?: string; value?: unknown }> {
+  const raw: unknown = insight.evidence_json;
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw as Array<{ source?: string; key?: string; value?: unknown }>;
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function formatEvidenceValue(value: unknown): string {
+  if (value === null || value === undefined) return "No value";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
 }
 
 export default function InsightsSection() {
@@ -51,6 +77,8 @@ export default function InsightsSection() {
   const [trends, setTrends] = useState<TrendMetric[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRunning, setIsRunning] = useState(false);
+  const [isRunningAI, setIsRunningAI] = useState(false);
+  const [aiRunNotice, setAiRunNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [insightQuery, setInsightQuery] = useState("");
   const [insightSeverityFilter, setInsightSeverityFilter] = useState("");
@@ -87,6 +115,7 @@ export default function InsightsSection() {
   async function runAndReload(kind: "full" | "today" | "weekly" | "trends" | "seed") {
     setIsRunning(true);
     setError(null);
+    setAiRunNotice(null);
     try {
       if (kind === "today") await runTodayInsights();
       if (kind === "weekly") await runWeeklyInsights();
@@ -98,6 +127,25 @@ export default function InsightsSection() {
       setError(friendlyErrorMessage(caught, "Insight action failed"));
     } finally {
       setIsRunning(false);
+    }
+  }
+
+  async function runAIAndReload() {
+    setIsRunningAI(true);
+    setError(null);
+    setAiRunNotice(null);
+    try {
+      const result = await runAIWeeklyInsights();
+      if (result.skipped) {
+        setAiRunNotice(`Already ran today — next available at ${formatDateTime(result.next_available_at)}.`);
+      } else {
+        setAiRunNotice(result.insights_created ? `Added ${result.insights_created} AI pattern ${result.insights_created === 1 ? "hypothesis" : "hypotheses"}.` : "AI insights ran, but did not find a supported pattern this week.");
+      }
+      await load();
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "AI insights did not run"));
+    } finally {
+      setIsRunningAI(false);
     }
   }
 
@@ -187,6 +235,15 @@ export default function InsightsSection() {
             </button>
             <button
               type="button"
+              className="inline-flex min-h-10 items-center gap-2 rounded-md border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-900 transition hover:border-indigo-500 disabled:cursor-not-allowed disabled:bg-stone-100 disabled:text-stone-500"
+              disabled={isRunning || isRunningAI}
+              onClick={() => void runAIAndReload()}
+            >
+              {isRunningAI ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
+              Run AI insights for this week
+            </button>
+            <button
+              type="button"
               className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800 disabled:cursor-not-allowed disabled:bg-stone-100"
               disabled={isRunning}
               onClick={() => void runAndReload("full")}
@@ -196,6 +253,7 @@ export default function InsightsSection() {
             </button>
           </div>
         </div>
+        {aiRunNotice ? <div className="mt-4 rounded-md border border-indigo-100 bg-indigo-50 px-3 py-2 text-sm text-indigo-900">{aiRunNotice}</div> : null}
         {error ? <ErrorState title="Insights need attention" message={error} actions={<RetryButton onRetry={() => void load()} isLoading={isLoading} />} className="mt-4" /> : null}
       </section>
 
@@ -274,11 +332,20 @@ export default function InsightsSection() {
           ) : (
             <div className="grid gap-3">
               {filteredActiveInsights.map((insight) => (
-                <article key={insight.id} className={`rounded-lg border px-4 py-3 ${severityClass(insight.severity)}`}>
+                <article
+                  key={insight.id}
+                  className={`rounded-lg border px-4 py-3 ${
+                    insight.source_module === "ai_insights" ? "border-indigo-200 bg-indigo-50 text-slate-900" : severityClass(insight.severity)
+                  }`}
+                >
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-white/70 px-2 py-0.5 text-xs font-semibold uppercase">{insight.severity}</span>
+                        {insight.source_module === "ai_insights" ? (
+                          <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold uppercase text-indigo-800 ring-1 ring-indigo-200">Pattern (AI)</span>
+                        ) : (
+                          <span className="rounded-full bg-white/70 px-2 py-0.5 text-xs font-semibold uppercase">{insight.severity}</span>
+                        )}
                         <span className="text-xs font-medium capitalize">{sourceLabel(insight.source_module)}</span>
                         <span className="text-xs capitalize">{insight.insight_type.replace("_", " ")}</span>
                       </div>
@@ -287,6 +354,23 @@ export default function InsightsSection() {
                       <p className="mt-2 text-xs">
                         Data: {formatDate(insight.data_start_date)} to {formatDate(insight.data_end_date)}
                       </p>
+                      {insight.source_module === "ai_insights" ? (
+                        <details className="mt-3 rounded-md border border-indigo-100 bg-white/70 px-3 py-2 text-sm">
+                          <summary className="cursor-pointer font-semibold text-indigo-900">Evidence</summary>
+                          {evidenceItems(insight).length ? (
+                            <dl className="mt-2 grid gap-2">
+                              {evidenceItems(insight).map((item, index) => (
+                                <div key={`${item.key ?? "evidence"}-${index}`} className="rounded-md bg-indigo-50 px-2 py-1.5">
+                                  <dt className="text-xs font-semibold text-indigo-900">{item.key ?? "Evidence"}</dt>
+                                  <dd className="mt-0.5 text-xs text-slate-700">{formatEvidenceValue(item.value)}</dd>
+                                </div>
+                              ))}
+                            </dl>
+                          ) : (
+                            <p className="mt-2 text-xs text-stone-600">No evidence details were saved for this pattern.</p>
+                          )}
+                        </details>
+                      ) : null}
                     </div>
                     <div className="flex flex-wrap gap-2 sm:justify-end">
                       <button

@@ -3,6 +3,7 @@ import type {
   AccountImportAliasUpdate,
   ActionItem,
   ActionItemUpdate,
+  AIWeeklyInsightsRunResponse,
   AppSetting,
   AppSettingUpdate,
   AllowedOrigin,
@@ -797,6 +798,11 @@ export function runTodayInsights(date?: string): Promise<InsightRun> {
 export function runWeeklyInsights(weekStart?: string): Promise<InsightRun> {
   const query = weekStart ? `?week_start=${encodeURIComponent(weekStart)}` : "";
   return request<InsightRun>(`/insights/run-weekly${query}`, { method: "POST" });
+}
+
+export function runAIWeeklyInsights(weekStart?: string): Promise<AIWeeklyInsightsRunResponse> {
+  const query = weekStart ? `?week_start=${encodeURIComponent(weekStart)}` : "";
+  return request<AIWeeklyInsightsRunResponse>(`/insights/run-ai-weekly${query}`, { method: "POST" });
 }
 
 export function dismissInsight(insightId: number): Promise<Insight> {

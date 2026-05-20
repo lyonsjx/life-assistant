@@ -809,7 +809,7 @@ export type Insight = {
   id: number;
   title: string;
   description: string | null;
-  insight_type: "trend" | "warning" | "suggestion" | "reminder" | "pattern" | "missing_data" | "conflict" | "achievement";
+  insight_type: "trend" | "warning" | "suggestion" | "reminder" | "pattern" | "missing_data" | "conflict" | "achievement" | "hypothesis";
   source_module: string;
   severity: "info" | "low" | "medium" | "high" | "critical";
   status: "active" | "dismissed" | "resolved" | "archived";
@@ -824,6 +824,7 @@ export type Insight = {
   data_start_date: string | null;
   data_end_date: string | null;
   raw_context_json: string | null;
+  evidence_json: Array<{ source?: string; key?: string; value?: unknown }> | null;
   created_at: string;
   updated_at: string | null;
   resolved_at: string | null;
@@ -849,7 +850,7 @@ export type InsightRuleUpdate = Partial<Pick<InsightRule, "name" | "description"
 
 export type InsightRun = {
   id: number;
-  run_type: "today" | "weekly" | "module" | "full";
+  run_type: "today" | "weekly" | "module" | "full" | "ai_weekly";
   status: "pending" | "running" | "completed" | "failed";
   started_at: string | null;
   finished_at: string | null;
@@ -857,9 +858,18 @@ export type InsightRun = {
   insights_updated: number;
   insights_resolved: number;
   error_message: string | null;
+  notes: string | null;
   created_at: string;
   updated_at: string | null;
 };
+
+export type AIWeeklyInsightsRunResponse =
+  | (InsightRun & { skipped: false })
+  | {
+      skipped: true;
+      next_available_at: string;
+      last_run_id: number;
+    };
 
 export type TrendMetric = {
   id: number;
