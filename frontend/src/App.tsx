@@ -22,6 +22,7 @@ import {
   getCurrentWeekHabitLogs,
   getCoreActions,
   getCoreReviewItems,
+  getDailyBriefing,
   getDashboardWeeklyReview,
   getHabits,
   getInboxItems,
@@ -60,6 +61,7 @@ import type {
   ActionItem,
   DashboardWeeklyReviewSummary,
   DailyAutopilotSummary,
+  DailyBriefing,
   Habit,
   HabitLog,
   InboxItem,
@@ -455,6 +457,7 @@ function AppContent() {
   const [isSettingUpWeek, setIsSettingUpWeek] = useState(false);
   const [isGeneratingWeek, setIsGeneratingWeek] = useState(false);
   const [isGeneratingDay, setIsGeneratingDay] = useState(false);
+  const [isRefreshingBriefing, setIsRefreshingBriefing] = useState(false);
   const [isSavingBlock, setIsSavingBlock] = useState(false);
   const [isCapturing, setIsCapturing] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -644,6 +647,20 @@ function AppContent() {
       if (activeView !== "today") {
         setError(friendlyErrorMessage(caught, "Unable to load supporting workspace data"));
       }
+    }
+  }
+
+  async function refreshDailyBriefing() {
+    setIsRefreshingBriefing(true);
+    setError(null);
+    try {
+      const briefing = await getDailyBriefing(todayKey, true);
+      setTodayDashboard((current) => (current ? { ...current, daily_briefing: briefing } : current));
+      showNotice("Daily briefing refreshed.");
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to refresh the daily briefing"));
+    } finally {
+      setIsRefreshingBriefing(false);
     }
   }
 
@@ -1564,6 +1581,10 @@ function AppContent() {
               dashboardWeeklyReview={dashboardWeeklyReview}
               onAction={handleNextActionTarget}
             />
+
+            {todayDashboard?.daily_briefing ? (
+              <BriefingCard briefing={todayDashboard.daily_briefing} isRefreshing={isRefreshingBriefing} onRefresh={() => void refreshDailyBriefing()} />
+            ) : null}
 
             <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
               <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -3338,6 +3359,36 @@ function NotFoundPage({ onNavigate }: { onNavigate: (view: string) => void }) {
       }
       className="bg-white"
     />
+  );
+}
+
+function BriefingCard({ briefing, isRefreshing, onRefresh }: { briefing: DailyBriefing; isRefreshing: boolean; onRefresh: () => void }) {
+  const sentences = [
+    briefing.weather_sentence,
+    briefing.schedule_sentence,
+    briefing.habit_sentence,
+    briefing.meals_sentence,
+    briefing.finance_sentence,
+    briefing.closing_sentence,
+  ].filter(Boolean);
+  if (!sentences.length) return null;
+  return (
+    <section className="rounded-xl border border-stone-200 bg-white px-5 py-4 shadow-sm">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-cyan-700">Daily briefing</p>
+          <p className="mt-1 max-w-4xl text-base leading-7 text-slate-800">{sentences.join(" ")}</p>
+        </div>
+        <button
+          type="button"
+          className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800 disabled:opacity-60"
+          onClick={onRefresh}
+          disabled={isRefreshing}
+        >
+          {isRefreshing ? "Refreshing..." : "Refresh briefing"}
+        </button>
+      </div>
+    </section>
   );
 }
 

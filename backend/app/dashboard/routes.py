@@ -15,6 +15,7 @@ from ..models import (
     DailyCloseoutCreate,
     DailyCloseoutRead,
     DailyCloseoutUpdate,
+    DailyBriefingRead,
     DashboardWeeklyReviewSummary,
     TodayDashboardSummary,
     WeeklyReview,
@@ -26,6 +27,7 @@ from ..models import (
     WeeklyReviewUpdate,
     utc_now,
 )
+from .daily_briefing import get_or_generate_daily_briefing
 from .today_service import get_today_dashboard
 from .weekly_review_service import complete_weekly_review, generate_weekly_review_summary, get_or_create_weekly_review, get_weekly_review_dashboard, setup_next_week
 
@@ -57,6 +59,15 @@ def review_or_404(session: Session, review_id: int) -> WeeklyReview:
 @router.get("/today", response_model=TodayDashboardSummary)
 def today_dashboard(target_date: date | None = Query(default=None, alias="date"), session: Session = Depends(get_session)) -> TodayDashboardSummary:
     return get_today_dashboard(session, target_date or date.today())
+
+
+@router.get("/daily-briefing", response_model=DailyBriefingRead)
+def daily_briefing(
+    target_date: date | None = Query(default=None, alias="date"),
+    refresh: bool = False,
+    session: Session = Depends(get_session),
+) -> DailyBriefingRead:
+    return get_or_generate_daily_briefing(session, target_date or date.today(), refresh=refresh)
 
 
 @router.get("/weekly-review", response_model=DashboardWeeklyReviewSummary)

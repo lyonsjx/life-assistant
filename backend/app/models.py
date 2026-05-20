@@ -278,6 +278,33 @@ class DailyCloseoutUpdate(SQLModel):
     completed_at: datetime | None = None
 
 
+class DailyBriefing(SQLModel):
+    target_date: Date
+    weather_sentence: str | None = None
+    schedule_sentence: str | None = None
+    habit_sentence: str | None = None
+    meals_sentence: str | None = None
+    finance_sentence: str | None = None
+    closing_sentence: str | None = None
+    generated_at: datetime
+
+
+class DailyBriefingCache(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    target_date: Date = Field(index=True)
+    weather_sentence: str | None = Field(default=None, max_length=1000)
+    schedule_sentence: str | None = Field(default=None, max_length=1000)
+    habit_sentence: str | None = Field(default=None, max_length=1000)
+    meals_sentence: str | None = Field(default=None, max_length=1000)
+    finance_sentence: str | None = Field(default=None, max_length=1000)
+    closing_sentence: str | None = Field(default=None, max_length=1000)
+    generated_at: datetime = Field(default_factory=utc_now, nullable=False, index=True)
+
+
+class DailyBriefingRead(DailyBriefing):
+    pass
+
+
 class HabitCompletionSummary(SQLModel):
     habit_id: int
     habit_name: str
@@ -1382,6 +1409,7 @@ class LocalNetworkSettingsUpdate(SQLModel):
 class TodayDashboardSummary(SQLModel):
     date: Date
     daily_autopilot: dict | None = None
+    daily_briefing: DailyBriefingRead | None = None
     top_insights: list[InsightRead] = Field(default_factory=list)
     today_time_blocks: list[TimeBlockRead] = Field(default_factory=list)
     top_priority_action_items: list[ActionItemRead] = Field(default_factory=list)

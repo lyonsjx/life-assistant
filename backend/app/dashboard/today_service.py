@@ -41,6 +41,7 @@ from ..models import (
 )
 from .health_summary import get_system_health_summary
 from .daily_autopilot import build_daily_autopilot
+from .daily_briefing import get_or_generate_daily_briefing
 
 
 PRIORITY_WEIGHT = {"high": 0, "medium": 1, "low": 2}
@@ -316,6 +317,7 @@ def get_today_dashboard(session: Session, target_date: date) -> TodayDashboardSu
     return TodayDashboardSummary(
         date=target_date,
         daily_autopilot=build_daily_autopilot(session, target_date).model_dump(mode="json"),
+        daily_briefing=get_or_generate_daily_briefing(session, target_date),
         top_insights=active_insights(session, exclude_source_module="ai_insights", limit=5),
         today_time_blocks=blocks,
         top_priority_action_items=actions[:5],

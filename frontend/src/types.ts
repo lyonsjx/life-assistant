@@ -904,9 +904,21 @@ export type DailyAutopilotSummary = {
   last_updated_at: string;
 };
 
+export type DailyBriefing = {
+  target_date: string;
+  weather_sentence: string | null;
+  schedule_sentence: string | null;
+  habit_sentence: string | null;
+  meals_sentence: string | null;
+  finance_sentence: string | null;
+  closing_sentence: string | null;
+  generated_at: string;
+};
+
 export type TodayDashboardSummary = {
   date: string;
   daily_autopilot: DailyAutopilotSummary | null;
+  daily_briefing: DailyBriefing | null;
   today_time_blocks: TimeBlock[];
   top_priority_action_items: ActionItem[];
   open_review_items: ReviewItem[];

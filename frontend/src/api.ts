@@ -31,6 +31,7 @@ import type {
   BudgetUpdate,
   DailyCheckIn,
   DailyCheckInUpdate,
+  DailyBriefing,
   DailyCloseout,
   DailyCloseoutUpdate,
   DashboardWeeklyReviewSummary,
@@ -715,6 +716,14 @@ export function createWeeklyReview(review: NewWeeklyReview): Promise<WeeklyRevie
 export function getTodayDashboard(date?: string): Promise<TodayDashboardSummary> {
   const query = date ? `?date=${encodeURIComponent(date)}` : "";
   return request<TodayDashboardSummary>(`/dashboard/today${query}`);
+}
+
+export function getDailyBriefing(date?: string, refresh = false): Promise<DailyBriefing> {
+  const search = new URLSearchParams();
+  if (date) search.set("date", date);
+  if (refresh) search.set("refresh", "true");
+  const query = search.toString();
+  return request<DailyBriefing>(`/dashboard/daily-briefing${query ? `?${query}` : ""}`);
 }
 
 export function createDailyCheckIn(checkIn: NewDailyCheckIn): Promise<DailyCheckIn> {

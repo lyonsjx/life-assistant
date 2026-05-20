@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi.testclient import TestClient
 import pytest
@@ -13,13 +13,21 @@ from app.main import app
 from app.models import (
     ActionItem,
     BackupRun,
+    DailyBriefingCache,
     FinanceImportRun,
+    GroceryList,
+    Habit,
+    HabitLog,
+    ImportedTransactionRaw,
+    MealPlanEntry,
+    Recipe,
     ReviewItem,
     ScheduleConflict,
     ScheduleRequest,
     TimeBlock,
     WeeklyReview,
 )
+from app.dashboard.daily_briefing import generate_daily_briefing, get_or_generate_daily_briefing
 from app.scheduling.seed import seed_default_scheduling_data
 
 
@@ -103,6 +111,112 @@ def test_today_dashboard_returns_time_blocks_and_review_items(client: TestClient
     assert payload["open_review_items"][0]["title"] == "Finance transaction needs review"
     assert payload["daily_autopilot"]["needs_user_action"]
     assert "quiet_system_items" in payload["daily_autopilot"]
+    assert payload["daily_briefing"]["schedule_sentence"] == "Today you have 1 block; first up is 'Morning planning' at 10 AM."
+
+
+def test_daily_briefing_schedule_sentence_in_isolation(session: Session) -> None:
+    target = date(2026, 5, 11)
+    add_time_block(session, title="Deep work", target_date=target, start=time(9, 0), end=time(11, 0))
+
+    briefing = generate_daily_briefing(session, target)
+
+    assert briefing.schedule_sentence == "Today you have 1 block; first up is 'Deep work' at 9 AM."
+    assert briefing.closing_sentence is None
+
+
+def test_daily_briefing_habit_sentence_uses_longest_streak(session: Session) -> None:
+    today = date.today()
+    habit = Habit(name="Reading", frequency="daily", area="mind")
+    session.add(habit)
+    session.commit()
+    session.refresh(habit)
+    for offset in range(4):
+        session.add(HabitLog(habit_id=habit.id, log_date=today - timedelta(days=offset), completed=True))
+    session.commit()
+
+    briefing = generate_daily_briefing(session, today)
+
+    assert briefing.habit_sentence == "Your Reading streak is at 4 days."
+
+
+def test_daily_briefing_meals_sentence_with_ready_grocery_list(session: Session) -> None:
+    target = date(2026, 5, 11)
+    recipe = Recipe(title="Chicken curry", servings=4)
+    session.add(recipe)
+    session.commit()
+    session.refresh(recipe)
+    session.add(MealPlanEntry(meal_plan_id=1, recipe_id=recipe.id, date=target, meal_slot="dinner"))
+    session.add(GroceryList(name="This week", week_start_date=target, status="active"))
+    session.commit()
+
+    briefing = generate_daily_briefing(session, target)
+
+    assert briefing.meals_sentence == "Tonight's plan: Chicken curry. Grocery list is ready."
+
+
+def test_daily_briefing_finance_sentence_skips_when_empty_and_counts_review_rows(session: Session) -> None:
+    target = date(2026, 5, 11)
+    assert generate_daily_briefing(session, target).finance_sentence is None
+    run = FinanceImportRun(original_filename="demo.csv", file_extension=".csv", status="imported")
+    session.add(run)
+    session.commit()
+    session.refresh(run)
+    session.add(ImportedTransactionRaw(import_run_id=run.id, raw_text="[Demo] Coffee", parsed_amount=-4.5, status="needs_review"))
+    session.commit()
+
+    briefing = generate_daily_briefing(session, target)
+
+    assert briefing.finance_sentence == "1 transaction waiting review."
+
+
+def test_daily_briefing_closing_sentence_reflects_day_weight(session: Session) -> None:
+    light = date(2026, 5, 11)
+    heavy = date(2026, 5, 12)
+    add_time_block(session, title="Short admin", target_date=light, start=time(10, 0), end=time(10, 45))
+    add_time_block(session, title="Long focus", target_date=heavy, start=time(9, 0), end=time(16, 0))
+
+    assert generate_daily_briefing(session, light).closing_sentence == "Lighter day than usual."
+    assert generate_daily_briefing(session, heavy).closing_sentence == "Heavy day — pace yourself."
+
+
+def test_daily_briefing_cache_returns_cached_version_and_force_refreshes(session: Session) -> None:
+    target = date(2026, 5, 11)
+    first = get_or_generate_daily_briefing(session, target)
+    second = get_or_generate_daily_briefing(session, target)
+
+    assert second.generated_at == first.generated_at
+    assert len(session.exec(select(DailyBriefingCache)).all()) == 1
+
+    refreshed = get_or_generate_daily_briefing(session, target, refresh=True)
+
+    assert refreshed.generated_at >= first.generated_at
+    assert len(session.exec(select(DailyBriefingCache)).all()) == 2
+
+
+def test_daily_briefing_cache_expires_after_thirty_minutes(session: Session) -> None:
+    target = date(2026, 5, 11)
+    old = DailyBriefingCache(target_date=target, schedule_sentence="Old note.", generated_at=datetime.now(timezone.utc) - timedelta(minutes=31))
+    session.add(old)
+    session.commit()
+
+    briefing = get_or_generate_daily_briefing(session, target)
+
+    assert briefing.schedule_sentence != "Old note."
+    assert len(session.exec(select(DailyBriefingCache)).all()) == 2
+
+
+def test_daily_briefing_endpoint_force_refresh(client: TestClient, session: Session) -> None:
+    target = date(2026, 5, 11)
+    add_time_block(session, title="Deep work", target_date=target, start=time(9, 0), end=time(11, 0))
+
+    first = client.get(f"/dashboard/daily-briefing?date={target.isoformat()}")
+    second = client.get(f"/dashboard/daily-briefing?date={target.isoformat()}")
+    refreshed = client.get(f"/dashboard/daily-briefing?date={target.isoformat()}&refresh=true")
+
+    assert first.status_code == 200
+    assert second.json()["generated_at"] == first.json()["generated_at"]
+    assert refreshed.status_code == 200
+    assert len(session.exec(select(DailyBriefingCache)).all()) == 2
 
 
 def test_daily_check_in_create_and_update(client: TestClient) -> None:
