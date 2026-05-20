@@ -1,0 +1,653 @@
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from datetime import date, datetime, timedelta
+from io import BytesIO
+from pathlib import Path
+import re
+from typing import Any, Literal
+
+from openpyxl import load_workbook
+from pydantic import BaseModel, Field
+from sqlmodel import Session, select
+
+from ..models import LiftingExerciseTemplate, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate, utc_now
+from ..scheduling.planner_engine import process_pending_requests
+from .scheduling_hooks import create_lifting_schedule_request
+
+
+HEADER_ALIASES = {
+    "date": "date",
+    "week": "week",
+    "day": "day",
+    "exercise": "exercise",
+    "set": "set_number",
+    "repssec": "reps",
+    "reps": "reps",
+    "seconds": "reps",
+    "weight": "weight",
+    "unit": "equipment_type",
+    "volume": "volume",
+    "notes": "notes",
+}
+LOG_SHEET_NAMES = {"log", "workoutlog", "history"}
+IGNORED_SHEET_NAMES = {"plan", "dashboard", "runlog", "runninglog"}
+WEEKDAY_PATTERNS = {
+    0: re.compile(r"\b(mon|monday)\b", re.IGNORECASE),
+    1: re.compile(r"\b(tue|tues|tuesday)\b", re.IGNORECASE),
+    2: re.compile(r"\b(wed|weds|wednesday)\b", re.IGNORECASE),
+    3: re.compile(r"\b(thu|thur|thurs|thursday)\b", re.IGNORECASE),
+    4: re.compile(r"\b(fri|friday)\b", re.IGNORECASE),
+    5: re.compile(r"\b(sat|saturday)\b", re.IGNORECASE),
+    6: re.compile(r"\b(sun|sunday)\b", re.IGNORECASE),
+}
+
+
+class ParsedExerciseTemplate(BaseModel):
+    exercise_name: str
+    category: str = "accessory"
+    default_sets: int | None = None
+    default_reps: int | None = None
+    default_weight: float | None = None
+    default_weight_unit: str = "lb"
+    equipment_type: str | None = None
+    notes: str | None = None
+    sequence_order: int = 1
+
+
+class ParsedWorkoutTemplate(BaseModel):
+    name: str
+    day_name: str | None = None
+    weekday: int | None = None
+    focus: str = "other"
+    description: str | None = None
+    exercises: list[ParsedExerciseTemplate] = Field(default_factory=list)
+
+
+class ParsedHistoricalSet(BaseModel):
+    date: date
+    week: int | None = None
+    day_name: str
+    exercise_name: str
+    set_number: int
+    reps: int | None = None
+    duration_seconds: int | None = None
+    weight: float | None = None
+    weight_unit: str = "lb"
+    equipment_type: str | None = None
+    notes: str | None = None
+    source_row: int | None = None
+
+
+class ParsedWorkoutPlan(BaseModel):
+    templates: list[ParsedWorkoutTemplate] = Field(default_factory=list)
+    historical_sets: list[ParsedHistoricalSet] = Field(default_factory=list)
+    parse_warnings: list[str] = Field(default_factory=list)
+
+
+class ImportSummary(BaseModel):
+    templates_created: int = 0
+    templates_updated: int = 0
+    exercises_created: int = 0
+    exercises_updated: int = 0
+    workouts_imported: int = 0
+    sets_imported: int = 0
+    sets_skipped_duplicate: int = 0
+    upcoming_workouts_scheduled: int = 0
+    warnings: list[str] = Field(default_factory=list)
+
+
+def parse_workout_plan_xlsx(path: Path | bytes) -> ParsedWorkoutPlan:
+    workbook_source: Path | BytesIO
+    workbook_source = BytesIO(path) if isinstance(path, bytes) else Path(path)
+    workbook = load_workbook(workbook_source, data_only=True)
+    warnings: list[str] = []
+    templates: list[ParsedWorkoutTemplate] = []
+    historical_sets: list[ParsedHistoricalSet] = []
+
+    log_sheets = []
+    for sheet in workbook.worksheets:
+        normalized = normalize_key(sheet.title)
+        header = locate_header(sheet)
+        if header is None:
+            continue
+        if normalized in LOG_SHEET_NAMES:
+            log_sheets.append((sheet, header))
+            continue
+        if normalized in IGNORED_SHEET_NAMES:
+            continue
+        template = parse_template_sheet(sheet, header, warnings)
+        if template.exercises:
+            templates.append(template)
+
+    if not templates:
+        warnings.append("No workout template sheets were found. Look for sheets with Exercise, Set, Weight, and Unit columns.")
+
+    for sheet, header in log_sheets:
+        historical_sets.extend(parse_log_sheet(sheet, header, warnings))
+
+    if not log_sheets:
+        warnings.append("No historical Log, Workout Log, or History sheet was found.")
+
+    return ParsedWorkoutPlan(templates=templates, historical_sets=historical_sets, parse_warnings=warnings)
+
+
+def preview_import_summary(parsed: ParsedWorkoutPlan) -> ImportSummary:
+    day_groups = {(row.date, row.day_name) for row in parsed.historical_sets}
+    set_keys = [(row.date, row.day_name, row.exercise_name, row.set_number) for row in parsed.historical_sets]
+    duplicate_sets = sum(count - 1 for count in Counter(set_keys).values() if count > 1)
+    return ImportSummary(
+        templates_created=len(parsed.templates),
+        exercises_created=sum(len(template.exercises) for template in parsed.templates),
+        workouts_imported=len(day_groups),
+        sets_imported=len(parsed.historical_sets) - duplicate_sets,
+        sets_skipped_duplicate=duplicate_sets,
+        upcoming_workouts_scheduled=sum(4 for template in parsed.templates if template.weekday is not None),
+        warnings=list(parsed.parse_warnings),
+    )
+
+
+def import_parsed_plan(session: Session, parsed: ParsedWorkoutPlan, *, mode: Literal["merge", "replace"] = "merge") -> ImportSummary:
+    if mode not in {"merge", "replace"}:
+        raise ValueError("mode must be merge or replace")
+    summary = ImportSummary(warnings=list(parsed.parse_warnings))
+    parsed_names = {template.name for template in parsed.templates}
+    parsed_descriptions = {template.name: template.description for template in parsed.templates}
+
+    if mode == "replace":
+        for template in session.exec(select(LiftingWorkoutTemplate).where(LiftingWorkoutTemplate.active == True)).all():  # noqa: E712
+            if template.name not in parsed_names or template.description != parsed_descriptions.get(template.name):
+                template.active = False
+                template.updated_at = utc_now()
+                session.add(template)
+        session.commit()
+
+    template_map: dict[str, LiftingWorkoutTemplate] = {}
+    day_map: dict[str, LiftingWorkoutTemplate] = {}
+    for parsed_template in parsed.templates:
+        template = session.exec(
+            select(LiftingWorkoutTemplate)
+            .where(LiftingWorkoutTemplate.name == parsed_template.name, LiftingWorkoutTemplate.active == True)  # noqa: E712
+            .order_by(LiftingWorkoutTemplate.created_at.desc())
+        ).first()
+        if template is None and mode == "merge":
+            template = session.exec(select(LiftingWorkoutTemplate).where(LiftingWorkoutTemplate.name == parsed_template.name).order_by(LiftingWorkoutTemplate.created_at.desc())).first()
+        if template is None:
+            template = LiftingWorkoutTemplate(name=parsed_template.name, focus=parsed_template.focus, description=parsed_template.description, active=True)
+            session.add(template)
+            session.commit()
+            session.refresh(template)
+            summary.templates_created += 1
+        else:
+            changed = False
+            if template.focus != parsed_template.focus:
+                template.focus = parsed_template.focus
+                changed = True
+            if template.description != parsed_template.description:
+                template.description = parsed_template.description
+                changed = True
+            if not template.active:
+                template.active = True
+                changed = True
+            if changed:
+                template.updated_at = utc_now()
+                session.add(template)
+                session.commit()
+                session.refresh(template)
+                summary.templates_updated += 1
+        template_map[parsed_template.name] = template
+        if parsed_template.day_name:
+            day_map[normalize_day_name(parsed_template.day_name)] = template
+        day_map[normalize_day_name(parsed_template.name)] = template
+        for parsed_exercise in parsed_template.exercises:
+            exercise = session.exec(
+                select(LiftingExerciseTemplate).where(
+                    LiftingExerciseTemplate.workout_template_id == template.id,
+                    LiftingExerciseTemplate.exercise_name == parsed_exercise.exercise_name,
+                )
+            ).first()
+            payload = {
+                "category": parsed_exercise.category,
+                "default_sets": parsed_exercise.default_sets,
+                "default_reps": parsed_exercise.default_reps,
+                "default_weight": parsed_exercise.default_weight,
+                "default_weight_unit": parsed_exercise.default_weight_unit,
+                "notes": parsed_exercise.notes,
+                "sequence_order": parsed_exercise.sequence_order,
+            }
+            if exercise is None:
+                session.add(
+                    LiftingExerciseTemplate(
+                        workout_template_id=template.id,
+                        exercise_name=parsed_exercise.exercise_name,
+                        **payload,
+                    )
+                )
+                session.commit()
+                summary.exercises_created += 1
+            else:
+                changed = False
+                for field, value in payload.items():
+                    if getattr(exercise, field) != value:
+                        setattr(exercise, field, value)
+                        changed = True
+                if changed:
+                    exercise.updated_at = utc_now()
+                    session.add(exercise)
+                    session.commit()
+                    summary.exercises_updated += 1
+
+    import_historical_sets(session, parsed.historical_sets, day_map, summary)
+    schedule_upcoming_workouts(session, parsed.templates, template_map, summary)
+    return summary
+
+
+def normalize_key(value: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(value or "").lower())
+
+
+def normalize_day_name(value: str) -> str:
+    normalized = value.lower()
+    normalized = re.sub(r"\b(mon|monday|tue|tues|tuesday|wed|weds|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday)\b", "", normalized)
+    normalized = normalized.replace("—", " ").replace("-", " ").replace("/", " ")
+    normalized = re.sub(r"\b(entry|workout|day|template)\b", "", normalized)
+    normalized = re.sub(r"[^a-z0-9]+", " ", normalized).strip()
+    return normalized
+
+
+def locate_header(sheet: Any) -> tuple[int, dict[str, int]] | None:
+    for row in sheet.iter_rows(min_row=1, max_row=min(sheet.max_row or 50, 50), values_only=False):
+        mapped: dict[str, int] = {}
+        for cell in row:
+            key = normalize_key(cell.value)
+            if key in HEADER_ALIASES:
+                mapped[HEADER_ALIASES[key]] = cell.column - 1
+        required = {"exercise", "set_number", "weight", "equipment_type"}
+        if required.issubset(mapped):
+            return row[0].row, mapped
+    return None
+
+
+def parse_template_sheet(sheet: Any, header: tuple[int, dict[str, int]], warnings: list[str]) -> ParsedWorkoutTemplate:
+    header_row, columns = header
+    title = clean_template_title(first_non_empty(sheet[1]) or sheet.title)
+    day_name = read_day_name(sheet, columns) or infer_day_name_from_title(title)
+    exercises_by_name: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    order: list[str] = []
+    current_exercise: str | None = None
+    for row_number, row in enumerate(sheet.iter_rows(min_row=header_row + 1, values_only=True), start=header_row + 1):
+        if not any(cell is not None for cell in row):
+            continue
+        raw_exercise = cell_value(row, columns, "exercise")
+        exercise_name = str(raw_exercise).strip() if raw_exercise not in {None, ""} else current_exercise
+        if not exercise_name:
+            warnings.append(f"{sheet.title} row {row_number}: skipped a set row with no exercise name.")
+            continue
+        current_exercise = exercise_name
+        set_number = int_or_none(cell_value(row, columns, "set_number"))
+        if set_number is None:
+            continue
+        if exercise_name not in exercises_by_name:
+            order.append(exercise_name)
+        exercises_by_name[exercise_name].append(
+            {
+                "set_number": set_number,
+                "reps": int_or_none(cell_value(row, columns, "reps")),
+                "weight": float_or_none(cell_value(row, columns, "weight")),
+                "equipment_type": text_or_none(cell_value(row, columns, "equipment_type")),
+                "notes": text_or_none(cell_value(row, columns, "notes")),
+            }
+        )
+
+    exercises: list[ParsedExerciseTemplate] = []
+    for index, exercise_name in enumerate(order, start=1):
+        rows = exercises_by_name[exercise_name]
+        equipment = first_present(row.get("equipment_type") for row in rows)
+        notes = first_present(row.get("notes") for row in rows)
+        reps_values = [row["reps"] for row in rows if row.get("reps") is not None]
+        weight_values = [row["weight"] for row in rows if row.get("weight") is not None]
+        default_reps = modal_int(reps_values) or reps_from_notes(notes)
+        default_weight = modal_float(weight_values)
+        if is_suspicious_weight(exercise_name, default_weight):
+            warnings.append(f"{sheet.title}: {exercise_name} has a suspicious default weight of {default_weight:g} lb.")
+        exercise_notes = join_notes(equipment, notes, carry_time=equipment == "Carry-time")
+        exercises.append(
+            ParsedExerciseTemplate(
+                exercise_name=exercise_name,
+                category=derive_exercise_category(exercise_name, equipment),
+                default_sets=len(rows),
+                default_reps=default_reps,
+                default_weight=default_weight,
+                equipment_type=equipment,
+                notes=exercise_notes,
+                sequence_order=index,
+            )
+        )
+    return ParsedWorkoutTemplate(
+        name=title,
+        day_name=day_name,
+        weekday=extract_weekday(title),
+        focus=derive_template_focus(title),
+        description=template_description(title, day_name),
+        exercises=exercises,
+    )
+
+
+def parse_log_sheet(sheet: Any, header: tuple[int, dict[str, int]], warnings: list[str]) -> list[ParsedHistoricalSet]:
+    header_row, columns = header
+    parsed: list[ParsedHistoricalSet] = []
+    for row_number, row in enumerate(sheet.iter_rows(min_row=header_row + 1, values_only=True), start=header_row + 1):
+        if not any(cell is not None for cell in row):
+            continue
+        target_date = date_or_none(cell_value(row, columns, "date"))
+        day_name = text_or_none(cell_value(row, columns, "day"))
+        exercise_name = text_or_none(cell_value(row, columns, "exercise"))
+        set_number = int_or_none(cell_value(row, columns, "set_number"))
+        if target_date is None or not day_name or not exercise_name or set_number is None:
+            warnings.append(f"{sheet.title} row {row_number}: skipped malformed historical set row.")
+            continue
+        equipment_type = text_or_none(cell_value(row, columns, "equipment_type"))
+        reps_or_seconds = int_or_none(cell_value(row, columns, "reps"))
+        is_carry_time = equipment_type == "Carry-time"
+        parsed.append(
+            ParsedHistoricalSet(
+                date=target_date,
+                week=int_or_none(cell_value(row, columns, "week")),
+                day_name=day_name,
+                exercise_name=exercise_name,
+                set_number=set_number,
+                reps=None if is_carry_time else reps_or_seconds,
+                duration_seconds=reps_or_seconds if is_carry_time else None,
+                weight=float_or_none(cell_value(row, columns, "weight")),
+                equipment_type=equipment_type,
+                notes=join_notes(equipment_type, text_or_none(cell_value(row, columns, "notes")), carry_time=is_carry_time),
+                source_row=row_number,
+            )
+        )
+    return parsed
+
+
+def import_historical_sets(session: Session, rows: list[ParsedHistoricalSet], day_map: dict[str, LiftingWorkoutTemplate], summary: ImportSummary) -> None:
+    grouped: dict[tuple[date, str], list[ParsedHistoricalSet]] = defaultdict(list)
+    for row in rows:
+        grouped[(row.date, row.day_name)].append(row)
+
+    for (target_date, day_name), group in sorted(grouped.items()):
+        template = day_map.get(normalize_day_name(day_name))
+        if template is None:
+            summary.warnings.append(f"Skipped historical workout on {target_date.isoformat()} ({day_name}): no matching template.")
+            continue
+        workout = session.exec(
+            select(LiftingWorkout).where(
+                LiftingWorkout.planned_date == target_date,
+                LiftingWorkout.workout_template_id == template.id,
+            )
+        ).first()
+        if workout is None:
+            workout = LiftingWorkout(
+                workout_template_id=template.id,
+                title=template.name,
+                planned_date=target_date,
+                planned_duration_minutes=estimate_template_duration(template),
+                focus=template.focus,
+                status="completed",
+                notes="Imported from workout plan Log sheet.",
+            )
+            session.add(workout)
+            session.commit()
+            session.refresh(workout)
+            summary.workouts_imported += 1
+        elif workout.status != "completed":
+            workout.status = "completed"
+            workout.updated_at = utc_now()
+            session.add(workout)
+            session.commit()
+            session.refresh(workout)
+        for row in group:
+            existing = session.exec(
+                select(LiftingSetLog).where(
+                    LiftingSetLog.lifting_workout_id == workout.id,
+                    LiftingSetLog.exercise_name == row.exercise_name,
+                    LiftingSetLog.set_number == row.set_number,
+                )
+            ).first()
+            if existing is not None:
+                summary.sets_skipped_duplicate += 1
+                continue
+            session.add(
+                LiftingSetLog(
+                    lifting_workout_id=workout.id,
+                    exercise_name=row.exercise_name,
+                    set_number=row.set_number,
+                    reps=row.reps,
+                    weight=row.weight,
+                    weight_unit=row.weight_unit,
+                    duration_seconds=row.duration_seconds,
+                    completed=True,
+                    notes=row.notes,
+                )
+            )
+            session.commit()
+            summary.sets_imported += 1
+
+
+def schedule_upcoming_workouts(
+    session: Session,
+    parsed_templates: list[ParsedWorkoutTemplate],
+    template_map: dict[str, LiftingWorkoutTemplate],
+    summary: ImportSummary,
+    *,
+    today: date | None = None,
+) -> None:
+    start = today or date.today()
+    end = start + timedelta(days=27)
+    created_dates: list[date] = []
+    for parsed_template in parsed_templates:
+        if parsed_template.weekday is None:
+            summary.warnings.append(f"{parsed_template.name}: no weekday marker found, so upcoming workouts were not auto-scheduled.")
+            continue
+        template = template_map.get(parsed_template.name)
+        if template is None:
+            continue
+        target = start
+        while target <= end:
+            if target.weekday() == parsed_template.weekday:
+                existing = session.exec(
+                    select(LiftingWorkout).where(
+                        LiftingWorkout.planned_date == target,
+                        LiftingWorkout.workout_template_id == template.id,
+                        LiftingWorkout.status.in_(["planned", "scheduled", "completed"]),
+                    )
+                ).first()
+                if existing is None:
+                    workout = LiftingWorkout(
+                        workout_template_id=template.id,
+                        title=template.name,
+                        planned_date=target,
+                        planned_duration_minutes=estimate_template_duration(template),
+                        focus=template.focus,
+                        status="planned",
+                        notes="Auto-scheduled from imported workout plan.",
+                    )
+                    session.add(workout)
+                    session.commit()
+                    session.refresh(workout)
+                    create_lifting_schedule_request(session, workout)
+                    created_dates.append(target)
+                    summary.upcoming_workouts_scheduled += 1
+            target += timedelta(days=1)
+    if created_dates:
+        try:
+            process_pending_requests(session, start_date=min(created_dates), end_date=max(created_dates))
+        except Exception as exc:
+            summary.warnings.append(f"Upcoming lifting workouts were created, but Planner placement raised: {exc}")
+
+
+def cell_value(row: tuple[Any, ...], columns: dict[str, int], key: str) -> Any:
+    index = columns.get(key)
+    if index is None or index >= len(row):
+        return None
+    return row[index]
+
+
+def first_non_empty(row: Any) -> str | None:
+    for cell in row:
+        value = getattr(cell, "value", cell)
+        if value not in {None, ""}:
+            return str(value).strip()
+    return None
+
+
+def clean_template_title(value: str) -> str:
+    title = re.sub(r"\s+", " ", value).strip()
+    title = re.sub(r"\s+[—-]\s+Entry$", "", title, flags=re.IGNORECASE)
+    return title
+
+
+def read_day_name(sheet: Any, columns: dict[str, int]) -> str | None:
+    for row in sheet.iter_rows(min_row=1, max_row=min(sheet.max_row or 10, 10), values_only=True):
+        first = str(row[0]).strip().lower() if row and row[0] is not None else ""
+        if first == "day" and len(row) > 1 and row[1] is not None:
+            return str(row[1]).strip()
+    return None
+
+
+def infer_day_name_from_title(title: str) -> str | None:
+    value = re.sub(r"\b(mon|monday|tue|tues|tuesday|wed|weds|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday)\b", "", title, flags=re.IGNORECASE)
+    value = re.sub(r"\s+[—-]\s+Entry$", "", value, flags=re.IGNORECASE)
+    value = value.strip(" —-")
+    return value or None
+
+
+def extract_weekday(value: str) -> int | None:
+    for weekday, pattern in WEEKDAY_PATTERNS.items():
+        if pattern.search(value):
+            return weekday
+    return None
+
+
+def derive_template_focus(name: str) -> str:
+    lowered = name.lower()
+    if "deadlift" in lowered or "squat" in lowered:
+        return "strength"
+    if "bench" in lowered and ("volume" in lowered or "accessory" in lowered):
+        return "hypertrophy"
+    if "bench" in lowered or "pull" in lowered:
+        return "strength"
+    if "carry" in lowered or "core" in lowered:
+        return "conditioning"
+    return "other"
+
+
+def derive_exercise_category(name: str, equipment_type: str | None) -> str:
+    lowered = name.lower()
+    if equipment_type == "Carry-time" or "carry" in lowered:
+        return "conditioning"
+    if any(term in lowered for term in ["squat", "deadlift", "bench", "press", "row", "pull-up", "pulldown"]):
+        return "compound"
+    if any(term in lowered for term in ["pallof", "chop", "halo", "windmill", "anti-rotation"]):
+        return "core"
+    return "accessory"
+
+
+def template_description(name: str, day_name: str | None) -> str:
+    pieces = [name]
+    if day_name and day_name not in name:
+        pieces.append(day_name)
+    return "Imported lifting template: " + " · ".join(pieces)
+
+
+def text_or_none(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def int_or_none(value: Any) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return int(round(float(value)))
+    except (TypeError, ValueError):
+        match = re.search(r"\d+", str(value))
+        return int(match.group(0)) if match else None
+
+
+def float_or_none(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        match = re.search(r"-?\d+(?:\.\d+)?", str(value).replace(",", ""))
+        return float(match.group(0)) if match else None
+
+
+def date_or_none(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if value in {None, ""}:
+        return None
+    text = str(value).strip()
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%d-%b-%y", "%d-%b-%Y"):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def first_present(values: Any) -> Any:
+    for value in values:
+        if value not in {None, ""}:
+            return value
+    return None
+
+
+def modal_int(values: list[int | None]) -> int | None:
+    clean = [value for value in values if value is not None]
+    if not clean:
+        return None
+    return Counter(clean).most_common(1)[0][0]
+
+
+def modal_float(values: list[float | None]) -> float | None:
+    clean = [value for value in values if value is not None]
+    if not clean:
+        return None
+    value = Counter(clean).most_common(1)[0][0]
+    return int(value) if float(value).is_integer() else value
+
+
+def reps_from_notes(notes: str | None) -> int | None:
+    if not notes:
+        return None
+    match = re.search(r"[×x]\s*(\d+)(?:\s*[–-]\s*(\d+))?", notes)
+    if not match:
+        return None
+    return int(match.group(2) or match.group(1))
+
+
+def join_notes(equipment_type: str | None, notes: str | None, *, carry_time: bool = False) -> str | None:
+    pieces = []
+    if carry_time:
+        pieces.append("Reps column represents seconds.")
+    if equipment_type:
+        pieces.append(equipment_type)
+    if notes:
+        pieces.append(notes)
+    return " · ".join(pieces) if pieces else None
+
+
+def is_suspicious_weight(exercise_name: str, weight: float | None) -> bool:
+    if weight is None:
+        return False
+    lowered = exercise_name.lower()
+    return any(term in lowered for term in ["squat", "deadlift", "bench"]) and weight < 50
+
+
+def estimate_template_duration(template: LiftingWorkoutTemplate) -> int:
+    return 60 if template.focus in {"strength", "hypertrophy"} else 45

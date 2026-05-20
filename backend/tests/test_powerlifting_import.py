@@ -1,0 +1,178 @@
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+from openpyxl import Workbook
+from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, SQLModel, create_engine, select
+
+from app.database import get_session
+from app.fitness.plan_import import extract_weekday, import_parsed_plan, parse_workout_plan_xlsx, preview_import_summary
+from app.main import app, seed_default_schedule_data
+from app.models import LiftingExerciseTemplate, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate
+
+
+REFERENCE_XLSX = Path(__file__).resolve().parents[1] / "scripts" / "powerlifting_v2.0.xlsx"
+
+
+def session_for_import() -> Session:
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(engine)
+    session = Session(engine)
+    seed_default_schedule_data(session)
+    return session
+
+
+def test_parser_produces_reference_templates_and_history() -> None:
+    parsed = parse_workout_plan_xlsx(REFERENCE_XLSX)
+
+    assert len(parsed.templates) == 4
+    assert [template.weekday for template in parsed.templates] == [0, 1, 3, 4]
+    assert len(parsed.historical_sets) == 994
+
+
+def test_dry_run_summary_matches_reference_shape() -> None:
+    parsed = parse_workout_plan_xlsx(REFERENCE_XLSX)
+    summary = preview_import_summary(parsed)
+
+    assert summary.templates_created == 4
+    assert summary.exercises_created == 27
+    assert summary.workouts_imported == 57
+    assert summary.sets_imported == 954
+    assert summary.sets_skipped_duplicate == 40
+
+
+def test_import_is_idempotent_for_templates_exercises_workouts_and_sets() -> None:
+    parsed = parse_workout_plan_xlsx(REFERENCE_XLSX)
+    with session_for_import() as session:
+        first = import_parsed_plan(session, parsed)
+        second = import_parsed_plan(session, parsed)
+
+        assert first.templates_created == 4
+        assert first.exercises_created == 27
+        assert first.workouts_imported == 57
+        assert first.sets_imported == 954
+        assert second.templates_created == 0
+        assert second.exercises_created == 0
+        assert second.workouts_imported == 0
+        assert second.sets_imported == 0
+        assert second.sets_skipped_duplicate == 994
+        assert len(session.exec(select(LiftingWorkoutTemplate)).all()) == 4
+        assert len(session.exec(select(LiftingExerciseTemplate)).all()) == 27
+        assert len(session.exec(select(LiftingWorkout)).all()) == 73
+        assert len(session.exec(select(LiftingSetLog)).all()) == 954
+
+
+def test_lower_a_template_has_expected_exercise_count() -> None:
+    parsed = parse_workout_plan_xlsx(REFERENCE_XLSX)
+    lower_a = next(template for template in parsed.templates if "Lower A" in template.name)
+
+    assert len(lower_a.exercises) == 6
+    assert [exercise.exercise_name for exercise in lower_a.exercises[:3]] == ["Back Squat", "RDL", "Reverse Lunge"]
+
+
+def test_known_historical_workout_has_expected_set_logs() -> None:
+    parsed = parse_workout_plan_xlsx(REFERENCE_XLSX)
+    with session_for_import() as session:
+        import_parsed_plan(session, parsed)
+        template = session.exec(select(LiftingWorkoutTemplate).where(LiftingWorkoutTemplate.name.contains("Lower A"))).first()
+        assert template is not None
+        workout = session.exec(
+            select(LiftingWorkout).where(
+                LiftingWorkout.planned_date == date(2025, 12, 29),
+                LiftingWorkout.workout_template_id == template.id,
+            )
+        ).one()
+        logs = session.exec(select(LiftingSetLog).where(LiftingSetLog.lifting_workout_id == workout.id)).all()
+
+        assert workout.status == "completed"
+        assert len(logs) == 16
+        squat_sets = [log for log in logs if log.exercise_name == "Back Squat"]
+        assert [log.reps for log in squat_sets] == [3, 3, 3]
+        assert [log.weight for log in squat_sets] == [250, 250, 250]
+
+
+def test_replace_mode_archives_unmatched_templates_and_preserves_history() -> None:
+    parsed = parse_workout_plan_xlsx(REFERENCE_XLSX)
+    with session_for_import() as session:
+        old = LiftingWorkoutTemplate(name="Old local template", focus="other", active=True)
+        session.add(old)
+        session.commit()
+        import_parsed_plan(session, parsed, mode="replace")
+
+        session.refresh(old)
+        assert old.active is False
+        assert len(session.exec(select(LiftingWorkoutTemplate).where(LiftingWorkoutTemplate.active == True)).all()) == 4  # noqa: E712
+        assert len(session.exec(select(LiftingSetLog)).all()) == 954
+
+
+def test_day_of_week_extraction_from_template_names() -> None:
+    assert extract_weekday("Mon — Lower A") == 0
+    assert extract_weekday("Tue — Upper A") == 1
+    assert extract_weekday("Thu — Lower B") == 3
+    assert extract_weekday("Fri — Upper B") == 4
+
+
+def test_synthetic_future_workbook_with_different_sheet_names_parses(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "future-plan.xlsx"
+    workbook = Workbook()
+    default = workbook.active
+    workbook.remove(default)
+    for sheet_name, title, day_name in [
+        ("Workout 1", "Wednesday — Full Body — Entry", "Full Body"),
+        ("Workout 2", "Sat - Upper Pump", "Upper Pump"),
+    ]:
+        sheet = workbook.create_sheet(sheet_name)
+        sheet["A1"] = title
+        sheet["A7"] = "Date"
+        sheet["B7"] = "Week"
+        sheet["C7"] = "Day"
+        sheet["D7"] = "Exercise"
+        sheet["E7"] = "Set"
+        sheet["F7"] = "Reps/Sec"
+        sheet["G7"] = "Weight"
+        sheet["H7"] = "Unit"
+        sheet["I7"] = "Volume"
+        sheet["J7"] = "Notes"
+        sheet.append([date(2026, 6, 3), 1, day_name, "Bench Press", 1, 5, 185, "Barbell", 925, "3x5"])
+        sheet.append([None, None, None, None, 2, 5, 185, "Barbell", 925, "3x5"])
+    log = workbook.create_sheet("History")
+    log.append(["Date", "Week", "Day", "Exercise", "Set", "Reps/Sec", "Weight", "Unit", "Volume", "Notes"])
+    log.append([date(2026, 6, 3), 1, "Full Body", "Bench Press", 1, 5, 185, "Barbell", 925, "3x5"])
+    workbook.save(workbook_path)
+
+    parsed = parse_workout_plan_xlsx(workbook_path)
+
+    assert len(parsed.templates) == 2
+    assert [template.name for template in parsed.templates] == ["Wednesday — Full Body", "Sat - Upper Pump"]
+    assert [template.weekday for template in parsed.templates] == [2, 5]
+    assert len(parsed.historical_sets) == 1
+
+
+def test_upload_endpoint_imports_plan() -> None:
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        seed_default_schedule_data(session)
+
+    def get_test_session():
+        with Session(engine) as session:
+            yield session
+
+    app.dependency_overrides[get_session] = get_test_session
+    try:
+        with TestClient(app) as client, REFERENCE_XLSX.open("rb") as file:
+            response = client.post(
+                "/fitness/lifting/plan-imports/upload?mode=merge",
+                files={"file": ("powerlifting_v2.0.xlsx", file, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            )
+
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["templates_created"] == 4
+        assert payload["sets_imported"] == 954
+        assert payload["upcoming_workouts_scheduled"] == 16
+    finally:
+        app.dependency_overrides.clear()

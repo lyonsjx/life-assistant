@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { friendlyErrorMessage } from "./errorHandling";
 import type { ReactNode } from "react";
 import { Activity, AlertTriangle, CalendarPlus, CheckCircle2, RefreshCw, SkipForward } from "lucide-react";
@@ -37,6 +37,7 @@ import {
   skipLiftingWorkout,
   skipRunningWorkout,
   syncGarminAll,
+  uploadWorkoutPlanImport,
 } from "./api";
 import { DataCardList, DataToolbar } from "./components/data";
 import { FormField, fieldDescribedBy } from "./components/forms";
@@ -62,6 +63,7 @@ import type {
   NewRunningWorkout,
   RunLog,
   RunningWorkout,
+  WorkoutPlanImportSummary,
 } from "./types";
 
 type FitnessView = "dashboard" | "running" | "lifting" | "templates" | "activity" | "plans" | "progress" | "garmin" | "review";
@@ -204,6 +206,10 @@ export default function FitnessSection() {
   const [liftForm, setLiftForm] = useState<NewLiftingWorkout>(initialLift);
   const [runLogForm, setRunLogForm] = useState<NewRunLog>(initialRunLog);
   const [liftLogForm, setLiftLogForm] = useState<NewLiftingSetLog>(initialLiftLog);
+  const [planImportMode, setPlanImportMode] = useState<"merge" | "replace">("merge");
+  const [planImportFile, setPlanImportFile] = useState<File | null>(null);
+  const [planImportResult, setPlanImportResult] = useState<WorkoutPlanImportSummary | null>(null);
+  const planImportInputRef = useRef<HTMLInputElement | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -339,6 +345,31 @@ export default function FitnessSection() {
       await createLiftingLog(liftLogForm);
       setLiftLogForm(initialLiftLog);
     }, "Lift logged.");
+  }
+
+  async function submitWorkoutPlanImport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!planImportFile) {
+      planImportInputRef.current?.click();
+      return;
+    }
+    if (planImportMode === "replace") {
+      const confirmed = await confirm({
+        title: "Replace lifting templates?",
+        description: "This will archive current templates that are not in the uploaded plan. Historical lifting logs are preserved.",
+        confirmLabel: "Replace templates",
+        destructive: true,
+      });
+      if (!confirmed) return;
+    }
+    await runAction(async () => {
+      const result = await uploadWorkoutPlanImport(planImportFile, planImportMode);
+      setPlanImportResult(result);
+      setPlanImportFile(null);
+      if (planImportInputRef.current) {
+        planImportInputRef.current.value = "";
+      }
+    }, "Workout plan imported. Planner and lifting templates were refreshed.");
   }
 
   const mileagePercent = dashboard?.weekly_mileage_target ? Math.min(100, Math.round((dashboard.weekly_mileage_completed / dashboard.weekly_mileage_target) * 100)) : 0;
@@ -537,6 +568,42 @@ export default function FitnessSection() {
       ) : null}
 
       {activeTab === "lifting" ? (
+        <>
+        <section className="rounded-lg border border-cyan-100 bg-cyan-50 p-5 shadow-sm">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div>
+              <h2 className="text-lg font-semibold text-cyan-950">Upload workout plan</h2>
+              <p className="mt-1 text-sm leading-6 text-cyan-900">
+                Import an .xlsx lifting plan with Day/Workout sheets and a Log sheet. Merge updates matching templates; Replace archives unmatched templates and keeps historical logs.
+              </p>
+            </div>
+            <form onSubmit={submitWorkoutPlanImport} className="grid min-w-0 gap-3 sm:min-w-[24rem]">
+              <FormField id="fitness-plan-import-mode" label="Import mode" helperText="Use Merge for normal plan updates. Replace is for starting a new program.">
+                <div id="fitness-plan-import-mode" className="flex flex-wrap gap-2">
+                  {(["merge", "replace"] as const).map((mode) => (
+                    <label key={mode} className="inline-flex min-h-11 items-center gap-2 rounded-md border border-cyan-200 bg-white px-3 py-2 text-sm font-semibold capitalize text-cyan-950">
+                      <input type="radio" name="fitness-plan-import-mode" checked={planImportMode === mode} onChange={() => setPlanImportMode(mode)} />
+                      {mode}
+                    </label>
+                  ))}
+                </div>
+              </FormField>
+              <FormField id="fitness-plan-import-file" label="Workout plan spreadsheet" required helperText="Upload an .xlsx file exported from Google Sheets or Excel.">
+                <input
+                  id="fitness-plan-import-file"
+                  ref={planImportInputRef}
+                  className={inputClass}
+                  type="file"
+                  accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                  onChange={(event) => setPlanImportFile(event.target.files?.[0] ?? null)}
+                />
+              </FormField>
+              {planImportFile ? <p className="text-sm text-cyan-900">Ready: <span className="font-semibold">{planImportFile.name}</span></p> : null}
+              <button className={buttonClass} disabled={isSaving}>{planImportFile ? "Upload and import" : "Choose file to import"}</button>
+            </form>
+          </div>
+          {planImportResult ? <WorkoutPlanImportResult result={planImportResult} /> : null}
+        </section>
         <section className="grid gap-6 lg:grid-cols-[22rem_1fr]">
           <form onSubmit={submitLift} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 text-lg font-semibold">Add Lift</h2>
@@ -575,6 +642,7 @@ export default function FitnessSection() {
             onSkip={(id) => runAction(() => skipLiftingWorkout(id), "Lift skipped.")}
           />
         </section>
+        </>
       ) : null}
 
       {activeTab === "templates" ? (
@@ -822,6 +890,39 @@ function MetricCard({ label, value, detail }: { label: string; value: string; de
       <p className="text-sm text-stone-500">{label}</p>
       <p className="mt-1 text-2xl font-semibold">{value}</p>
       {detail ? <p className="mt-1 text-xs text-stone-500">{detail}</p> : null}
+    </div>
+  );
+}
+
+function WorkoutPlanImportResult({ result }: { result: WorkoutPlanImportSummary }) {
+  const rows = [
+    ["Templates created", result.templates_created],
+    ["Templates updated", result.templates_updated],
+    ["Exercises created", result.exercises_created],
+    ["Exercises updated", result.exercises_updated],
+    ["Historical workouts", result.workouts_imported],
+    ["Sets imported", result.sets_imported],
+    ["Duplicate sets skipped", result.sets_skipped_duplicate],
+    ["Upcoming workouts scheduled", result.upcoming_workouts_scheduled],
+  ];
+  return (
+    <div className="mt-4 rounded-lg border border-cyan-200 bg-white p-4">
+      <h3 className="text-sm font-semibold text-cyan-950">Import summary</h3>
+      <dl className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {rows.map(([label, value]) => (
+          <div key={label} className="rounded-md bg-cyan-50 px-3 py-2">
+            <dt className="text-xs text-cyan-800">{label}</dt>
+            <dd className="mt-1 text-lg font-semibold text-cyan-950">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {result.warnings.length ? (
+        <div className="mt-3 grid gap-2">
+          {result.warnings.slice(0, 6).map((warning) => (
+            <p key={warning} className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">{warning}</p>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
