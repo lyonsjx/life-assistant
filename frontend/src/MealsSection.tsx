@@ -292,6 +292,12 @@ function recipeImportItemTitle(item: RecipeBulkImportItem, candidate?: RecipeSit
   return item.parsed_title ?? candidate?.recipe_title ?? candidate?.title ?? candidate?.url ?? `Import item ${item.id}`;
 }
 
+function recipeParserLabel(parserName: string | null | undefined) {
+  if (parserName === "article_heuristic") return "article heuristics";
+  if (parserName === "json_ld_recipe") return "JSON-LD";
+  return parserName ?? "unknown parser";
+}
+
 function recipeImportItemMeta(item: RecipeBulkImportItem, candidate?: RecipeSiteCandidateUrl) {
   const source = candidate?.discovery_source ? `from ${candidate.discovery_source.replace("_", " ")}` : null;
   if (item.status === "failed") {
@@ -2559,7 +2565,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
               rows={imports.map((run) => ({
                 key: String(run.id),
                 title: run.extracted_title ?? run.source_url,
-                meta: `${run.status} - ${run.detected_site_name ?? "unknown"}${run.error_message ? ` - ${run.error_message}` : ""}`,
+                meta: `${run.status} - ${recipeParserLabel(run.parser_name)} - ${run.detected_site_name ?? "unknown"}${run.error_message ? ` - ${run.error_message}` : ""}`,
                 actionLabel: "Open import review",
                 action: () => inspectImport(run.id),
               }))}
@@ -2663,8 +2669,14 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
               <div className="grid gap-3 text-sm">
                 <StatusLine label="URL" value={selectedImport.run.source_url} />
                 <StatusLine label="Status" value={selectedImport.run.status} />
+                <StatusLine label="Parser" value={recipeParserLabel(selectedImport.run.parser_name)} />
                 <StatusLine label="Site" value={selectedImport.run.detected_site_name ?? "unknown"} />
                 <StatusLine label="Title" value={selectedImport.run.extracted_title ?? selectedImport.raw?.parsed_title ?? "unknown"} />
+                {selectedImport.run.parser_name === "article_heuristic" ? (
+                  <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-950">
+                    Imported via article heuristics. Please review the ingredients and instructions before relying on this recipe in meal plans.
+                  </div>
+                ) : null}
                 {selectedImport.run.error_message ? <StatusLine label="Error" value={selectedImport.run.error_message} /> : null}
                 {selectedImport.run.status === "failed" ? (
                   <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-950">

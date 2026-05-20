@@ -13,6 +13,7 @@ from sqlmodel import Session, SQLModel, create_engine
 
 from app.database import get_session
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
+from app.meals.article_recipe_parser import parse_article_recipe
 from app.meals.robots_checker import RobotsResult, block_private_target, normalize_source_url
 from app.meals.recipe_discovery import is_obvious_non_recipe_url, sitemap_is_likely_recipe_catalog
 from app.meals.importer import fetch_url
@@ -162,6 +163,56 @@ def test_import_recipe_from_microdata_fallback(client: TestClient, monkeypatch: 
     assert detail["recipe"]["title"] == "Chocolate Puddle Cakes"
     assert [ingredient["ingredient_name"] for ingredient in detail["ingredients"]] == ["egg yolk", "sugar"]
     assert [instruction["instruction_text"] for instruction in detail["instructions"]] == ["Whisk the egg yolk and sugar.", "Bake until the cakes puff."]
+
+
+def test_article_recipe_parser_extracts_substack_style_sections() -> None:
+    html = (FIXTURES / "recipe_article_substack.html").read_text()
+
+    parsed = parse_article_recipe(html, "https://example.substack.com/p/weeknight-chickpea-stew")
+
+    assert parsed is not None
+    assert parsed.title == "Weeknight Chickpea Stew"
+    assert parsed.confidence >= 0.8
+    assert parsed.ingredients == [
+        "2 tbsp olive oil",
+        "1 yellow onion, diced",
+        "2 cloves garlic, minced",
+        "1 can chickpeas, drained",
+        "1 cup crushed tomatoes",
+    ]
+    assert parsed.instructions == [
+        "Warm the olive oil in a pot over medium heat.",
+        "Add onion and garlic and cook until soft.",
+        "Stir in chickpeas and tomatoes, then simmer for 20 minutes.",
+    ]
+
+
+def test_article_recipe_parser_handles_blog_paragraph_shapes() -> None:
+    html = (FIXTURES / "recipe_article_blog.html").read_text()
+
+    parsed = parse_article_recipe(html, "https://example.com/orange-yogurt-cake")
+
+    assert parsed is not None
+    assert parsed.confidence >= 0.8
+    assert parsed.ingredients == ["1 1/2 cups all-purpose flour", "1 tsp baking powder", "1 cup plain yogurt"]
+    assert parsed.instructions == ["Heat oven to 350 degrees.", "Whisk the dry ingredients.", "Fold in yogurt and bake until golden."]
+
+
+def test_import_recipe_from_article_heuristic_fallback(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = (FIXTURES / "recipe_article_substack.html").read_text()
+
+    monkeypatch.setattr("app.meals.importer.fetch_url", lambda url: (html, url))
+    response = client.post("/meals/imports/url", json={"source_url": "https://example.substack.com/p/weeknight-chickpea-stew"})
+    import_run = response.json()
+    detail = client.get(f"/meals/recipes/{import_run['recipe_id']}").json()
+
+    assert response.status_code == 201
+    assert import_run["status"] == "imported"
+    assert import_run["parser_name"] == "article_heuristic"
+    assert import_run["raw_metadata_json"]
+    assert detail["recipe"]["title"] == "Weeknight Chickpea Stew"
+    assert [ingredient["ingredient_name"] for ingredient in detail["ingredients"]][:2] == ["olive oil", "yellow onion, diced"]
+    assert len(detail["instructions"]) == 3
 
 
 def test_imported_ingredient_parser_handles_real_world_fractions_and_units() -> None:

@@ -23,6 +23,7 @@ from ..models import (
     ReviewItem,
     utc_now,
 )
+from .article_recipe_parser import article_recipe_to_schema, parse_article_recipe
 from .normalization import parse_ingredient_line
 from .robots_checker import blocked_access_message, block_private_target, fetch_headers
 
@@ -81,11 +82,17 @@ def import_recipe_url(session: Session, url: str) -> RecipeImportRun:
     session.refresh(run)
     try:
         html, final_url = fetch_url(url)
+        parser_name = "json_ld_recipe"
         recipe_json = extract_recipe_metadata(html, final_url)
         if recipe_json is None:
-            raise RuntimeError("No schema.org Recipe JSON-LD or supported recipe microdata found.")
+            article_result = parse_article_recipe(html, final_url)
+            if article_result is None:
+                raise RuntimeError("No schema.org Recipe JSON-LD, supported recipe microdata, or recognizable article recipe sections found.")
+            recipe_json = article_recipe_to_schema(article_result, final_url)
+            parser_name = "article_heuristic"
         parsed = parse_recipe_json(recipe_json, final_url)
         run.source_url = final_url
+        run.parser_name = parser_name
         run.detected_site_name = parsed["source_site_name"]
         run.extracted_title = parsed["title"]
         run.raw_metadata_json = json.dumps(recipe_json, sort_keys=True)
@@ -123,7 +130,11 @@ def import_recipe_url(session: Session, url: str) -> RecipeImportRun:
                     source_object_type="recipe_import_run",
                     source_object_id=run.id,
                     title=f"Recipe import needs review: {run.extracted_title or run.source_url}",
-                    description="The recipe importer found structured data but needs review before creating a recipe.",
+                    description=(
+                        "The recipe importer found article-style recipe sections, but needs review before creating a recipe."
+                        if run.parser_name == "article_heuristic"
+                        else "The recipe importer found structured data but needs review before creating a recipe."
+                    ),
                     severity="warning",
                     action_url="/meals/imports",
                 )
@@ -468,6 +479,9 @@ def parse_recipe_json(recipe_json: dict, source_url: str) -> dict:
     confidence += 0.35 if ingredients else 0
     confidence += 0.2 if instructions else 0
     confidence += 0.1 if source_url else 0
+    confidence_override = recipe_json.get("_life_assistant_confidence_score")
+    if isinstance(confidence_override, (int, float)):
+        confidence = max(0.0, min(1.0, float(confidence_override)))
 
     image = recipe_json.get("image")
     if isinstance(image, list):

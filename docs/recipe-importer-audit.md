@@ -130,3 +130,9 @@ Aggregate pages that expose schema.org `ItemList` data are no longer treated as 
 The recipe fetchers now use browser-shaped request headers and clearer blocked-site copy. HTTP 401/403/451 responses say the domain refused automated access and suggest trying a specific recipe URL or a different source, instead of implying the user did something wrong.
 
 The Meals import UI now fetches a backend-maintained "Sites known to work" list and shows clickable starter chips. When a bulk preview batch fails mostly because a site blocks automated access, the UI shows an honest blocked-site banner and links the user back to those suggested sources.
+
+## Article-Only Recipe Support
+
+Substack-style and newsletter-style recipe posts that expose only Article JSON-LD now have a deterministic fallback. When JSON-LD Recipe and explicit recipe microdata are both absent, the importer looks for article sections such as "Ingredients", "What you'll need", "Method", "Instructions", and "Directions", then extracts nearby list items or short paragraphs as ingredients and steps.
+
+Article imports are tagged with `parser_name=article_heuristic` and the UI labels them as imported via article heuristics so the user knows to review ingredients and instructions before relying on the recipe in meal planning. This closes the Phase 1 deferred Article-only page gap for predictable recipe article layouts; freeform prose-only recipes remain intentionally unsupported.
