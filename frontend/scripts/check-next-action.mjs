@@ -43,6 +43,7 @@ function baseToday(overrides = {}) {
     pending_schedule_requests_due_soon: [],
     meals_today: [{ id: 1 }],
     garmin_summary: null,
+    habit_streaks: [],
     ...overrides,
   };
 }
@@ -94,6 +95,16 @@ const sunday = firstRule(
   new Date("2026-05-17T14:00:00"),
 );
 assert(sunday === "sunday_plan_week", `expected Sunday plan week to win, got ${sunday}`);
+
+const habitRisk = firstRule(
+  baseToday({
+    daily_check_in: { id: 1, date: "2026-05-19", completed_at: "2026-05-19T08:00:00" },
+    habit_streaks: [{ habit_id: 7, habit_name: "Yoga", current_streak: 12, longest_streak: 12, last_completed_on: "2026-05-18", at_risk: true, recent_completion_rate: 0.8 }],
+  }),
+  completeReview(),
+  new Date("2026-05-19T19:00:00"),
+);
+assert(habitRisk === "habit_streak_at_risk", `expected at-risk habit to win after check-in, got ${habitRisk}`);
 
 const fallback = firstRule(
   baseToday(),

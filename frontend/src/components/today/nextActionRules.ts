@@ -5,6 +5,7 @@ export type NextActionRuleKey =
   | "imminent_block"
   | "in_progress_block"
   | "morning_check_in"
+  | "habit_streak_at_risk"
   | "sunday_plan_week"
   | "overdue_weekly_review"
   | "overdue_actions"
@@ -139,6 +140,20 @@ export const nextActionRules: NextActionRule[] = [
       ctaLabel: "Check in",
       target: { view: "today", scrollTo: "today-daily-check-in" },
       score: 90,
+    };
+  },
+  ({ todayDashboard, now }) => {
+    if (now.getHours() < 18) return null;
+    const atRisk = [...(todayDashboard?.habit_streaks ?? [])]
+      .filter((streak) => streak.at_risk)
+      .sort((a, b) => b.current_streak - a.current_streak || a.habit_name.localeCompare(b.habit_name))[0];
+    if (!atRisk) return null;
+    return {
+      ruleKey: "habit_streak_at_risk",
+      prompt: `Your ${atRisk.habit_name} streak is at risk — ${plural(atRisk.current_streak, "day")}.`,
+      ctaLabel: "Mark done",
+      target: { view: "today", scrollTo: `today-habit-${atRisk.habit_id}` },
+      score: 88,
     };
   },
   ({ dashboardWeeklyReview, now }) => {

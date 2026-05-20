@@ -124,6 +124,7 @@ from .models import (
     HabitLogCreate,
     HabitLogRead,
     HabitRead,
+    HabitStreakState,
     ImportedTransactionRaw,
     ImportedTransactionRawRead,
     ImportedTransactionRawUpdate,
@@ -188,6 +189,7 @@ from .models import (
     TransactionImportRuleUpdate,
     utc_now,
 )
+from .core.habit_streaks import compute_active_habit_streaks, compute_habit_streak_state
 
 
 PRIORITY_WEIGHT = {"high": 0, "medium": 1, "low": 2}
@@ -1566,10 +1568,25 @@ def list_habits(session: Session = Depends(get_session)) -> list[Habit]:
 @app.post("/habits", response_model=HabitRead, status_code=status.HTTP_201_CREATED)
 def create_habit(habit: HabitCreate, session: Session = Depends(get_session)) -> Habit:
     db_habit = Habit.model_validate(habit)
+    if db_habit.unlocks_habit_id is not None and session.get(Habit, db_habit.unlocks_habit_id) is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unlocked habit was not found")
     session.add(db_habit)
     session.commit()
     session.refresh(db_habit)
     return db_habit
+
+
+@app.get("/habits/streak-summary", response_model=list[HabitStreakState])
+def habit_streak_summary(session: Session = Depends(get_session)) -> list[HabitStreakState]:
+    return compute_active_habit_streaks(session)
+
+
+@app.get("/habits/{habit_id}/streak", response_model=HabitStreakState)
+def habit_streak(habit_id: int, session: Session = Depends(get_session)) -> HabitStreakState:
+    habit = session.get(Habit, habit_id)
+    if habit is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Habit not found")
+    return compute_habit_streak_state(session, habit)
 
 
 @app.get("/habit-logs/week", response_model=list[HabitLogRead])

@@ -48,6 +48,7 @@ export type Habit = {
   frequency: string;
   area: string | null;
   is_active: boolean;
+  unlocks_habit_id: number | null;
   created_at: string;
 };
 
@@ -57,6 +58,17 @@ export type NewHabit = {
   frequency?: string;
   area?: string | null;
   is_active?: boolean;
+  unlocks_habit_id?: number | null;
+};
+
+export type HabitStreakState = {
+  habit_id: number;
+  habit_name: string;
+  current_streak: number;
+  longest_streak: number;
+  last_completed_on: string | null;
+  at_risk: boolean;
+  recent_completion_rate: number;
 };
 
 export type SmokeStatus = "ok" | "warning" | "error";
@@ -931,6 +943,7 @@ export type TodayDashboardSummary = {
   system_health_summary: SystemHealthSummary;
   setup_status: Record<string, unknown> | null;
   setup_warnings: Record<string, unknown>[];
+  habit_streaks: HabitStreakState[];
   daily_check_in: DailyCheckIn | null;
   daily_closeout: DailyCloseout | null;
 };

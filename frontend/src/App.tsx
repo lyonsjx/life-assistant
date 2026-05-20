@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState, type ReactNode } from "react";
 import { friendlyErrorMessage } from "./errorHandling";
-import { AlertTriangle, Bell, Bot, CalendarCheck, CalendarDays, CheckCircle2, Circle, Command, DollarSign, Dumbbell, FileText, Home, Inbox, Lightbulb, ListTodo, Loader2, LockKeyhole, Plus, Search, Send, Settings, ShieldCheck, Utensils, X } from "lucide-react";
+import { AlertTriangle, Bell, Bot, CalendarCheck, CalendarDays, CheckCircle2, Circle, Command, DollarSign, Dumbbell, FileText, Flame, Home, Inbox, Lightbulb, ListTodo, Loader2, LockKeyhole, Plus, Search, Send, Settings, ShieldCheck, Utensils, X } from "lucide-react";
 
 import {
   completeCoreAction,
@@ -115,6 +115,7 @@ const initialHabit: NewHabit = {
   frequency: "daily",
   area: "",
   is_active: true,
+  unlocks_habit_id: null,
 };
 
 const initialWeeklyReview = {
@@ -502,11 +503,13 @@ function AppContent() {
       "today-action-items": "review-overflow",
       "today-quick-capture": "quick-capture",
       "today-daily-closeout": "daily-closeout",
+      "today-habits": "habit-checkoffs",
     };
+    const storageKey = scrollTo.startsWith("today-habit-") ? "habit-checkoffs" : sectionByTarget[scrollTo];
     window.setTimeout(() => {
       window.dispatchEvent(
         new CustomEvent("lifeAssistant:openTodaySection", {
-          detail: { storageKey: sectionByTarget[scrollTo], id: scrollTo, scrollTo },
+          detail: { storageKey, id: scrollTo, scrollTo },
         }),
       );
     }, 50);
@@ -695,6 +698,13 @@ function AppContent() {
     () => habits.filter((habit) => habitLogLookup.get(`${habit.id}:${todayKey}`)?.completed).length,
     [habitLogLookup, habits, todayKey],
   );
+  const habitStreaks = todayDashboard?.habit_streaks ?? [];
+  const habitStreakById = useMemo(() => new Map(habitStreaks.map((streak) => [streak.habit_id, streak])), [habitStreaks]);
+  const visibleHabitStreaks = useMemo(
+    () => [...habitStreaks].filter((streak) => streak.current_streak >= 2).sort((a, b) => b.current_streak - a.current_streak || a.habit_name.localeCompare(b.habit_name)),
+    [habitStreaks],
+  );
+  const atRiskHabitStreaks = useMemo(() => visibleHabitStreaks.filter((streak) => streak.at_risk), [visibleHabitStreaks]);
 
   const activeTodayBlocks = useMemo(
     () => (todayDashboard?.today_time_blocks ?? []).filter((block) => !["completed", "skipped", "cancelled"].includes(block.status.toLowerCase())),
@@ -992,6 +1002,7 @@ function AppContent() {
         area: habitForm.area?.trim() || null,
         frequency: habitForm.frequency || "daily",
         is_active: true,
+        unlocks_habit_id: habitForm.unlocks_habit_id ?? null,
       });
       setHabits((current) => [created, ...current]);
       setHabitForm(initialHabit);
@@ -1015,6 +1026,9 @@ function AppContent() {
         completed,
       });
       storeHabitLog(updated);
+      if (logDate === todayKey) {
+        setTodayDashboard(await getTodayDashboard(todayKey));
+      }
       showNotice(completed ? "Habit checked off. Nice." : "Habit checkoff removed.");
     } catch (caught) {
       setNotice(null);
@@ -2092,7 +2106,12 @@ function AppContent() {
 
             </CollapsibleSection>
 
-            <CollapsibleSection storageKey="habit-checkoffs" title="Habit checkoffs" summary={`${todayHabitCount}/${habits.length} checked off today`} defaultOpen={false}>
+            <CollapsibleSection
+              storageKey="habit-checkoffs"
+              title="Habit checkoffs"
+              summary={`${todayHabitCount}/${habits.length} checked off today${atRiskHabitStreaks.length ? ` · ${atRiskHabitStreaks.length} streak${atRiskHabitStreaks.length === 1 ? "" : "s"} tonight` : ""}`}
+              defaultOpen={false}
+            >
               <section>
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="text-xl font-semibold">Habit checkoffs</h2>
@@ -2100,25 +2119,59 @@ function AppContent() {
                   {todayHabitCount}/{habits.length}
                 </span>
               </div>
+              {visibleHabitStreaks.length ? (
+                <div className="mb-4 rounded-lg border border-amber-100 bg-amber-50/60 p-3">
+                  <p className="text-sm font-semibold text-slate-900">Streaks</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {visibleHabitStreaks.map((streak) => (
+                      <span
+                        key={streak.habit_id}
+                        className={`inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-semibold ${
+                          streak.at_risk
+                            ? "border-amber-300 bg-amber-100 text-amber-900"
+                            : "border-stone-200 bg-white text-slate-800"
+                        }`}
+                      >
+                        <Flame className={`h-4 w-4 ${streak.at_risk ? "text-amber-600" : "text-orange-500"}`} aria-hidden="true" />
+                        {streak.current_streak} day{streak.current_streak === 1 ? "" : "s"} · {streak.habit_name}
+                        {streak.at_risk ? <span className="rounded-full bg-white/80 px-1.5 py-0.5 text-xs uppercase tracking-wide text-amber-800">tonight</span> : null}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               {!isLoading && habits.length === 0 ? (
                 <EmptyState title="No habit checkoffs yet." description="Add only the habits you actually want to see every day. This section should feel useful, not needy." />
               ) : (
                 <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {habits.map((habit) => {
                     const completed = isHabitCompleted(habit.id, todayKey);
+                    const streak = habitStreakById.get(habit.id);
                     return (
                       <button
                         key={habit.id}
+                        id={`today-habit-${habit.id}`}
                         type="button"
                         className={`flex min-h-12 items-center justify-between gap-3 rounded-md border px-3 py-2 text-left transition ${
                           completed
                             ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                            : streak?.at_risk
+                              ? "border-amber-300 bg-amber-50 text-amber-950 hover:border-amber-500"
                             : "border-stone-200 bg-stone-50 text-slate-800 hover:border-cyan-700"
                         }`}
                         disabled={loggingHabitId === habit.id}
                         onClick={() => void handleLogHabit(habit.id)}
                       >
-                        <span className="min-w-0 truncate text-sm font-semibold">{habit.name}</span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-semibold">{habit.name}</span>
+                          {streak && streak.current_streak >= 2 ? (
+                            <span className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-stone-600">
+                              <Flame className="h-3.5 w-3.5 text-orange-500" aria-hidden="true" />
+                              {streak.current_streak} day{streak.current_streak === 1 ? "" : "s"}
+                              {streak.at_risk ? <span className="text-amber-700">· tonight</span> : null}
+                            </span>
+                          ) : null}
+                        </span>
                         {completed ? (
                           <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-700" aria-hidden="true" />
                         ) : (
@@ -2452,6 +2505,28 @@ function AppContent() {
                     onChange={(event) => setHabitForm((current) => ({ ...current, description: event.target.value }))}
                     placeholder="Optional note"
                   />
+                </label>
+
+                <label className="grid gap-2 text-sm font-medium text-slate-700">
+                  Unlocks habit later
+                  <select
+                    className="rounded-md border border-stone-300 px-3 py-2 text-base outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                    value={habitForm.unlocks_habit_id ?? ""}
+                    onChange={(event) =>
+                      setHabitForm((current) => ({
+                        ...current,
+                        unlocks_habit_id: event.target.value ? Number(event.target.value) : null,
+                      }))
+                    }
+                  >
+                    <option value="">No unlock relationship</option>
+                    {habits.map((habit) => (
+                      <option key={habit.id} value={habit.id}>
+                        {habit.name}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-xs font-normal leading-5 text-stone-500">Stored for future habit-chain experiments. It does not change completion behavior yet.</span>
                 </label>
 
                 <button

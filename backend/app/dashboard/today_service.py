@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 
 from ..calendar_integrations.import_filters import retire_unwanted_google_import_blocks
 from ..core.review_queue import get_review_summary, is_snoozed, review_preset_matches
+from ..core.habit_streaks import compute_active_habit_streaks
 from ..reminders.scheduler import run_reminder_trigger_check
 from ..reminders.service import get_overdue_reminders, get_today_reminders
 from ..settings.setup_checks import run_setup_checks
@@ -356,6 +357,7 @@ def get_today_dashboard(session: Session, target_date: date) -> TodayDashboardSu
             "required_steps_completed": setup_summary.required_steps_completed,
         },
         setup_warnings=[item.model_dump(mode="json") for item in setup_summary.missing_items + setup_summary.recommended_actions],
+        habit_streaks=compute_active_habit_streaks(session),
         daily_check_in=check_in,
         daily_closeout=closeout,
     )

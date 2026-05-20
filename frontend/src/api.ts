@@ -117,6 +117,7 @@ import type {
   GooglePlannerImportResult,
   Habit,
   HabitLog,
+  HabitStreakState,
   HomePhoto,
   HomePhotoAnalyzeRequest,
   HomePhotoAssessment,
@@ -685,6 +686,14 @@ export function logHabitCompletion(habitId: number, log: NewHabitLog): Promise<H
     method: "POST",
     body: JSON.stringify(log),
   });
+}
+
+export function getHabitStreak(habitId: number): Promise<HabitStreakState> {
+  return request<HabitStreakState>(`/habits/${habitId}/streak`);
+}
+
+export function getHabitStreakSummary(): Promise<HabitStreakState[]> {
+  return request<HabitStreakState[]>("/habits/streak-summary");
 }
 
 export function getCurrentWeekHabitLogs(): Promise<HabitLog[]> {

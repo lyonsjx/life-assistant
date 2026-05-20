@@ -83,6 +83,7 @@ class HabitBase(SQLModel):
     frequency: str = Field(default="daily", max_length=40)
     area: str | None = Field(default=None, max_length=120)
     is_active: bool = True
+    unlocks_habit_id: int | None = Field(default=None, foreign_key="habit.id")
 
 
 class Habit(HabitBase, table=True):
@@ -97,6 +98,25 @@ class HabitCreate(HabitBase):
 class HabitRead(HabitBase):
     id: int
     created_at: datetime
+
+
+class HabitUpdate(SQLModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=1000)
+    frequency: str | None = Field(default=None, max_length=40)
+    area: str | None = Field(default=None, max_length=120)
+    is_active: bool | None = None
+    unlocks_habit_id: int | None = None
+
+
+class HabitStreakState(SQLModel):
+    habit_id: int
+    habit_name: str
+    current_streak: int
+    longest_streak: int
+    last_completed_on: Date | None = None
+    at_risk: bool = False
+    recent_completion_rate: float = 0
 
 
 class HabitLog(SQLModel, table=True):
@@ -1398,6 +1418,7 @@ class TodayDashboardSummary(SQLModel):
     system_health_summary: SystemHealthSummary
     setup_status: dict | None = None
     setup_warnings: list[dict] = Field(default_factory=list)
+    habit_streaks: list[HabitStreakState] = Field(default_factory=list)
     daily_check_in: DailyCheckInRead | None = None
     daily_closeout: DailyCloseoutRead | None = None
 
