@@ -88,6 +88,8 @@ from ..models import (
     ShoppingTripCreate,
     ShoppingTripRead,
     ShoppingTripUpdate,
+    TimeBlock,
+    TimeBlockRead,
     utc_now,
 )
 from .bulk_import_service import import_selected_recipes, parse_site_import_previews
@@ -99,6 +101,7 @@ from .recipe_discovery import create_site_import_run, discover_recipe_candidates
 from .recipe_feedback import create_recipe_feedback, mark_meal_entry_made, mark_meal_entry_skipped, update_recipe_feedback
 from .recipe_recommendations import generate_recipe_recommendations
 from .scheduling_hooks import create_grocery_shopping_request, create_meal_prep_request
+from ..scheduling.planner_engine import schedule_request_if_possible
 
 
 router = APIRouter(prefix="/meals", tags=["meals"])
@@ -113,6 +116,87 @@ def get_recipe_or_404(session: Session, recipe_id: int) -> Recipe:
     if recipe is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe not found")
     return recipe
+
+
+def get_or_create_recommendation_plan(session: Session, recommendation: RecipeRecommendation) -> MealPlan:
+    run = session.get(RecipeRecommendationRun, recommendation.recommendation_run_id)
+    start = week_start_for(run.week_start_date if run and run.week_start_date else date.today())
+    plans = list(
+        session.exec(
+            select(MealPlan)
+            .where(MealPlan.week_start_date == start, MealPlan.status.in_(["active", "draft"]))
+            .order_by(MealPlan.status, MealPlan.created_at.desc())
+        ).all()
+    )
+    active = next((plan for plan in plans if plan.status == "active"), None)
+    if active is not None:
+        return active
+    if plans:
+        return plans[0]
+    plan = MealPlan(week_start_date=start, name=f"Meal Plan {start.isoformat()}", status="active", notes="Created from recipe suggestions.")
+    session.add(plan)
+    session.commit()
+    session.refresh(plan)
+    return plan
+
+
+def recommendation_meal_slot(recommendation: RecipeRecommendation, recipe: Recipe | None) -> str:
+    candidate = recommendation.meal_type or (recipe.meal_type if recipe else None) or "dinner"
+    return candidate if candidate in {"breakfast", "lunch", "dinner", "snack"} else "dinner"
+
+
+def choose_recommendation_date(session: Session, plan: MealPlan, meal_slot: str) -> date:
+    entries = list(session.exec(select(MealPlanEntry).where(MealPlanEntry.meal_plan_id == plan.id)).all())
+    counts: dict[date, int] = {plan.week_start_date + timedelta(days=offset): 0 for offset in range(7)}
+    for entry in entries:
+        if entry.meal_slot == meal_slot and entry.date in counts:
+            counts[entry.date] += 1
+    return min(counts, key=lambda value: (counts[value], value))
+
+
+def add_recommendation_to_plan(session: Session, recommendation: RecipeRecommendation) -> MealPlanEntry | None:
+    recipe = session.get(Recipe, recommendation.recipe_id)
+    if recipe is None:
+        return None
+    plan = get_or_create_recommendation_plan(session, recommendation)
+    existing = session.exec(
+        select(MealPlanEntry).where(
+            MealPlanEntry.meal_plan_id == plan.id,
+            MealPlanEntry.recipe_id == recipe.id,
+            MealPlanEntry.notes == f"Added from recipe recommendation {recommendation.id}.",
+        )
+    ).first()
+    if existing is not None:
+        return existing
+    meal_slot = recommendation_meal_slot(recommendation, recipe)
+    entry = MealPlanEntry(
+        meal_plan_id=plan.id,
+        recipe_id=recipe.id,
+        date=choose_recommendation_date(session, plan, meal_slot),
+        meal_slot=meal_slot,
+        servings_planned=max(float(recipe.servings or 1), 1.0),
+        notes=f"Added from recipe recommendation {recommendation.id}.",
+    )
+    session.add(entry)
+    session.commit()
+    session.refresh(entry)
+    return entry
+
+
+def schedule_meals_request_now(session: Session, request: ScheduleRequest) -> TimeBlock:
+    if request.generated_time_block_id is not None:
+        block = session.get(TimeBlock, request.generated_time_block_id)
+        if block is not None:
+            return block
+    start = request.earliest_date or date.today()
+    end = request.latest_date or start
+    try:
+        block = schedule_request_if_possible(session, request, start_date=start, end_date=end)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    if block is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Planner could not find an open slot for this meals request.")
+    return block
 
 
 def build_recipe_detail(session: Session, recipe: Recipe) -> RecipeDetail:
@@ -752,6 +836,7 @@ def mark_recommendation_planned(recommendation_id: int, session: Session = Depen
     recommendation = session.get(RecipeRecommendation, recommendation_id)
     if recommendation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe recommendation not found")
+    add_recommendation_to_plan(session, recommendation)
     recommendation.status = "planned"
     recommendation.updated_at = utc_now()
     session.add(recommendation)
@@ -1007,9 +1092,10 @@ def request_trip_schedule(trip_id: int, session: Session = Depends(get_session))
     return create_grocery_shopping_request(session, trip)
 
 
-@router.post("/shopping-trips/{trip_id}/create-planner-block", response_model=ScheduleRequestRead)
-def create_trip_planner_block(trip_id: int, session: Session = Depends(get_session)) -> ScheduleRequest:
-    return request_trip_schedule(trip_id, session)
+@router.post("/shopping-trips/{trip_id}/create-planner-block", response_model=TimeBlockRead)
+def create_trip_planner_block(trip_id: int, session: Session = Depends(get_session)) -> TimeBlock:
+    request = request_trip_schedule(trip_id, session)
+    return schedule_meals_request_now(session, request)
 
 
 @router.post("/shopping-trips/{trip_id}/complete", response_model=ShoppingTripRead)
@@ -1075,9 +1161,10 @@ def request_meal_prep_schedule(session_id: int, session: Session = Depends(get_s
     return create_meal_prep_request(session, meal_prep)
 
 
-@router.post("/meal-prep/{session_id}/create-planner-block", response_model=ScheduleRequestRead)
-def create_meal_prep_planner_block(session_id: int, session: Session = Depends(get_session)) -> ScheduleRequest:
-    return request_meal_prep_schedule(session_id, session)
+@router.post("/meal-prep/{session_id}/create-planner-block", response_model=TimeBlockRead)
+def create_meal_prep_planner_block(session_id: int, session: Session = Depends(get_session)) -> TimeBlock:
+    request = request_meal_prep_schedule(session_id, session)
+    return schedule_meals_request_now(session, request)
 
 
 @router.post("/meal-prep/{session_id}/complete", response_model=MealPrepSessionRead)

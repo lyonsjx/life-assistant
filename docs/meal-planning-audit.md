@@ -197,3 +197,12 @@ Spices & Seasonings:
 
 The backend pieces are present and most core endpoints work, but the workflow is not yet coherent enough for a normal user to go from recipes to store-ready plan without knowing hidden ordering rules.
 The highest-impact fixes should focus on making recommendation acceptance create real plan entries, making shopping/prep handoff honestly create or clearly request Planner blocks, and replacing ID/manual recipe entry in meal prep with actual recipe selection.
+
+## Phase 2 Fix Status
+
+- **Fixed:** `/meals/shopping-trips/{id}/create-planner-block` and `/meals/meal-prep/{id}/create-planner-block` now run the existing Planner placement logic and return a real TimeBlock or a clear 409 when no slot fits.
+- **Fixed:** accepting a recipe recommendation now creates a concrete MealPlanEntry in the active/draft week plan, then marks the recommendation planned.
+- **Fixed:** the Meals UI now exposes "Add to plan" for recommendations, "Place on Planner" for shopping/prep, checkbox recipe selection for Meal Prep, and labeled grocery quick-add fields.
+- **Deferred:** ingredient-only recipes still need a gentle incomplete-recipe warning.
+- **Deferred:** pantry matching still needs a deeper matching pass against real generated grocery rows.
+- **Deferred:** source recipe names in grocery-list text export would make odd grocery lines easier to understand in the store.

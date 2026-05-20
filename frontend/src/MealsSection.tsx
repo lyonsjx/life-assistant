@@ -18,6 +18,8 @@ import {
   addPantryStaplesToGroceryList,
   addRecipeTag,
   approveRecipeImport,
+  createMealPrepPlannerBlock,
+  createShoppingTripPlannerBlock,
   completeMealPrepSession,
   completeShoppingTrip,
   copyGroceryListText,
@@ -77,9 +79,8 @@ import {
   markRecipeFavorite,
   markRecipeNeedsModification,
   parseRecipeSiteImportPreviews,
+  planRecipeRecommendation,
   rejectRecipeImport,
-  requestMealPrepSchedule,
-  requestShoppingTripSchedule,
   removeRecipeTag,
   toggleRecipeFavorite,
   updateGroceryListItem,
@@ -197,6 +198,19 @@ function toNumber(value: string, fallback = 0) {
 function maybePlural(value: number | null, unit: string | null) {
   if (value === null) return unit ?? "";
   return `${value}${unit ? ` ${unit}` : ""}`;
+}
+
+function parseRecipeIdList(value: string): number[] {
+  try {
+    const parsed = JSON.parse(value || "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((item) => Number(item)).filter((item) => Number.isFinite(item) && item > 0);
+  } catch {
+    return value
+      .split(",")
+      .map((item) => Number(item.trim()))
+      .filter((item) => Number.isFinite(item) && item > 0);
+  }
 }
 
 function readableError(caught: unknown, fallback: string) {
@@ -701,6 +715,18 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     }
     return grouped;
   }, [selectedPlan]);
+  const prepRecipeIds = useMemo(() => parseRecipeIdList(mealPrepForm.recipes_to_prep), [mealPrepForm.recipes_to_prep]);
+  const prepRecipeOptions = useMemo(() => {
+    const options = new Map<number, { id: number; label: string; meta: string }>();
+    for (const entry of selectedPlan?.entries ?? []) {
+      options.set(entry.recipe_id, {
+        id: entry.recipe_id,
+        label: recipeName(entry.recipe_id),
+        meta: `${compactDate(entry.date)} - ${entry.meal_slot}`,
+      });
+    }
+    return Array.from(options.values());
+  }, [recipes, selectedPlan]);
 
   const groceryItemsByCategory = useMemo(() => {
     const grouped: Record<string, GroceryListItem[]> = {};
@@ -1249,6 +1275,22 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     }
   }
 
+  async function addRecommendationToPlan(recommendationId: number) {
+    setIsSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await planRecipeRecommendation(recommendationId);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+      setMessage("Recipe added to this week's meal plan.");
+      setView("plan");
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to add suggestion to the meal plan"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
   async function saveRecipeFeedback(recipeId: number, entryId?: number) {
     const draft = feedbackDrafts[entryId ?? recipeId] ?? { overall_rating: "", would_make_again: "maybe", notes: "" };
     setIsSaving(true);
@@ -1360,6 +1402,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     } finally {
       setIsSaving(false);
     }
+  }
+
+  function togglePrepRecipe(recipeId: number, checked: boolean) {
+    const nextIds = checked ? Array.from(new Set([...prepRecipeIds, recipeId])) : prepRecipeIds.filter((id) => id !== recipeId);
+    setMealPrepForm({ ...mealPrepForm, recipes_to_prep: JSON.stringify(nextIds) });
   }
 
   async function removeMealEntry(entryId: number) {
@@ -1559,11 +1606,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     setError(null);
     setMessage(null);
     try {
-      await requestShoppingTripSchedule(tripId);
+      await createShoppingTripPlannerBlock(tripId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
-      setMessage("Shopping request saved. Open Planner and choose Place Requests when you want the app to fit it in.");
+      setMessage("Shopping is now on the Planner.");
     } catch (caught) {
-      setError(friendlyErrorMessage(caught, "Unable to request shopping schedule"));
+      setError(friendlyErrorMessage(caught, "Unable to place shopping on the Planner"));
     } finally {
       setIsSaving(false);
     }
@@ -1600,11 +1647,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     setError(null);
     setMessage(null);
     try {
-      await requestMealPrepSchedule(sessionId);
+      await createMealPrepPlannerBlock(sessionId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
-      setMessage("Meal prep request saved. Open Planner and choose Place Requests when you want the app to fit it in.");
+      setMessage("Meal prep is now on the Planner.");
     } catch (caught) {
-      setError(friendlyErrorMessage(caught, "Unable to request meal prep schedule"));
+      setError(friendlyErrorMessage(caught, "Unable to place meal prep on the Planner"));
     } finally {
       setIsSaving(false);
     }
@@ -1772,13 +1819,15 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                       key: String(recommendation.id),
                       title: recipe?.title ?? `Recipe ${recommendation.recipe_id}`,
                       meta: `${Math.round(recommendation.recommendation_score)} score${reasons?.positive?.length ? ` - ${reasons.positive.slice(0, 2).join(", ")}` : ""}`,
-                      actionLabel: "Open recipe",
-                      action: () => {
+                      actionLabel: recommendation.status === "planned" ? undefined : "Add to plan",
+                      action: recommendation.status === "planned" ? undefined : () => void addRecommendationToPlan(recommendation.id),
+                      secondaryActionLabel: "Open recipe",
+                      secondaryAction: () => {
                         setView("recipes");
                         void selectRecipe(recommendation.recipe_id);
                       },
-                      secondaryActionLabel: "Dismiss",
-                      secondaryAction: () => dismissRecipeRecommendation(recommendation.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId)),
+                      tertiaryActionLabel: "Dismiss",
+                      tertiaryAction: () => dismissRecipeRecommendation(recommendation.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId)),
                     };
                   })}
                 />
@@ -2217,11 +2266,17 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                   </button>
                 </div>
               </div>
-              <form onSubmit={saveGroceryItem} className="mb-5 grid gap-3 md:grid-cols-5">
-                <input className={`${inputClass} md:col-span-2`} placeholder="Item" value={groceryItemForm.ingredient_name} onChange={(event) => setGroceryItemForm({ ...groceryItemForm, ingredient_name: event.target.value })} />
-                <input className={inputClass} type="number" step="0.01" placeholder="Qty" value={groceryItemForm.quantity ?? ""} onChange={(event) => setGroceryItemForm({ ...groceryItemForm, quantity: asNullableNumber(event.target.value) })} />
-                <input className={inputClass} placeholder="Unit" value={groceryItemForm.unit ?? ""} onChange={(event) => setGroceryItemForm({ ...groceryItemForm, unit: event.target.value })} />
-                <button type="submit" className={buttonClass} disabled={!selectedGroceryListId || isSaving}>
+              <form onSubmit={saveGroceryItem} className="mb-5 grid gap-3 md:grid-cols-[2fr_1fr_1fr_auto] md:items-end">
+                <FormField id="grocery-item-name" label="Grocery item" helperText="Add anything missing from the generated list.">
+                  <input id="grocery-item-name" className={inputClass} placeholder="Example: sparkling water" value={groceryItemForm.ingredient_name} onChange={(event) => setGroceryItemForm({ ...groceryItemForm, ingredient_name: event.target.value })} />
+                </FormField>
+                <FormField id="grocery-item-quantity" label="Quantity" optional helperText="Leave blank if it is a one-off item.">
+                  <input id="grocery-item-quantity" className={inputClass} type="number" step="0.01" placeholder="2" value={groceryItemForm.quantity ?? ""} onChange={(event) => setGroceryItemForm({ ...groceryItemForm, quantity: asNullableNumber(event.target.value) })} />
+                </FormField>
+                <FormField id="grocery-item-unit" label="Unit" optional helperText="Use the package or measure you will shop by.">
+                  <input id="grocery-item-unit" className={inputClass} placeholder="bag" value={groceryItemForm.unit ?? ""} onChange={(event) => setGroceryItemForm({ ...groceryItemForm, unit: event.target.value })} />
+                </FormField>
+                <button type="submit" className={`${buttonClass} md:mb-7`} disabled={!selectedGroceryListId || isSaving}>
                   Add
                 </button>
               </form>
@@ -2376,8 +2431,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 meta: `${groceryListName(trip.grocery_list_id)} - ${storeName(trip.store_id)} - ${trip.status}${trip.planner_time_block_id ? " - scheduled" : trip.schedule_request_id ? " - schedule requested" : ""}`,
                 actionLabel: trip.status === "completed" ? "Completed" : "Complete",
                 action: () => (trip.status === "completed" ? undefined : completeShoppingTrip(trip.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId))),
-                secondaryActionLabel: trip.planner_time_block_id ? "Scheduled" : trip.schedule_request_id ? "Requested" : "Request schedule",
-                secondaryAction: () => requestShoppingSchedule(trip.id),
+                secondaryActionLabel: trip.planner_time_block_id ? undefined : "Place on Planner",
+                secondaryAction: trip.planner_time_block_id ? undefined : () => requestShoppingSchedule(trip.id),
               }))}
             />
           </Panel>
@@ -2617,8 +2672,22 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                   <input id="meal-prep-end" className={inputClass} type="time" value={mealPrepForm.planned_end_time ?? ""} onChange={(event) => setMealPrepForm({ ...mealPrepForm, planned_end_time: event.target.value || null })} />
                 </FormField>
               </div>
-              <FormField id="meal-prep-recipes" label="Recipes to prep" helperText="Use recipe IDs or a short prep note until this becomes a picker.">
-                <textarea id="meal-prep-recipes" className={inputClass} placeholder="Example: 12, 18, chop vegetables" value={mealPrepForm.recipes_to_prep} onChange={(event) => setMealPrepForm({ ...mealPrepForm, recipes_to_prep: event.target.value })} />
+              <FormField id="meal-prep-recipes" label="Recipes to prep" helperText="Pick meals from the selected plan so prep stays tied to real recipes instead of IDs.">
+                <div id="meal-prep-recipes" className="grid gap-2 rounded-md border border-stone-200 bg-stone-50 p-3">
+                  {prepRecipeOptions.length === 0 ? (
+                    <p className="text-sm text-stone-500">Choose a meal plan with meals first, then select the recipes you want to prep.</p>
+                  ) : (
+                    prepRecipeOptions.map((option) => (
+                      <label key={option.id} className="flex min-h-11 items-start gap-3 rounded-md bg-white px-3 py-2 text-sm text-slate-700">
+                        <input type="checkbox" className="mt-1 h-4 w-4 rounded border-stone-300 text-cyan-800 focus:ring-cyan-700" checked={prepRecipeIds.includes(option.id)} onChange={(event) => togglePrepRecipe(option.id, event.target.checked)} />
+                        <span>
+                          <span className="block font-medium text-slate-900">{option.label}</span>
+                          <span className="block text-stone-500">{option.meta}</span>
+                        </span>
+                      </label>
+                    ))
+                  )}
+                </div>
               </FormField>
               <FormField id="meal-prep-notes" label="Meal prep notes" optional helperText="Optional reminders for containers, leftovers, or batching.">
                 <textarea id="meal-prep-notes" className={inputClass} placeholder="Example: make extra rice" value={mealPrepForm.notes ?? ""} onChange={(event) => setMealPrepForm({ ...mealPrepForm, notes: event.target.value })} />
@@ -2636,8 +2705,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 meta: `${mealPlans.find((plan) => plan.id === session.meal_plan_id)?.name ?? "No meal plan"} - ${session.status}${session.planner_time_block_id ? " - scheduled" : session.schedule_request_id ? " - schedule requested" : ""}`,
                 actionLabel: session.status === "completed" ? "Completed" : "Complete",
                 action: () => (session.status === "completed" ? undefined : completeMealPrepSession(session.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId))),
-                secondaryActionLabel: session.planner_time_block_id ? "Scheduled" : session.schedule_request_id ? "Requested" : "Request schedule",
-                secondaryAction: () => requestPrepSchedule(session.id),
+                secondaryActionLabel: session.planner_time_block_id ? undefined : "Place on Planner",
+                secondaryAction: session.planner_time_block_id ? undefined : () => requestPrepSchedule(session.id),
               }))}
             />
           </Panel>
@@ -3075,6 +3144,8 @@ function SimpleList({
     action?: () => void;
     secondaryActionLabel?: string;
     secondaryAction?: () => void;
+    tertiaryActionLabel?: string;
+    tertiaryAction?: () => void;
   }>;
 }) {
   if (rows.length === 0) return <p className="text-sm text-stone-500">{empty}</p>;
@@ -3095,6 +3166,11 @@ function SimpleList({
             {row.secondaryAction ? (
               <button type="button" className={secondaryButtonClass} onClick={row.secondaryAction}>
                 {row.secondaryActionLabel ?? "More"}
+              </button>
+            ) : null}
+            {row.tertiaryAction ? (
+              <button type="button" className={secondaryButtonClass} onClick={row.tertiaryAction}>
+                {row.tertiaryActionLabel ?? "More"}
               </button>
             ) : null}
           </div>

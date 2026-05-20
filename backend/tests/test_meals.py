@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import socket
 from collections.abc import Generator
-from datetime import date, time
+from datetime import date, time, timedelta
 from pathlib import Path
 
 import pytest
@@ -358,6 +358,28 @@ def test_shopping_trip_creates_schedule_request(client: TestClient) -> None:
     assert any(request["id"] == trip.json()["schedule_request_id"] and request["source_object_type"] == "ShoppingTrip" for request in requests)
 
 
+def test_shopping_trip_create_planner_block_places_time_block(client: TestClient) -> None:
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Shopping block week"}).json()
+    grocery = client.post("/meals/grocery-lists/generate", json={"meal_plan_id": plan["id"]}).json()
+    trip = client.post(
+        "/meals/shopping-trips",
+        json={
+            "grocery_list_id": grocery["id"],
+            "planned_date": date.today().isoformat(),
+            "planned_start_time": "15:00",
+            "planned_end_time": "16:00",
+        },
+    ).json()
+
+    block = client.post(f"/meals/shopping-trips/{trip['id']}/create-planner-block")
+    updated = client.get("/meals/shopping-trips").json()[0]
+
+    assert block.status_code == 200
+    assert block.json()["title"] == "Grocery Shopping"
+    assert block.json()["category"] == "meals"
+    assert updated["planner_time_block_id"] == block.json()["id"]
+
+
 def test_meal_prep_creates_schedule_request(client: TestClient) -> None:
     meal_plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Prep week"}).json()
     meal_prep = client.post(
@@ -374,6 +396,28 @@ def test_meal_prep_creates_schedule_request(client: TestClient) -> None:
     assert meal_prep.status_code == 201
     assert meal_prep.json()["schedule_request_id"] is not None
     assert meal_prep.json()["planner_time_block_id"] is None
+
+
+def test_meal_prep_create_planner_block_places_time_block(client: TestClient) -> None:
+    meal_plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Prep block week"}).json()
+    meal_prep = client.post(
+        "/meals/meal-prep",
+        json={
+            "meal_plan_id": meal_plan["id"],
+            "planned_date": date.today().isoformat(),
+            "planned_start_time": "16:30",
+            "planned_end_time": "18:00",
+            "recipes_to_prep": "[]",
+        },
+    ).json()
+
+    block = client.post(f"/meals/meal-prep/{meal_prep['id']}/create-planner-block")
+    updated = client.get("/meals/meal-prep").json()[0]
+
+    assert block.status_code == 200
+    assert block.json()["title"] == "Meal Prep"
+    assert block.json()["category"] == "meals"
+    assert updated["planner_time_block_id"] == block.json()["id"]
 
 
 def test_meals_dashboard_returns_active_week_data(client: TestClient) -> None:
@@ -730,6 +774,25 @@ def test_recommendation_score_favors_highly_rated_and_penalizes_do_not_suggest(c
     assert response.status_code == 201
     assert any(item["recipe_id"] == good["id"] for item in recommendations)
     assert all(item["recipe_id"] != skipped["id"] for item in recommendations)
+
+
+def test_planning_recommendation_adds_recipe_to_active_meal_plan(client: TestClient) -> None:
+    start = date.today() - timedelta(days=date.today().weekday())
+    plan = client.post("/meals/plans", json={"week_start_date": start.isoformat(), "name": "Recommendation week", "status": "active"}).json()
+    recipe = client.post("/meals/recipes", json={"title": "Suggested dinner", "servings": 2, "meal_type": "dinner", "favorite": True}).json()
+    client.post(
+        f"/meals/recipes/{recipe['id']}/ingredients",
+        json={"recipe_id": recipe["id"], "ingredient_name": "rice", "normalized_ingredient_name": "rice", "quantity": 1, "unit": "cup", "grocery_category": "Pantry"},
+    )
+    client.post("/meals/recommendations/generate", json={"week_start_date": start.isoformat(), "meal_type": "dinner", "limit": 50})
+    recommendation = next(item for item in client.get("/meals/recommendations").json() if item["recipe_id"] == recipe["id"])
+
+    response = client.post(f"/meals/recommendations/{recommendation['id']}/plan")
+    detail = client.get(f"/meals/plans/{plan['id']}").json()
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "planned"
+    assert any(entry["recipe_id"] == recipe["id"] for entry in detail["entries"])
 
 
 def test_meal_plan_generator_uses_recommendation_scores(client: TestClient) -> None:

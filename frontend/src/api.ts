@@ -2205,7 +2205,11 @@ export function requestShoppingTripSchedule(tripId: number): Promise<ScheduleReq
   });
 }
 
-export const createShoppingTripPlannerBlock = requestShoppingTripSchedule;
+export function createShoppingTripPlannerBlock(tripId: number): Promise<TimeBlock> {
+  return request<TimeBlock>(`/meals/shopping-trips/${tripId}/create-planner-block`, {
+    method: "POST",
+  });
+}
 
 export function completeShoppingTrip(tripId: number): Promise<ShoppingTrip> {
   return request<ShoppingTrip>(`/meals/shopping-trips/${tripId}/complete`, {
@@ -2243,7 +2247,11 @@ export function requestMealPrepSchedule(sessionId: number): Promise<ScheduleRequ
   });
 }
 
-export const createMealPrepPlannerBlock = requestMealPrepSchedule;
+export function createMealPrepPlannerBlock(sessionId: number): Promise<TimeBlock> {
+  return request<TimeBlock>(`/meals/meal-prep/${sessionId}/create-planner-block`, {
+    method: "POST",
+  });
+}
 
 export function completeMealPrepSession(sessionId: number): Promise<MealPrepSession> {
   return request<MealPrepSession>(`/meals/meal-prep/${sessionId}/complete`, {

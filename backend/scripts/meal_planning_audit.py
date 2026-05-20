@@ -445,25 +445,28 @@ def hand_to_planner(api: Api, plan: dict[str, Any], grocery: dict[str, Any], sta
     trip_create_block = api.post(f"/meals/shopping-trips/{trip['id']}/create-planner-block")
     prep_request = api.post(f"/meals/meal-prep/{meal_prep['id']}/request-schedule")
     prep_create_block = api.post(f"/meals/meal-prep/{meal_prep['id']}/create-planner-block")
-    if trip_request["id"] == trip_create_block["id"] and prep_request["id"] == prep_create_block["id"]:
+    trip_create_returned_block = trip_create_block.get("source_schedule_request_id") == trip_request["id"] and trip_create_block.get("title") == "Grocery Shopping"
+    prep_create_returned_block = prep_create_block.get("source_schedule_request_id") == prep_request["id"] and prep_create_block.get("title") == "Meal Prep"
+    if trip_create_returned_block and prep_create_returned_block:
+        finding.worked.append("The explicit `create-planner-block` endpoints now return real meals TimeBlocks.")
+    else:
         finding.add_issue(
             "high",
             "`create-planner-block` does not create a TimeBlock",
             "For shopping trips and meal prep, the endpoint named `create-planner-block` returns the existing ScheduleRequest. The user still has to run Planner processing before a calendar block appears.",
         )
     process = api.post("/scheduling/requests/process-pending", params={"start_date": start.isoformat(), "end_date": add_days(start, 6)})
-    scheduled_titles = [request["title"] for request in process["scheduled_requests"]]
     week = api.get("/schedule/week", params={"week_start": start.isoformat()})
     week_blocks = [block for day in week["days"] for block in day["time_blocks"]]
     meal_blocks = [block for block in week_blocks if block["category"] == "meals"]
-    if any("Grocery" in title for title in scheduled_titles) and any(block["title"] == "Grocery Shopping" for block in meal_blocks):
-        finding.worked.append("Shopping trip can become a meals ScheduleRequest and then a Planner TimeBlock after processing pending requests.")
+    if any(block["title"] == "Grocery Shopping" for block in meal_blocks):
+        finding.worked.append("Shopping trip can become a meals ScheduleRequest and a visible Planner TimeBlock.")
     else:
-        finding.add_issue("blocker", "Shopping trip did not land on Planner", "The schedule request/process-pending path did not produce a visible Grocery Shopping TimeBlock.")
-    if any("Meal Prep" in title for title in scheduled_titles) and any(block["title"] == "Meal Prep" for block in meal_blocks):
-        finding.worked.append("Meal prep can become a meals ScheduleRequest and then a Planner TimeBlock after processing pending requests.")
+        finding.add_issue("blocker", "Shopping trip did not land on Planner", "The meals scheduling path did not produce a visible Grocery Shopping TimeBlock.")
+    if any(block["title"] == "Meal Prep" for block in meal_blocks):
+        finding.worked.append("Meal prep can become a meals ScheduleRequest and a visible Planner TimeBlock.")
     else:
-        finding.add_issue("blocker", "Meal prep did not land on Planner", "The schedule request/process-pending path did not produce a visible Meal Prep TimeBlock.")
+        finding.add_issue("blocker", "Meal prep did not land on Planner", "The meals scheduling path did not produce a visible Meal Prep TimeBlock.")
     orphan_trip = api.post(
         "/meals/shopping-trips",
         json={"grocery_list_id": None, "planned_date": add_days(start, 4), "planned_start_time": "12:00", "planned_end_time": "13:00", "status": "planned"},
