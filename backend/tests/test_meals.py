@@ -411,6 +411,53 @@ def test_pantry_item_matching(client: TestClient) -> None:
     assert detail["items"][0]["already_in_pantry"] is True
 
 
+def test_pantry_item_matching_uses_normalized_substrings_across_units(client: TestClient) -> None:
+    salt_recipe = create_recipe_with_ingredient(
+        client,
+        "Salted dinner",
+        {
+            "ingredient_name": "kosher salt or fine sea salt",
+            "normalized_ingredient_name": "kosher salt or fine sea salt",
+            "quantity": 1,
+            "unit": "tsp",
+            "grocery_category": "Pantry",
+        },
+    )
+    pantry = client.post(
+        "/meals/pantry",
+        json={"name": "Kosher salt", "quantity": 200, "unit": "g", "grocery_category": "Pantry", "active": True},
+    )
+    assert pantry.status_code == 201
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Salt week"}).json()
+    client.post(f"/meals/plans/{plan['id']}/entries", json={"meal_plan_id": plan["id"], "recipe_id": salt_recipe, "date": date.today().isoformat(), "meal_slot": "dinner"})
+
+    grocery = client.post("/meals/grocery-lists/generate", json={"meal_plan_id": plan["id"]}).json()
+    detail = client.get(f"/meals/grocery-lists/{grocery['id']}").json()
+
+    assert detail["items"][0]["already_in_pantry"] is True
+
+
+def test_grocery_text_export_includes_source_recipe_names(client: TestClient) -> None:
+    chili = create_recipe_with_ingredient(
+        client,
+        "Chili",
+        {"ingredient_name": "kidney beans", "normalized_ingredient_name": "kidney beans", "quantity": 1, "unit": "can", "grocery_category": "Pantry"},
+    )
+    pasta = create_recipe_with_ingredient(
+        client,
+        "Pasta Bake",
+        {"ingredient_name": "kidney beans", "normalized_ingredient_name": "kidney beans", "quantity": 1, "unit": "can", "grocery_category": "Pantry"},
+    )
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Source week"}).json()
+    client.post(f"/meals/plans/{plan['id']}/entries", json={"meal_plan_id": plan["id"], "recipe_id": chili, "date": date.today().isoformat(), "meal_slot": "dinner"})
+    client.post(f"/meals/plans/{plan['id']}/entries", json={"meal_plan_id": plan["id"], "recipe_id": pasta, "date": date.today().isoformat(), "meal_slot": "lunch"})
+    grocery = client.post("/meals/grocery-lists/generate", json={"meal_plan_id": plan["id"]}).json()
+
+    text = client.post(f"/meals/grocery-lists/{grocery['id']}/copy-text").json()["text"]
+
+    assert "kidney beans (for Chili, Pasta Bake)" in text
+
+
 def test_shopping_trip_creates_schedule_request(client: TestClient) -> None:
     plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Shopping week"}).json()
     grocery = client.post(
@@ -444,6 +491,31 @@ def test_shopping_trip_creates_schedule_request(client: TestClient) -> None:
 
     requests = client.get("/scheduling/requests", params={"source_module": "meals"}).json()
     assert any(request["id"] == trip.json()["schedule_request_id"] and request["source_object_type"] == "ShoppingTrip" for request in requests)
+
+
+def test_grocery_list_completion_completes_associated_shopping_trip(client: TestClient) -> None:
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Complete shopping week"}).json()
+    grocery = client.post("/meals/grocery-lists/generate", json={"meal_plan_id": plan["id"]}).json()
+    trip = client.post(
+        "/meals/shopping-trips",
+        json={
+            "grocery_list_id": grocery["id"],
+            "planned_date": date.today().isoformat(),
+            "planned_start_time": "15:00",
+            "planned_end_time": "16:00",
+        },
+    ).json()
+
+    response = client.post(f"/meals/grocery-lists/{grocery['id']}/mark-completed")
+    trips = client.get("/meals/shopping-trips").json()
+    updated_trip = next(item for item in trips if item["id"] == trip["id"])
+    audit = client.get("/core/audit-log", params={"module": "meals"}).json()
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "completed"
+    assert updated_trip["status"] == "completed"
+    assert updated_trip["completed_at"] is not None
+    assert any(entry["action"] == "complete_shopping_trip_from_grocery_list" and entry["object_id"] == trip["id"] for entry in audit)
 
 
 def test_shopping_trip_create_planner_block_places_time_block(client: TestClient) -> None:

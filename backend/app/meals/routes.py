@@ -953,15 +953,38 @@ def mark_grocery_list_completed(grocery_list_id: int, session: Session = Depends
     grocery_list = session.get(GroceryList, grocery_list_id)
     if grocery_list is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grocery list not found")
+    completed_at = utc_now()
     grocery_list.status = "completed"
-    grocery_list.updated_at = utc_now()
+    grocery_list.updated_at = completed_at
     for item in session.exec(select(GroceryListItem).where(GroceryListItem.grocery_list_id == grocery_list_id)).all():
         item.checked = True
-        item.updated_at = utc_now()
+        item.updated_at = completed_at
         session.add(item)
+    cascaded_trips: list[tuple[ShoppingTrip, dict]] = []
+    for trip in session.exec(select(ShoppingTrip).where(ShoppingTrip.grocery_list_id == grocery_list_id)).all():
+        if trip.status == "completed":
+            continue
+        before = trip.model_dump()
+        trip.status = "completed"
+        trip.completed_at = completed_at
+        trip.updated_at = completed_at
+        session.add(trip)
+        cascaded_trips.append((trip, before))
     session.add(grocery_list)
     session.commit()
     session.refresh(grocery_list)
+    for trip, before in cascaded_trips:
+        session.refresh(trip)
+        record_audit_log(
+            session,
+            actor="user",
+            module="meals",
+            action="complete_shopping_trip_from_grocery_list",
+            object_type="shopping_trip",
+            object_id=trip.id,
+            before=before,
+            after=trip.model_dump(),
+        )
     return grocery_list
 
 
@@ -1103,8 +1126,10 @@ def complete_shopping_trip(trip_id: int, session: Session = Depends(get_session)
     trip = session.get(ShoppingTrip, trip_id)
     if trip is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shopping trip not found")
+    completed_at = utc_now()
     trip.status = "completed"
-    trip.updated_at = utc_now()
+    trip.completed_at = completed_at
+    trip.updated_at = completed_at
     session.add(trip)
     session.commit()
     session.refresh(trip)

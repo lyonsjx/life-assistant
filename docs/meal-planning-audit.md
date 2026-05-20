@@ -203,9 +203,10 @@ The highest-impact fixes should focus on making recommendation acceptance create
 - **Fixed:** `/meals/shopping-trips/{id}/create-planner-block` and `/meals/meal-prep/{id}/create-planner-block` now run the existing Planner placement logic and return a real TimeBlock or a clear 409 when no slot fits.
 - **Fixed:** accepting a recipe recommendation now creates a concrete MealPlanEntry in the active/draft week plan, then marks the recommendation planned.
 - **Fixed:** the Meals UI now exposes "Add to plan" for recommendations, "Place on Planner" for shopping/prep, checkbox recipe selection for Meal Prep, and labeled grocery quick-add fields.
-- **Deferred:** ingredient-only recipes still need a gentle incomplete-recipe warning.
-- **Deferred:** pantry matching still needs a deeper matching pass against real generated grocery rows.
-- **Deferred:** source recipe names in grocery-list text export would make odd grocery lines easier to understand in the store.
+- **Fixed in medium follow-up:** ingredient-only recipes now show a gentle "Recipe is missing instructions" warning in the recipe list, add-meal picker, and planned meal cards.
+- **Fixed in medium follow-up:** pantry matching now matches normalized names across units and catches simple substring cases such as "kosher salt" versus "kosher salt or fine sea salt."
+- **Fixed in medium follow-up:** grocery-list text export now includes source recipe names for generated items.
+- **Fixed in medium follow-up:** completing a grocery list now completes any associated ShoppingTrip and audit-logs the cascade. Pantry quantity updates remain deferred for safety.
 
 ## Phase 3 After Fixes
 
@@ -224,10 +225,10 @@ Re-ran `backend/scripts/meal_planning_audit.py --delay 1.0 --doc-out .dev/meal-p
 
 ### Remaining Ranked Issues
 
-1. **medium: Ingredient-only recipes can enter meal plans without warning.** This is flexible but should be surfaced as an incomplete-recipe warning.
-2. **medium: Pantry matching did not flag any generated rows.** Matching likely needs a deeper normalized-name pass against real imported recipe lines.
-3. **medium: Grocery text export lacks recipe names.** It is usable in store, but source recipe names would make odd quantities easier to trust.
-4. **medium: Grocery/list completion is not linked to shopping trip or pantry updates.** This may be correct for safety, but the UI should explain it.
+1. **fixed: Ingredient-only recipes can enter meal plans without warning.** The UI now surfaces a non-blocking missing-instructions warning.
+2. **fixed: Pantry matching did not flag any generated rows.** Matching now handles normalized substring cases across units.
+3. **fixed: Grocery text export lacks recipe names.** Text export now appends source recipe titles to generated rows.
+4. **fixed: Grocery/list completion is not linked to shopping trip.** Grocery completion now completes the associated ShoppingTrip and audit-logs the cascade; pantry quantity updates remain deferred for safety.
 5. **medium: AllRecipes import failed with HTTP 403.** This is an expected restricted-site behavior and should remain documented as a source limitation.
 
 ### 10-Minute UI Sanity Check

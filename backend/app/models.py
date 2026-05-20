@@ -2143,6 +2143,7 @@ class ShoppingTripBase(SQLModel):
     planned_start_time: time | None = None
     planned_end_time: time | None = None
     status: str = Field(default="planned", max_length=40)
+    completed_at: datetime | None = None
     schedule_request_id: int | None = Field(default=None, foreign_key="schedulerequest.id")
     planner_time_block_id: int | None = Field(default=None, foreign_key="timeblock.id")
     notes: str | None = Field(default=None, max_length=1000)
@@ -2171,6 +2172,7 @@ class ShoppingTripUpdate(SQLModel):
     planned_start_time: time | None = None
     planned_end_time: time | None = None
     status: str | None = Field(default=None, max_length=40)
+    completed_at: datetime | None = None
     schedule_request_id: int | None = None
     planner_time_block_id: int | None = None
     notes: str | None = Field(default=None, max_length=1000)

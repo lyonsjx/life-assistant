@@ -674,6 +674,10 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   }, []);
 
   const recipeName = (recipeId: number) => recipes.find((recipe) => recipe.id === recipeId)?.title ?? `Recipe ${recipeId}`;
+  const recipeIsMissingInstructions = (recipeId: number) => {
+    const detail = recipeDetails[recipeId];
+    return Boolean(detail && detail.ingredients.length > 0 && detail.instructions.length === 0);
+  };
   const groceryListName = (listId: number | null) => groceryLists.find((list) => list.id === listId)?.name ?? "No grocery list";
   const storeName = (storeId: number | null) => stores.find((store) => store.id === storeId)?.name ?? "No store";
   const siteCandidateById = useMemo(() => new Map(siteCandidates.map((candidate) => [candidate.id, candidate])), [siteCandidates]);
@@ -1982,6 +1986,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                         <div className="flex items-start justify-between gap-3">
                           <div>
                             <h3 className="font-semibold text-slate-900">{recipe.title}</h3>
+                            {recipeIsMissingInstructions(recipe.id) ? <div className="mt-2"><MissingInstructionsBadge /></div> : null}
                             <p className="mt-1 text-sm capitalize text-stone-500">
                               {recipe.meal_type.replace("_", " ")} - {recipe.total_minutes ?? "?"} min - {recipe.servings} servings
                             </p>
@@ -2132,10 +2137,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                   <option value="">Choose recipe</option>
                   {recipes.map((recipe) => (
                     <option key={recipe.id} value={recipe.id}>
-                      {recipe.title}
+                      {recipe.title}{recipeIsMissingInstructions(recipe.id) ? " - missing instructions" : ""}
                     </option>
                   ))}
                 </select>
+                {entryForm.recipe_id && recipeIsMissingInstructions(entryForm.recipe_id) ? <MissingInstructionsBadge /> : null}
                 <input className={inputClass} type="date" value={entryForm.date} onChange={(event) => setEntryForm({ ...entryForm, date: event.target.value })} />
                 <Select value={entryForm.meal_slot} onChange={(value) => setEntryForm({ ...entryForm, meal_slot: value })} options={mealSlots} />
                 <NumberInput label="Servings" value={entryForm.servings_planned} onChange={(value) => setEntryForm({ ...entryForm, servings_planned: value ?? 1 })} />
@@ -2169,7 +2175,10 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                           {slotEntries.length === 0 ? <p className="text-xs text-stone-400">Open</p> : null}
                           {slotEntries.map((entry) => (
                             <div key={entry.id} className="mb-2 rounded-md bg-stone-50 p-2 text-sm last:mb-0">
-                              <p className="font-medium text-slate-900">{recipeName(entry.recipe_id)}</p>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="font-medium text-slate-900">{recipeName(entry.recipe_id)}</p>
+                                {recipeIsMissingInstructions(entry.recipe_id) ? <MissingInstructionsBadge /> : null}
+                              </div>
                               <p className="mt-1 text-xs text-stone-500">{entry.status} - {entry.servings_planned} serving{entry.servings_planned === 1 ? "" : "s"}</p>
                               <div className="mt-2 flex flex-wrap gap-1">
                                 {["cooked", "skipped", "moved"].map((status) => (
@@ -3246,6 +3255,14 @@ function SaveButton({ isSaving, label }: { isSaving: boolean; label: string }) {
 
 function Pill({ children }: { children: ReactNode }) {
   return <span className="rounded-full bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-stone-200">{children}</span>;
+}
+
+function MissingInstructionsBadge() {
+  return (
+    <span className="inline-flex rounded-full bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900 ring-1 ring-amber-200">
+      Recipe is missing instructions
+    </span>
+  );
 }
 
 function StatusLine({ label, value }: { label: string; value: string }) {

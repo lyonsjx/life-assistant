@@ -19,13 +19,14 @@ from .normalization import format_grocery_quantity, normalize_ingredient_name, n
 
 
 def pantry_matches(session: Session, normalized_name: str, unit: str | None = None) -> PantryItem | None:
-    canonical_unit = normalize_unit(unit)
-    pantry_items = session.exec(
-        select(PantryItem).where(PantryItem.active == True, PantryItem.normalized_name == normalized_name)  # noqa: E712
-    ).all()
+    del unit
+    target_name = normalize_ingredient_name(normalized_name)
+    pantry_items = session.exec(select(PantryItem).where(PantryItem.active == True)).all()  # noqa: E712
     for item in pantry_items:
-        item_unit = normalize_unit(item.unit)
-        if canonical_unit is None or item_unit is None or item_unit == canonical_unit:
+        pantry_name = item.normalized_name or normalize_ingredient_name(item.name)
+        if pantry_name == target_name:
+            return item
+        if pantry_name and target_name and (pantry_name in target_name or target_name in pantry_name):
             return item
     return None
 
@@ -130,6 +131,21 @@ def grocery_list_as_text(session: Session, grocery_list_id: int) -> str:
             .order_by(GroceryListItem.grocery_category, GroceryListItem.ingredient_name)
         ).all()
     )
+    recipe_ids: set[int] = set()
+    item_recipe_ids: dict[int, list[int]] = {}
+    for item in items:
+        try:
+            parsed_ids = [int(value) for value in json.loads(item.source_recipe_ids or "[]")]
+        except (TypeError, ValueError, json.JSONDecodeError):
+            parsed_ids = []
+        if item.id is not None:
+            item_recipe_ids[item.id] = parsed_ids
+        recipe_ids.update(parsed_ids)
+    recipe_titles = {
+        recipe.id: recipe.title
+        for recipe in session.exec(select(Recipe).where(Recipe.id.in_(recipe_ids))).all()
+        if recipe.id is not None
+    } if recipe_ids else {}
     lines = [grocery_list.name]
     current_category = None
     for item in items:
@@ -142,7 +158,14 @@ def grocery_list_as_text(session: Session, grocery_list_id: int) -> str:
         unit = "" if not item.unit else f"{item.unit} "
         checked = "x" if item.checked else " "
         pantry_note = " (pantry)" if item.already_in_pantry else ""
-        lines.append(f"- [{checked}] {quantity}{unit}{item.ingredient_name}{pantry_note}")
+        source_titles = [recipe_titles[recipe_id] for recipe_id in item_recipe_ids.get(item.id or 0, []) if recipe_id in recipe_titles]
+        if len(source_titles) > 3:
+            source_note = f" (for {', '.join(source_titles[:3])}, +{len(source_titles) - 3} more)"
+        elif source_titles:
+            source_note = f" (for {', '.join(source_titles)})"
+        else:
+            source_note = ""
+        lines.append(f"- [{checked}] {quantity}{unit}{item.ingredient_name}{pantry_note}{source_note}")
     return "\n".join(lines).strip()
 
 

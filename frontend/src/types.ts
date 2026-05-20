@@ -2144,6 +2144,7 @@ export type ShoppingTrip = {
   planned_start_time: string | null;
   planned_end_time: string | null;
   status: string;
+  completed_at: string | null;
   schedule_request_id: number | null;
   planner_time_block_id: number | null;
   notes: string | null;
@@ -2151,7 +2152,7 @@ export type ShoppingTrip = {
   updated_at: string | null;
 };
 
-export type NewShoppingTrip = Omit<ShoppingTrip, "id" | "created_at" | "updated_at">;
+export type NewShoppingTrip = Omit<ShoppingTrip, "id" | "created_at" | "updated_at" | "completed_at">;
 export type ShoppingTripUpdate = Partial<NewShoppingTrip>;
 
 export type MealPrepSession = {
