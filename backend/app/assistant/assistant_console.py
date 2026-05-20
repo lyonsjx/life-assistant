@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import timedelta
 from typing import Any
 
 from sqlmodel import Session, select
@@ -23,8 +23,10 @@ from ..models import (
     utc_now,
 )
 from .context_builder import build_context, deterministic_summary, suggested_prompt_response
-from .openai_client import ai_assistant_available, generate_ai_response
-from .proposal_schema import proposal_from_json
+from .command_registry import list_commands
+from .conversational import deterministic_conversational_proposal, proposal_payload_from_intent
+from .openai_client import ai_assistant_available, generate_ai_intent_response
+from .proposal_schema import human_preview_for_actions, parse_actions, proposal_from_json
 from .proposal_validator import validate_proposal
 from .safety import safe_json, scrub_secrets
 
@@ -127,6 +129,20 @@ def _deterministic_proposals(text: str, conversation_id: int, user_message_id: i
     return []
 
 
+def _recent_ai_response_exists(session: Session, conversation_id: int) -> bool:
+    latest = session.exec(
+        select(AssistantMessage)
+        .where(AssistantMessage.conversation_id == conversation_id, AssistantMessage.role == "assistant")
+        .order_by(AssistantMessage.created_at.desc())
+    ).first()
+    if latest is None or latest.structured_json is None:
+        return False
+    latest_created = latest.created_at if latest.created_at.tzinfo else latest.created_at.replace(tzinfo=utc_now().tzinfo)
+    if latest_created < utc_now() - timedelta(seconds=30):
+        return False
+    return '"mode": "ai_intent"' in latest.structured_json or '"mode":"ai_intent"' in latest.structured_json
+
+
 def _store_proposals(
     session: Session,
     *,
@@ -137,12 +153,13 @@ def _store_proposals(
 ) -> list[AssistantProposal]:
     stored: list[AssistantProposal] = []
     for payload in proposal_payloads:
-        proposal = proposal_from_json(
+        proposal_create = proposal_from_json(
+            payload,
             conversation_id=conversation_id,
             user_message_id=user_message_id,
             assistant_message_id=assistant_message_id,
-            payload=payload,
         )
+        proposal = AssistantProposal.model_validate(proposal_create)
         session.add(proposal)
         session.commit()
         session.refresh(proposal)
@@ -152,6 +169,37 @@ def _store_proposals(
         record_audit_log(session, actor="assistant", module="assistant", action="create_assistant_proposal", object_type="assistant_proposal", object_id=proposal.id, after=proposal.model_dump())
         stored.append(proposal)
     return stored
+
+
+def _proposal_payloads_from_ai_intent(session: Session, *, user_text: str, structured: dict[str, Any]) -> list[dict[str, Any]]:
+    intent = structured.get("intent") if isinstance(structured.get("intent"), dict) else None
+    if not intent:
+        return []
+    command_key = intent.get("command_key")
+    parameters = intent.get("parameters") if isinstance(intent.get("parameters"), dict) else {}
+    payload = proposal_payload_from_intent(session, command_key=command_key, parameters=parameters, user_text=user_text)
+    return [payload] if payload else []
+
+
+def patch_proposal_parameters(session: Session, proposal: AssistantProposal, parameters: dict[str, Any]) -> AssistantProposal:
+    actions = parse_actions(proposal.proposed_actions_json)
+    if not actions:
+        raise ValueError("Proposal has no editable actions.")
+    first = actions[0]
+    payload = first.get("input") if isinstance(first.get("input"), dict) else {}
+    payload.update(parameters)
+    first["input"] = payload
+    proposal.proposed_actions_json = safe_json(actions)
+    proposal.human_preview = human_preview_for_actions(actions, fallback=proposal.description or proposal.title)
+    proposal.validation_errors_json = None
+    proposal.updated_at = utc_now()
+    session.add(proposal)
+    session.commit()
+    session.refresh(proposal)
+    validate_proposal(session, proposal)
+    record_audit_log(session, actor="user", module="assistant", action="patch_assistant_proposal_parameters", object_type="assistant_proposal", object_id=proposal.id, after={"parameters": parameters})
+    session.refresh(proposal)
+    return proposal
 
 
 def handle_message(session: Session, conversation: AssistantConversation, message: AssistantMessageCreate) -> AssistantResponse:
@@ -166,10 +214,19 @@ def handle_message(session: Session, conversation: AssistantConversation, messag
     if use_ai and is_feature_enabled(session, "ai_assistant_enabled", default=False):
         if ai_assistant_available():
             try:
-                structured = generate_ai_response(user_text=message.content, context=context)
+                if _recent_ai_response_exists(session, conversation.id):
+                    assistant_text, context = suggested_prompt_response(session, message.content)
+                    structured = {"mode": "deterministic_fallback", "reason": "AI assistant calls are limited to once every 30 seconds per conversation."}
+                else:
+                    commands = [command.model_dump() for command in list_commands(session) if command.available]
+                    structured = generate_ai_intent_response(user_text=message.content, context=context, commands=commands)
+                    structured["mode"] = "ai_intent"
                 assistant_text = str(structured.get("summary") or deterministic_summary(context))
+                proposals_payload.extend(_proposal_payloads_from_ai_intent(session, user_text=message.content, structured=structured))
                 raw_proposals = structured.get("proposals") or []
                 proposals_payload = [item for item in raw_proposals if isinstance(item, dict)]
+                if not proposals_payload:
+                    proposals_payload.extend(_proposal_payloads_from_ai_intent(session, user_text=message.content, structured=structured))
             except Exception as exc:  # noqa: BLE001 - AI mode must gracefully fall back.
                 record_system_log(session, level="warning", module="assistant", message="AI assistant failed; using deterministic response", details={"error": str(exc)})
                 create_review_item(session, source_module="assistant", source_object_type="ai_assistant", source_object_id=0, title="Assistant AI response failed", description=str(exc), severity="warning", action_url="/assistant")
@@ -183,6 +240,10 @@ def handle_message(session: Session, conversation: AssistantConversation, messag
         structured = {"mode": "deterministic", "context_summary": scrub_secrets({"date": context.get("date"), "queues": context.get("queues")})}
 
     proposals_payload.extend(_deterministic_proposals(message.content, conversation.id, user_message.id))
+    if not proposals_payload:
+        deterministic_payload = deterministic_conversational_proposal(session, message.content)
+        if deterministic_payload:
+            proposals_payload.append(deterministic_payload)
     assistant_message = _save_message(
         session,
         conversation_id=conversation.id,

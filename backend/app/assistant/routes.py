@@ -17,6 +17,7 @@ from ..models import (
     AssistantConversationRead,
     AssistantMessageCreate,
     AssistantProposal,
+    AssistantProposalParameterPatch,
     AssistantProposalRead,
     AssistantResponse,
     CommandRegistryItemRead,
@@ -32,6 +33,7 @@ from .assistant_console import (
     delete_conversation,
     handle_message,
     list_conversations,
+    patch_proposal_parameters,
     proposals_for_status,
 )
 from .command_registry import list_commands, search_commands
@@ -152,6 +154,16 @@ def validate(proposal_id: int, session: Session = Depends(get_session)) -> Assis
     validate_proposal(session, proposal)
     session.refresh(proposal)
     return proposal
+
+
+@router.patch("/proposals/{proposal_id}/parameters", response_model=AssistantProposalRead)
+def patch_parameters(proposal_id: int, request: AssistantProposalParameterPatch, session: Session = Depends(get_session)) -> AssistantProposal:
+    require_assistant_console(session)
+    proposal = get_proposal_or_404(session, proposal_id)
+    try:
+        return patch_proposal_parameters(session, proposal, request.parameters)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.post("/proposals/{proposal_id}/approve", response_model=AssistantProposalRead)

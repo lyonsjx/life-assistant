@@ -58,6 +58,8 @@ ALLOWED_ACTION_TYPES = {
     "run_google_calendar_sync",
     "run_insights",
     "run_backup",
+    "open_route",
+    "reschedule_blocks_to_window",
 }
 
 

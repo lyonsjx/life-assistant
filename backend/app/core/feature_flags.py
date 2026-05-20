@@ -58,7 +58,7 @@ DEFAULT_FEATURE_FLAGS: list[FeatureFlagCreate] = [
     FeatureFlagCreate(key="system_insights_enabled", enabled=True, description="Enable system health insights."),
     FeatureFlagCreate(key="command_palette_enabled", enabled=True, description="Enable the local deterministic command palette."),
     FeatureFlagCreate(key="assistant_console_enabled", enabled=True, description="Enable the guarded Assistant Console."),
-    FeatureFlagCreate(key="ai_assistant_enabled", enabled=False, description="Enable optional OpenAI-backed assistant responses."),
+    FeatureFlagCreate(key="ai_assistant_enabled", enabled=True, description="Enable optional OpenAI-backed assistant responses."),
     FeatureFlagCreate(key="assistant_write_actions_enabled", enabled=False, description="Allow assistant proposals to be approved and applied."),
     FeatureFlagCreate(key="assistant_debug_mode_enabled", enabled=False, description="Show assistant context preview and extra debug details."),
     FeatureFlagCreate(key="pwa_enabled", enabled=True, description="Enable installable PWA metadata and app shell behavior."),

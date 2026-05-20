@@ -19,6 +19,14 @@ Return only JSON with:
 You may read the provided local context and suggest actions, but every write must be a proposal requiring approval.
 Never include secrets, tokens, credentials, raw env values, medical claims, financial advice, or arbitrary shell commands."""
 
+INTENT_PROMPT = """You are the guarded Life Assistant conversational command router.
+Return only JSON matching:
+{"summary": string, "intent": {"command_key": string|null, "parameters": object, "confidence": number}, "proposals": []}.
+Choose command_key only from the provided command list. Use null if none fits.
+Extract concrete parameters as JSON. Prefer ISO dates (YYYY-MM-DD), integer minutes, and broad time windows: morning, afternoon, evening, night, any.
+Never invent IDs. Use names from the user's words; the app will resolve names locally.
+Every write will become a proposal requiring user approval. Do not include secrets, tokens, credentials, raw env values, medical claims, financial advice, or shell commands."""
+
 
 def ai_assistant_available() -> bool:
     return openai_configured()
@@ -39,6 +47,18 @@ class SuggestedCleaningJob(BaseModel):
 class CleaningJobInventory(BaseModel):
     summary: str = Field(min_length=3, max_length=240)
     suggested_jobs: list[SuggestedCleaningJob] = Field(default_factory=list, max_length=20)
+
+
+class AssistantIntent(BaseModel):
+    command_key: str | None = Field(default=None, max_length=160)
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    confidence: float = Field(default=0, ge=0, le=1)
+
+
+class AssistantIntentResponse(BaseModel):
+    summary: str = Field(default="", max_length=4000)
+    intent: AssistantIntent | None = None
+    proposals: list[dict[str, Any]] = Field(default_factory=list)
 
 
 def generate_ai_response(*, user_text: str, context: dict[str, Any], model: str | None = None) -> dict[str, Any]:
@@ -67,6 +87,54 @@ def generate_ai_response(*, user_text: str, context: dict[str, Any], model: str 
     if not isinstance(parsed, dict):
         raise RuntimeError("OpenAI response was not a JSON object.")
     return scrub_secrets(parsed)
+
+
+def generate_ai_intent_response(*, user_text: str, context: dict[str, Any], commands: list[dict[str, Any]], model: str | None = None) -> dict[str, Any]:
+    if not ai_assistant_available():
+        raise RuntimeError("OPENAI_API_KEY is not configured.")
+
+    try:
+        openai_module = importlib.import_module("openai")
+    except ImportError as exc:  # pragma: no cover - depends on local optional package.
+        raise RuntimeError("The openai Python package is not installed.") from exc
+
+    client = openai_module.OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
+    model_name = model or os.environ.get("AI_ASSISTANT_MODEL") or "gpt-4.1-mini"
+    command_payload = [
+        {
+            "command_key": command.get("command_key"),
+            "title": command.get("title"),
+            "description": command.get("description"),
+            "category": command.get("category"),
+        }
+        for command in commands
+    ]
+    prompt = json.dumps(
+        {
+            "user_message": user_text,
+            "available_commands": command_payload,
+            "local_context": scrub_secrets(context),
+        },
+        default=str,
+    )
+    response = client.chat.completions.create(  # pragma: no cover - exercised only with optional API key.
+        model=model_name,
+        messages=[
+            {"role": "system", "content": INTENT_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        response_format={"type": "json_object"},
+    )
+    content = response.choices[0].message.content or "{}"
+    parsed = json.loads(content)
+    if not isinstance(parsed, dict):
+        raise RuntimeError("OpenAI response was not a JSON object.")
+    validated = AssistantIntentResponse.model_validate(parsed)
+    allowed = {str(command.get("command_key")) for command in commands}
+    if validated.intent and validated.intent.command_key and validated.intent.command_key not in allowed:
+        validated.intent.command_key = None
+        validated.intent.confidence = 0
+    return scrub_secrets(validated.model_dump())
 
 
 CLEANING_INVENTORY_PROMPT = """You are helping build a complete cleaning checklist for one room of a home.

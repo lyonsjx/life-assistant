@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from datetime import date, time
 import json
 
 from fastapi.testclient import TestClient
@@ -15,7 +16,22 @@ from app.housework.seed import seed_default_housework_data
 from app.insights.rules import seed_default_insight_rules
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
 from app.meals.seed import seed_default_meals_data
-from app.models import ActionItem, AssistantConversation, AssistantProposal, AuditLog, FeatureFlag, ReviewItem, SystemLog
+from app.assistant.name_resolver import resolve_named_reference
+from app.models import (
+    ActionItem,
+    AssistantConversation,
+    AssistantProposal,
+    AuditLog,
+    FeatureFlag,
+    FinancialAccount,
+    MealPlan,
+    Recipe,
+    ScheduleRequest,
+    SystemLog,
+    ReviewItem,
+    TimeBlock,
+    TransactionCategory,
+)
 from app.scheduling.seed import seed_default_scheduling_data
 
 
@@ -193,3 +209,118 @@ def test_history_delete_works(client: TestClient) -> None:
 
     assert deleted.status_code == 204
     assert client.get(f"/assistant/conversations/{created.json()['id']}").status_code == 404
+
+
+def test_name_resolver_handles_supported_reference_kinds(session: Session) -> None:
+    account = FinancialAccount(name="Resolver Infinite Visa", account_type="credit", institution="TD", currency="CAD")
+    category = TransactionCategory(name="Resolver Groceries", category_type="expense")
+    recipe = Recipe(title="Resolver Black Bean Chili", servings=4)
+    meal_plan = MealPlan(week_start_date=date(2026, 5, 18), name="Resolver Protein Week", status="active")
+    request = ScheduleRequest(title="Resolver deep work block", requested_category="work", estimated_minutes=60)
+    block = TimeBlock(title="Resolver morning gym", category="fitness", date=date(2026, 5, 20), start_time=time(8, 0), end_time=time(9, 0), estimated_minutes=60)
+    action = ActionItem(title="Resolver renew library card", source_module="core")
+    session.add(account)
+    session.add(category)
+    session.add(recipe)
+    session.add(meal_plan)
+    session.add(request)
+    session.add(block)
+    session.add(action)
+    session.commit()
+
+    assert resolve_named_reference(session, "financial_account", "resolver infinite").id == account.id
+    assert resolve_named_reference(session, "transaction_category", "resolver grocery").id == category.id
+    assert resolve_named_reference(session, "recipe", "resolver black bean").id == recipe.id
+    assert resolve_named_reference(session, "meal_plan", "resolver protein").id == meal_plan.id
+    assert resolve_named_reference(session, "schedule_request", "resolver deep work").id == request.id
+    assert resolve_named_reference(session, "time_block", "resolver morning gym").id == block.id
+    assert resolve_named_reference(session, "action_item", "resolver library").id == action.id
+
+
+def test_ai_intent_creates_schedule_proposal_with_human_preview(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    def fake_intent(**kwargs):
+        return {
+            "summary": "I can turn that into a planner request.",
+            "intent": {
+                "command_key": "planner.find_slot_for",
+                "parameters": {
+                    "title": "Call",
+                    "estimated_minutes": 30,
+                    "earliest_date": "2026-05-20",
+                    "latest_date": "2026-05-27",
+                    "preferred_window": "morning",
+                },
+                "confidence": 0.9,
+            },
+            "proposals": [],
+        }
+
+    monkeypatch.setattr("app.assistant.assistant_console.generate_ai_intent_response", fake_intent)
+    created = client.post("/assistant/conversations", json={"title": "Planner"})
+
+    response = client.post(f"/assistant/conversations/{created.json()['id']}/messages", json={"content": "Find me 30 minutes for a call this week", "mode": "ai"})
+
+    assert response.status_code == 200
+    proposal = response.json()["proposals"][0]
+    assert proposal["human_preview"]
+    assert proposal["proposal_type"] == "create_schedule_request"
+    assert "Call" in proposal["human_preview"]
+
+
+def test_assistant_proposal_parameter_patch_updates_payload(client: TestClient, session: Session) -> None:
+    proposal = create_proposal(
+        session,
+        [
+            {
+                "action_type": "create_schedule_request",
+                "input": {"title": "Call", "estimated_minutes": 30, "requested_category": "work"},
+            }
+        ],
+    )
+
+    response = client.patch(f"/assistant/proposals/{proposal.id}/parameters", json={"parameters": {"estimated_minutes": 45, "requested_category": "admin"}})
+
+    assert response.status_code == 200
+    actions = json.loads(response.json()["proposed_actions_json"])
+    assert actions[0]["input"]["estimated_minutes"] == 45
+    assert actions[0]["input"]["requested_category"] == "admin"
+    assert "45" in response.json()["human_preview"]
+
+
+def test_new_conversational_commands_happy_and_missing_paths(client: TestClient, session: Session) -> None:
+    account = FinancialAccount(name="Amex Cobalt", account_type="credit", institution="American Express")
+    meal_plan = MealPlan(week_start_date=date(2026, 5, 18), name="Favorites Week", status="active")
+    block = TimeBlock(title="Gym workout", category="fitness", date=date(2026, 5, 20), start_time=time(15, 0), end_time=time(16, 0), estimated_minutes=60)
+    session.add(account)
+    session.add(meal_plan)
+    session.add(block)
+    session.commit()
+
+    missing = client.post("/assistant/commands/planner.find_slot_for/run", json={"parameters": {}})
+    assert missing.status_code == 200
+    assert missing.json()["status"] == "failed"
+
+    slot = client.post(
+        "/assistant/commands/planner.find_slot_for/run",
+        json={"parameters": {"title": "Call", "estimated_minutes": 30, "earliest_date": "2026-05-20", "latest_date": "2026-05-21", "preferred_window": "morning"}},
+    )
+    assert slot.status_code == 200
+    assert slot.json()["status"] == "completed"
+    assert "found" in slot.json()["result_json"]
+
+    move = client.post(
+        "/assistant/commands/planner.move_blocks_to_window/run",
+        json={"confirmed": True, "parameters": {"time_block_ids": [block.id], "target_window": "morning"}},
+    )
+    assert move.status_code == 200
+    assert move.json()["status"] == "completed"
+
+    meals = client.post("/assistant/commands/meals.plan_by_name/run", json={"confirmed": True, "parameters": {"meal_plan": "favorites"}})
+    assert meals.status_code == 200
+    assert meals.json()["result_json"]["meal_plan_id"] == meal_plan.id
+
+    finance = client.post("/assistant/commands/finance.review_summary_for_account/run", json={"parameters": {"account": "cobalt"}})
+    assert finance.status_code == 200
+    assert finance.json()["result_json"]["account_id"] == account.id

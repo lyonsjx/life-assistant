@@ -988,6 +988,7 @@ class AssistantProposalBase(SQLModel):
     assistant_message_id: int | None = Field(default=None, foreign_key="assistantmessage.id", index=True)
     title: str = Field(min_length=1, max_length=220)
     description: str | None = Field(default=None, max_length=4000)
+    human_preview: str | None = Field(default=None, max_length=400)
     proposal_type: str = Field(default="other", max_length=80, index=True)
     status: str = Field(default="proposed", max_length=40, index=True)
     proposed_actions_json: str = Field(default="[]")
@@ -1014,6 +1015,10 @@ class AssistantProposalRead(AssistantProposalBase):
     updated_at: datetime | None
     approved_at: datetime | None
     applied_at: datetime | None
+
+
+class AssistantProposalParameterPatch(SQLModel):
+    parameters: dict = Field(default_factory=dict)
 
 
 class AssistantActionLogBase(SQLModel):
