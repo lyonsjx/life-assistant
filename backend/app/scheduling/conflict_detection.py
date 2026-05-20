@@ -281,6 +281,8 @@ def detect_schedule_conflicts(
                     related_schedule_request_id=request.id,
                 )
             )
+        if request.recurrence_rule:
+            continue
         if ensure_aware(request.created_at) < stale_cutoff:
             candidates.append(
                 ScheduleConflictCreate(

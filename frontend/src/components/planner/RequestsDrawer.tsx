@@ -4,6 +4,7 @@ import { DataCardList, DataToolbar } from "../data";
 import { Button, StatusBadge } from "../ui";
 import type { ScheduleRequest } from "../../types";
 import { formatDate } from "./plannerUtils";
+import { recurrenceSummary } from "./ScheduleRequestDrawer";
 
 export function RequestsDrawer({
   requests,
@@ -72,14 +73,17 @@ export function RequestsDrawer({
         <DataCardList
           emptyTitle="No schedule requests match these filters."
           emptyDescription="Create a request, clear the status filter, or let Today run without adding anything new."
-          rows={filtered.map((request) => ({
-            id: request.id,
-            title: request.title,
-            subtitle: `${request.requested_category} · ${request.estimated_minutes} min · ${request.priority}`,
-            meta: `${formatDate(request.earliest_date)} to ${formatDate(request.latest_date)}${request.preferred_time_of_day ? ` · prefers ${request.preferred_time_of_day}` : ""}`,
-            description: request.notes ?? request.description,
-            badges: <StatusBadge status={request.status} />,
-          }))}
+          rows={filtered.map((request) => {
+            const repeat = recurrenceSummary(request.recurrence_rule);
+            return {
+              id: request.id,
+              title: request.title,
+              subtitle: `${request.requested_category} · ${request.estimated_minutes} min · ${request.priority}`,
+              meta: `${repeat ? `${repeat} · ` : ""}${formatDate(request.earliest_date)} to ${request.latest_date ? formatDate(request.latest_date) : "ongoing"}${request.preferred_time_of_day ? ` · prefers ${request.preferred_time_of_day}` : ""}`,
+              description: request.notes ?? request.description,
+              badges: <StatusBadge status={request.status} />,
+            };
+          })}
         />
       </div>
     </aside>

@@ -86,6 +86,9 @@ function initialRequestForm(date = formatDateKey(), time = "09:00"): ScheduleReq
     latest_date: date,
     preferred_days: "",
     preferred_time_of_day: time,
+    repeat_mode: "none",
+    repeat_weekly_days: "",
+    repeat_month_day: String(Math.max(1, Number(date.slice(-2)) || 1)),
     notes: "",
   };
 }

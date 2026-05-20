@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, time, timedelta
 
 from sqlmodel import Session, select
@@ -24,6 +25,103 @@ BROAD_WINDOWS = {
     "night": (time(21, 0), time(23, 0)),
 }
 GENERATED_FLEX_BUFFER_MINUTES = 15
+WEEKDAY_RRULE_CODES = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
+
+
+@dataclass(frozen=True)
+class RecurrenceSpec:
+    """Supported RRULE subset: FREQ=DAILY, FREQ=WEEKLY;BYDAY=MO,WE,FR, or FREQ=MONTHLY;BYMONTHDAY=15."""
+
+    freq: str
+    byday: set[int] | None = None
+    bymonthday: int | None = None
+
+
+def parse_recurrence_rule(value: str | None, *, anchor_date: date | None = None, preferred_days: str | None = None) -> RecurrenceSpec | None:
+    if not value:
+        return None
+    cleaned = value.strip()
+    if not cleaned or cleaned.lower() == "none":
+        return None
+
+    lower = cleaned.lower()
+    preferred = parse_preferred_days(preferred_days)
+    anchor_weekday = anchor_date.weekday() if anchor_date else None
+    if lower == "daily":
+        return RecurrenceSpec(freq="DAILY")
+    if lower == "weekdays":
+        return RecurrenceSpec(freq="WEEKLY", byday={0, 1, 2, 3, 4})
+    if lower == "weekly":
+        return RecurrenceSpec(freq="WEEKLY", byday=preferred or ({anchor_weekday} if anchor_weekday is not None else None))
+    if lower == "monthly":
+        return RecurrenceSpec(freq="MONTHLY", bymonthday=anchor_date.day if anchor_date else None)
+
+    parts: dict[str, str] = {}
+    for part in cleaned.split(";"):
+        if "=" not in part:
+            continue
+        key, raw = part.split("=", 1)
+        parts[key.strip().upper()] = raw.strip().upper()
+
+    freq = parts.get("FREQ")
+    if freq == "DAILY":
+        return RecurrenceSpec(freq="DAILY")
+    if freq == "WEEKLY":
+        byday_value = parts.get("BYDAY")
+        days: set[int] | None = None
+        if byday_value:
+            parsed_days = {WEEKDAY_RRULE_CODES.index(code.strip()) for code in byday_value.split(",") if code.strip() in WEEKDAY_RRULE_CODES}
+            days = parsed_days or None
+        return RecurrenceSpec(freq="WEEKLY", byday=days or preferred or ({anchor_weekday} if anchor_weekday is not None else None))
+    if freq == "MONTHLY":
+        bymonthday = parts.get("BYMONTHDAY")
+        try:
+            day = int(bymonthday) if bymonthday else (anchor_date.day if anchor_date else 1)
+        except ValueError:
+            return None
+        if 1 <= day <= 31:
+            return RecurrenceSpec(freq="MONTHLY", bymonthday=day)
+    return None
+
+
+def recurrence_summary(value: str | None) -> str | None:
+    spec = parse_recurrence_rule(value)
+    if spec is None:
+        return None
+    if spec.freq == "DAILY":
+        return "Repeats daily"
+    if spec.freq == "WEEKLY":
+        days = spec.byday or set(range(7))
+        labels = ", ".join(WEEKDAY_RRULE_CODES[day].title() for day in sorted(days))
+        return f"Repeats weekly on {labels}"
+    if spec.freq == "MONTHLY":
+        return f"Repeats monthly on day {spec.bymonthday}"
+    return "Repeats"
+
+
+def recurring_dates_for_request(request: ScheduleRequest, start_date: date, end_date: date) -> list[date]:
+    spec = parse_recurrence_rule(request.recurrence_rule, anchor_date=request.earliest_date or start_date, preferred_days=request.preferred_days)
+    if spec is None:
+        return []
+    first = max(start_date, request.earliest_date or start_date)
+    last = min(end_date, request.latest_date or end_date) if request.latest_date else end_date
+    if first > last:
+        return []
+
+    dates = [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
+    if spec.freq == "DAILY":
+        return dates
+    if spec.freq == "WEEKLY":
+        days = spec.byday or ({(request.earliest_date or start_date).weekday()})
+        return [target_date for target_date in dates if target_date.weekday() in days]
+    if spec.freq == "MONTHLY":
+        day = spec.bymonthday or (request.earliest_date or start_date).day
+        return [target_date for target_date in dates if target_date.day == day]
+    return []
+
+
+def is_recurring_request(request: ScheduleRequest) -> bool:
+    return parse_recurrence_rule(request.recurrence_rule, anchor_date=request.earliest_date, preferred_days=request.preferred_days) is not None
 
 
 def parse_preferred_days(value: str | None) -> set[int] | None:
@@ -132,7 +230,7 @@ def find_slot_in_window(session: Session, request: ScheduleRequest, target_date:
     return None
 
 
-def schedule_request_if_possible(session: Session, request: ScheduleRequest, *, start_date: date, end_date: date) -> TimeBlock | None:
+def find_slot_for_request(session: Session, request: ScheduleRequest, *, start_date: date, end_date: date) -> tuple[date, time, time] | None:
     for target_date in candidate_dates_for_request(request, start_date, end_date):
         if not can_fit_category_load(session, request.requested_category, target_date, request.estimated_minutes):
             continue
@@ -140,8 +238,49 @@ def schedule_request_if_possible(session: Session, request: ScheduleRequest, *, 
             slot = find_slot_in_window(session, request, target_date, window_start, window_end)
             if slot is None:
                 continue
-            return convert_request_to_time_block(session, request, target_date=target_date, start_time=slot[0], end_time=slot[1])
+            return target_date, slot[0], slot[1]
     return None
+
+
+def schedule_request_if_possible(session: Session, request: ScheduleRequest, *, start_date: date, end_date: date) -> TimeBlock | None:
+    slot = find_slot_for_request(session, request, start_date=start_date, end_date=end_date)
+    if slot is None:
+        return None
+    target_date, start_time, end_time = slot
+    return convert_request_to_time_block(session, request, target_date=target_date, start_time=start_time, end_time=end_time)
+
+
+def existing_recurring_instance(session: Session, request: ScheduleRequest, target_date: date) -> TimeBlock | None:
+    if request.id is None:
+        return None
+    return session.exec(
+        select(TimeBlock)
+        .where(
+            TimeBlock.source_schedule_request_id == request.id,
+            TimeBlock.date == target_date,
+        )
+        .order_by(TimeBlock.created_at.desc())
+    ).first()
+
+
+def schedule_recurring_request_instances(session: Session, request: ScheduleRequest, *, start_date: date, end_date: date) -> tuple[list[TimeBlock], list[date]]:
+    horizon_end = end_date + timedelta(days=7)
+    if request.latest_date is not None:
+        horizon_end = min(horizon_end, request.latest_date)
+    blocks: list[TimeBlock] = []
+    missed_dates: list[date] = []
+
+    for target_date in recurring_dates_for_request(request, start_date, horizon_end):
+        if existing_recurring_instance(session, request, target_date) is not None:
+            continue
+        slot = find_slot_for_request(session, request, start_date=target_date, end_date=target_date)
+        if slot is None:
+            if target_date <= end_date:
+                missed_dates.append(target_date)
+            continue
+        _, start_time, end_time = slot
+        blocks.append(convert_request_to_time_block(session, request, target_date=target_date, start_time=start_time, end_time=end_time))
+    return blocks, missed_dates
 
 
 def create_unscheduled_conflict(session: Session, request: ScheduleRequest, *, reason: str | None = None) -> ScheduleConflict:
@@ -215,6 +354,20 @@ def process_pending_requests(
 
     for request in pending_requests(session, start_date=start_date, end_date=end_date):
         try:
+            if is_recurring_request(request):
+                blocks, missed_dates = schedule_recurring_request_instances(session, request, start_date=start_date, end_date=end_date)
+                if blocks:
+                    session.refresh(request)
+                    scheduled.append(request)
+                if missed_dates and not blocks:
+                    conflicts.append(
+                        create_unscheduled_conflict(
+                            session,
+                            request,
+                            reason=f"No valid open slot was found for the next recurring occurrence on {missed_dates[0].isoformat()}.",
+                        )
+                    )
+                continue
             block = schedule_request_if_possible(session, request, start_date=start_date, end_date=end_date)
         except ValueError as exc:
             conflicts.append(create_unscheduled_conflict(session, request, reason=str(exc)))

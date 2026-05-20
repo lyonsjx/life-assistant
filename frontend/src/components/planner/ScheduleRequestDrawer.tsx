@@ -15,10 +15,68 @@ export type ScheduleRequestForm = {
   latest_date: string;
   preferred_days: string;
   preferred_time_of_day: string;
+  repeat_mode: string;
+  repeat_weekly_days: string;
+  repeat_month_day: string;
   notes: string;
 };
 
+const WEEKDAY_OPTIONS = [
+  { code: "MO", label: "Mon" },
+  { code: "TU", label: "Tue" },
+  { code: "WE", label: "Wed" },
+  { code: "TH", label: "Thu" },
+  { code: "FR", label: "Fri" },
+  { code: "SA", label: "Sat" },
+  { code: "SU", label: "Sun" },
+];
+
+export function buildRecurrenceRule(form: ScheduleRequestForm): string | null {
+  if (form.repeat_mode === "daily") return "FREQ=DAILY";
+  if (form.repeat_mode === "weekdays") return "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR";
+  if (form.repeat_mode === "weekly") {
+    const days = form.repeat_weekly_days
+      .split(",")
+      .map((day) => day.trim().toUpperCase())
+      .filter((day) => WEEKDAY_OPTIONS.some((option) => option.code === day));
+    return days.length ? `FREQ=WEEKLY;BYDAY=${days.join(",")}` : null;
+  }
+  if (form.repeat_mode === "monthly") {
+    const day = Math.max(1, Math.min(31, Number(form.repeat_month_day) || 1));
+    return `FREQ=MONTHLY;BYMONTHDAY=${day}`;
+  }
+  return null;
+}
+
+export function recurrenceSummary(rule: string | null | undefined): string | null {
+  if (!rule) return null;
+  const normalized = rule.trim().toUpperCase();
+  if (normalized === "DAILY" || normalized === "FREQ=DAILY") return "Repeats daily";
+  if (normalized === "WEEKDAYS" || normalized === "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR") return "Repeats weekdays";
+  if (normalized === "WEEKLY") return "Repeats weekly";
+  if (normalized.startsWith("FREQ=WEEKLY")) {
+    const days = normalized
+      .split(";")
+      .find((part) => part.startsWith("BYDAY="))
+      ?.replace("BYDAY=", "")
+      .split(",")
+      .map((code) => WEEKDAY_OPTIONS.find((option) => option.code === code)?.label)
+      .filter(Boolean)
+      .join(", ");
+    return days ? `Repeats ${days}` : "Repeats weekly";
+  }
+  if (normalized.startsWith("FREQ=MONTHLY")) {
+    const day = normalized
+      .split(";")
+      .find((part) => part.startsWith("BYMONTHDAY="))
+      ?.replace("BYMONTHDAY=", "");
+    return day ? `Repeats monthly on day ${day}` : "Repeats monthly";
+  }
+  return "Repeats";
+}
+
 export function buildScheduleRequestPayload(form: ScheduleRequestForm): NewScheduleRequest {
+  const recurrence_rule = buildRecurrenceRule(form);
   return {
     title: form.title.trim(),
     description: form.notes.trim() || null,
@@ -30,12 +88,12 @@ export function buildScheduleRequestPayload(form: ScheduleRequestForm): NewSched
     priority: form.priority,
     rigidity: form.rigidity,
     earliest_date: form.earliest_date || null,
-    latest_date: form.latest_date || form.earliest_date || null,
+    latest_date: recurrence_rule ? (form.latest_date && form.latest_date !== form.earliest_date ? form.latest_date : null) : form.latest_date || form.earliest_date || null,
     preferred_days: form.preferred_days.trim() || null,
     preferred_time_of_day: form.preferred_time_of_day || null,
     avoid_before_time: null,
     avoid_after_time: null,
-    recurrence_rule: null,
+    recurrence_rule,
     status: "pending",
     notes: form.notes.trim() || null,
   };
@@ -109,6 +167,61 @@ export function ScheduleRequestDrawer({
               <input id="planner-request-time" className={inputClass} type="time" value={form.preferred_time_of_day} onChange={(event) => onChange({ ...form, preferred_time_of_day: event.target.value })} />
             </FormField>
           </div>
+          <FormField id="planner-request-repeat" label="Repeats" helperText="Use this for routines like gym days or weekly admin blocks. The Planner places only the current and next planning window.">
+            <select
+              id="planner-request-repeat"
+              aria-describedby={fieldDescribedBy("planner-request-repeat", "Use this for routines like gym days or weekly admin blocks. The Planner places only the current and next planning window.")}
+              className={inputClass}
+              value={form.repeat_mode}
+              onChange={(event) => onChange({ ...form, repeat_mode: event.target.value })}
+            >
+              <option value="none">Does not repeat</option>
+              <option value="daily">Daily</option>
+              <option value="weekdays">Weekdays</option>
+              <option value="weekly">Weekly on specific days</option>
+              <option value="monthly">Monthly on date</option>
+            </select>
+          </FormField>
+          {form.repeat_mode === "weekly" ? (
+            <fieldset className="rounded-lg border border-stone-200 p-3">
+              <legend className="px-1 text-sm font-semibold text-slate-800">Repeat days</legend>
+              <p className="mb-3 text-xs text-stone-500">Choose the weekdays this request should appear.</p>
+              <div className="flex flex-wrap gap-2">
+                {WEEKDAY_OPTIONS.map((day) => {
+                  const selected = form.repeat_weekly_days.split(",").includes(day.code);
+                  return (
+                    <label key={day.code} className={`inline-flex min-h-10 items-center gap-2 rounded-md border px-3 py-2 text-sm font-medium ${selected ? "border-cyan-700 bg-cyan-50 text-cyan-900" : "border-stone-300 text-stone-700"}`}>
+                      <input
+                        className="h-4 w-4"
+                        type="checkbox"
+                        checked={selected}
+                        onChange={(event) => {
+                          const current = new Set(form.repeat_weekly_days.split(",").filter(Boolean));
+                          if (event.target.checked) current.add(day.code);
+                          else current.delete(day.code);
+                          onChange({ ...form, repeat_weekly_days: WEEKDAY_OPTIONS.map((option) => option.code).filter((code) => current.has(code)).join(",") });
+                        }}
+                      />
+                      {day.label}
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+          ) : null}
+          {form.repeat_mode === "monthly" ? (
+            <FormField id="planner-request-repeat-month-day" label="Monthly date" helperText="The calendar day this request should repeat on.">
+              <input
+                id="planner-request-repeat-month-day"
+                className={inputClass}
+                type="number"
+                min={1}
+                max={31}
+                value={form.repeat_month_day}
+                onChange={(event) => onChange({ ...form, repeat_month_day: event.target.value })}
+              />
+            </FormField>
+          ) : null}
           <FormField id="planner-request-notes" label="Notes" optional>
             <textarea id="planner-request-notes" className={`${inputClass} min-h-24`} value={form.notes} onChange={(event) => onChange({ ...form, notes: event.target.value })} />
           </FormField>

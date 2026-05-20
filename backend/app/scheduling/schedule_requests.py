@@ -179,8 +179,11 @@ def convert_request_to_time_block(
     session.commit()
     session.refresh(block)
 
-    request.status = "scheduled"
-    request.generated_time_block_id = block.id
+    if request.recurrence_rule:
+        request.generated_time_block_id = request.generated_time_block_id or block.id
+    else:
+        request.status = "scheduled"
+        request.generated_time_block_id = block.id
     request.updated_at = utc_now()
     session.add(request)
     session.commit()

@@ -12,7 +12,7 @@ from app.main import generate_week_schedule
 from app.scheduling.conflict_detection import detect_schedule_conflicts, resolve_conflict
 from app.scheduling import planner_engine
 from app.scheduling.planner_engine import process_pending_requests
-from app.scheduling.schedule_requests import convert_request_to_time_block, create_finance_review_request, create_schedule_request
+from app.scheduling.schedule_requests import cancel_schedule_request, convert_request_to_time_block, create_finance_review_request, create_schedule_request
 from app.scheduling.seed import seed_default_scheduling_data
 
 
@@ -344,3 +344,111 @@ def test_module_hook_creates_valid_schedule_request(session: Session) -> None:
     assert request.source_module == "finance"
     assert request.requested_category == "finance"
     assert request.status == "pending"
+
+
+def test_weekly_recurring_request_generates_two_planning_weeks(session: Session) -> None:
+    request = create_schedule_request(
+        session,
+        ScheduleRequestCreate(
+            title="Gym session",
+            source_module="fitness",
+            requested_category="coding",
+            estimated_minutes=45,
+            earliest_date=date(2026, 5, 11),
+            latest_date=None,
+            preferred_time_of_day="morning",
+            recurrence_rule="FREQ=WEEKLY;BYDAY=MO,WE,FR",
+        ),
+    )
+
+    process_pending_requests(session, start_date=date(2026, 5, 11), end_date=date(2026, 5, 17))
+
+    session.refresh(request)
+    blocks = list(session.exec(select(TimeBlock).where(TimeBlock.source_schedule_request_id == request.id).order_by(TimeBlock.date)).all())
+    assert request.status == "pending"
+    assert [block.date for block in blocks] == [
+        date(2026, 5, 11),
+        date(2026, 5, 13),
+        date(2026, 5, 15),
+        date(2026, 5, 18),
+        date(2026, 5, 20),
+        date(2026, 5, 22),
+    ]
+    assert all(block.recurrence == "FREQ=WEEKLY;BYDAY=MO,WE,FR" for block in blocks)
+
+
+def test_skipping_one_recurring_instance_does_not_break_future_recurrence(session: Session) -> None:
+    request = create_schedule_request(
+        session,
+        ScheduleRequestCreate(
+            title="Mobility work",
+            source_module="fitness",
+            requested_category="coding",
+            estimated_minutes=30,
+            earliest_date=date(2026, 5, 11),
+            recurrence_rule="FREQ=WEEKLY;BYDAY=MO,WE,FR",
+        ),
+    )
+    process_pending_requests(session, start_date=date(2026, 5, 11), end_date=date(2026, 5, 17))
+    skipped = session.exec(select(TimeBlock).where(TimeBlock.source_schedule_request_id == request.id, TimeBlock.date == date(2026, 5, 13))).one()
+    skipped.status = "skipped"
+    session.add(skipped)
+    session.commit()
+
+    process_pending_requests(session, start_date=date(2026, 5, 18), end_date=date(2026, 5, 24))
+
+    session.refresh(skipped)
+    blocks = list(session.exec(select(TimeBlock).where(TimeBlock.source_schedule_request_id == request.id).order_by(TimeBlock.date)).all())
+    assert skipped.status == "skipped"
+    assert [block.date for block in blocks].count(date(2026, 5, 13)) == 1
+    assert date(2026, 5, 25) in {block.date for block in blocks}
+    assert date(2026, 5, 27) in {block.date for block in blocks}
+    assert date(2026, 5, 29) in {block.date for block in blocks}
+
+
+def test_cancelling_recurring_parent_stops_future_placements(session: Session) -> None:
+    request = create_schedule_request(
+        session,
+        ScheduleRequestCreate(
+            title="Standing planning block",
+            source_module="planner",
+            requested_category="coding",
+            estimated_minutes=30,
+            earliest_date=date(2026, 5, 11),
+            recurrence_rule="FREQ=WEEKLY;BYDAY=MO",
+        ),
+    )
+    process_pending_requests(session, start_date=date(2026, 5, 11), end_date=date(2026, 5, 17))
+    before_count = len(session.exec(select(TimeBlock).where(TimeBlock.source_schedule_request_id == request.id)).all())
+
+    cancel_schedule_request(session, request)
+    process_pending_requests(session, start_date=date(2026, 5, 18), end_date=date(2026, 5, 24))
+
+    after_count = len(session.exec(select(TimeBlock).where(TimeBlock.source_schedule_request_id == request.id)).all())
+    assert after_count == before_count
+
+
+def test_completed_recurring_instances_stay_in_history(session: Session) -> None:
+    request = create_schedule_request(
+        session,
+        ScheduleRequestCreate(
+            title="Review notes",
+            source_module="planner",
+            requested_category="coding",
+            estimated_minutes=30,
+            earliest_date=date(2026, 5, 11),
+            recurrence_rule="FREQ=DAILY",
+        ),
+    )
+    process_pending_requests(session, start_date=date(2026, 5, 11), end_date=date(2026, 5, 11))
+    completed = session.exec(select(TimeBlock).where(TimeBlock.source_schedule_request_id == request.id, TimeBlock.date == date(2026, 5, 11))).one()
+    completed.status = "completed"
+    session.add(completed)
+    session.commit()
+
+    process_pending_requests(session, start_date=date(2026, 5, 11), end_date=date(2026, 5, 17))
+
+    session.refresh(completed)
+    blocks = list(session.exec(select(TimeBlock).where(TimeBlock.source_schedule_request_id == request.id).order_by(TimeBlock.date)).all())
+    assert completed.status == "completed"
+    assert [block.date for block in blocks].count(date(2026, 5, 11)) == 1
