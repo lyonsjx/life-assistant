@@ -81,6 +81,36 @@ May 14 continuation validation:
 - Reduced Today-page clutter by consolidating due/overdue/snoozed reminder cards into one Reminders section.
 - Renamed Today's always-visible `System Check` to `System Signals` and collapsed it by default unless there are failed imports/syncs or open critical system alerts.
 
+## Mobile Audit 2026-05
+
+Audit setup:
+- Viewport: 375 × 800, mobile Chromium.
+- Environment: disposable smoke backend plus local Vite frontend.
+- Demo data: seeded through the guarded demo-data endpoint.
+- Flows walked: Today load, Today section expansion, Planner Day/Agenda views, Planner drag attempt, Schedule Request drawer, Finance Imports, Meals Grocery List, Fitness dashboard, and Settings → Security.
+
+Findings:
+- Today loaded without horizontal overflow, but several primary actions were still 40px tall on mobile.
+- Planner Day/Agenda loaded and a visible TimeBlock drag completed or reverted without crashing. The toolbar icon buttons were only 40px wide, and agenda day headers could drift a few pixels past the visual viewport.
+- The Schedule Request drawer was usable, but Save/Cancel lived at the bottom of a long form and could be hidden by scrolling or the mobile keyboard.
+- Finance Imports rendered the full upload/review/settings flow, but the import-rule amount fields were cramped side-by-side on mobile and contributed to horizontal scroll pressure.
+- Meals Grocery List was usable and did not overflow, but its action buttons inherited the same 40px mobile touch-target issue.
+- Fitness dashboard rendered cleanly, but the seeded demo state had no planned workout, so the "start workout" path could not be exercised in this pass.
+- Security settings rendered cleanly, with the same 40px action-button issue before the fix.
+- Finance import row review could not be exercised because the demo seed does not create rows needing review. The route and collapsed row-review surfaces still rendered without crashing.
+
+Fixed in this phase:
+- Added mobile touch-target guardrails so buttons, summary rows, selects, textareas, and non-checkbox inputs are at least 44px high; icon buttons also get a 44px minimum width.
+- Anchored the mobile bottom nav and command button to the visual mobile viewport so fixed controls do not create horizontal scroll.
+- Changed Finance budget/import-rule paired numeric fields to stack on phone-sized screens.
+- Wrapped FullCalendar list/agenda day headers on mobile so date text stays inside the viewport.
+- Made the Planner Schedule Request drawer footer sticky so Create Request and Cancel stay reachable while editing the form.
+
+Remaining mobile follow-ups:
+- Add seeded finance import review rows so the mobile row-review drawer can be tested end-to-end.
+- Add a seeded planned workout so the mobile "start workout" path can be verified instead of only the dashboard.
+- Planner mobile toolbar is functional, but it is still visually dense; a later pass should move secondary actions behind the existing more menu.
+
 ## Cross-App Findings
 
 ### Critical UX Problems

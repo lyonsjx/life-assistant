@@ -68,50 +68,52 @@ export function ScheduleRequestDrawer({
         </button>
       </div>
 
-      <form onSubmit={onSubmit} className="mt-5 grid gap-4">
-        <FormField id="planner-request-title" label="Title" required helperText="Name the block the Planner should find time for.">
-          <input id="planner-request-title" className={inputClass} value={form.title} onChange={(event) => onChange({ ...form, title: event.target.value })} required />
-        </FormField>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <FormField id="planner-request-category" label="Category" helperText="Used for calendar color, load limits, and review summaries.">
-            <input id="planner-request-category" className={inputClass} value={form.requested_category} onChange={(event) => onChange({ ...form, requested_category: event.target.value })} />
+      <form onSubmit={onSubmit} className="mt-5 grid min-h-[calc(100vh-9rem)] gap-4">
+        <div className="grid gap-4 pb-3">
+          <FormField id="planner-request-title" label="Title" required helperText="Name the block the Planner should find time for.">
+            <input id="planner-request-title" className={inputClass} value={form.title} onChange={(event) => onChange({ ...form, title: event.target.value })} required />
           </FormField>
-          <FormField id="planner-request-minutes" label="Estimated minutes" helperText="How long this usually takes. The Planner uses this to find a slot.">
-            <input id="planner-request-minutes" aria-describedby={fieldDescribedBy("planner-request-minutes", "How long this usually takes. The Planner uses this to find a slot.")} className={inputClass} type="number" min={5} step={5} value={form.estimated_minutes} onChange={(event) => onChange({ ...form, estimated_minutes: event.target.value })} />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField id="planner-request-category" label="Category" helperText="Used for calendar color, load limits, and review summaries.">
+              <input id="planner-request-category" className={inputClass} value={form.requested_category} onChange={(event) => onChange({ ...form, requested_category: event.target.value })} />
+            </FormField>
+            <FormField id="planner-request-minutes" label="Estimated minutes" helperText="How long this usually takes. The Planner uses this to find a slot.">
+              <input id="planner-request-minutes" aria-describedby={fieldDescribedBy("planner-request-minutes", "How long this usually takes. The Planner uses this to find a slot.")} className={inputClass} type="number" min={5} step={5} value={form.estimated_minutes} onChange={(event) => onChange({ ...form, estimated_minutes: event.target.value })} />
+            </FormField>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField id="planner-request-priority" label="Priority" helperText="Higher priority requests are scheduled first.">
+              <select id="planner-request-priority" aria-describedby={fieldDescribedBy("planner-request-priority", "Higher priority requests are scheduled first.")} className={inputClass} value={form.priority} onChange={(event) => onChange({ ...form, priority: event.target.value })}>
+                {["low", "medium", "high", "critical"].map((priority) => <option key={priority} value={priority}>{priority}</option>)}
+              </select>
+            </FormField>
+            <FormField id="planner-request-rigidity" label="Rigidity" helperText="Fixed items should not move. Flexible items can be placed where they fit.">
+              <select id="planner-request-rigidity" aria-describedby={fieldDescribedBy("planner-request-rigidity", "Fixed items should not move. Flexible items can be placed where they fit.")} className={inputClass} value={form.rigidity} onChange={(event) => onChange({ ...form, rigidity: event.target.value })}>
+                {["flexible", "anchored", "fixed"].map((rigidity) => <option key={rigidity} value={rigidity}>{rigidity}</option>)}
+              </select>
+            </FormField>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField id="planner-request-earliest" label="Earliest date" helperText="The first date this could be scheduled.">
+              <input id="planner-request-earliest" className={inputClass} type="date" value={form.earliest_date} onChange={(event) => onChange({ ...form, earliest_date: event.target.value })} />
+            </FormField>
+            <FormField id="planner-request-latest" label="Latest date" helperText="The last acceptable date. Leave equal to earliest for same-day requests.">
+              <input id="planner-request-latest" className={inputClass} type="date" value={form.latest_date} onChange={(event) => onChange({ ...form, latest_date: event.target.value })} />
+            </FormField>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField id="planner-request-days" label="Preferred days" optional helperText="Example: monday,wednesday,friday.">
+              <input id="planner-request-days" className={inputClass} placeholder="monday,wednesday" value={form.preferred_days} onChange={(event) => onChange({ ...form, preferred_days: event.target.value })} />
+            </FormField>
+            <FormField id="planner-request-time" label="Preferred time" optional helperText="Used by the Planner when finding a time block.">
+              <input id="planner-request-time" className={inputClass} type="time" value={form.preferred_time_of_day} onChange={(event) => onChange({ ...form, preferred_time_of_day: event.target.value })} />
+            </FormField>
+          </div>
+          <FormField id="planner-request-notes" label="Notes" optional>
+            <textarea id="planner-request-notes" className={`${inputClass} min-h-24`} value={form.notes} onChange={(event) => onChange({ ...form, notes: event.target.value })} />
           </FormField>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <FormField id="planner-request-priority" label="Priority" helperText="Higher priority requests are scheduled first.">
-            <select id="planner-request-priority" aria-describedby={fieldDescribedBy("planner-request-priority", "Higher priority requests are scheduled first.")} className={inputClass} value={form.priority} onChange={(event) => onChange({ ...form, priority: event.target.value })}>
-              {["low", "medium", "high", "critical"].map((priority) => <option key={priority} value={priority}>{priority}</option>)}
-            </select>
-          </FormField>
-          <FormField id="planner-request-rigidity" label="Rigidity" helperText="Fixed items should not move. Flexible items can be placed where they fit.">
-            <select id="planner-request-rigidity" aria-describedby={fieldDescribedBy("planner-request-rigidity", "Fixed items should not move. Flexible items can be placed where they fit.")} className={inputClass} value={form.rigidity} onChange={(event) => onChange({ ...form, rigidity: event.target.value })}>
-              {["flexible", "anchored", "fixed"].map((rigidity) => <option key={rigidity} value={rigidity}>{rigidity}</option>)}
-            </select>
-          </FormField>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <FormField id="planner-request-earliest" label="Earliest date" helperText="The first date this could be scheduled.">
-            <input id="planner-request-earliest" className={inputClass} type="date" value={form.earliest_date} onChange={(event) => onChange({ ...form, earliest_date: event.target.value })} />
-          </FormField>
-          <FormField id="planner-request-latest" label="Latest date" helperText="The last acceptable date. Leave equal to earliest for same-day requests.">
-            <input id="planner-request-latest" className={inputClass} type="date" value={form.latest_date} onChange={(event) => onChange({ ...form, latest_date: event.target.value })} />
-          </FormField>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <FormField id="planner-request-days" label="Preferred days" optional helperText="Example: monday,wednesday,friday.">
-            <input id="planner-request-days" className={inputClass} placeholder="monday,wednesday" value={form.preferred_days} onChange={(event) => onChange({ ...form, preferred_days: event.target.value })} />
-          </FormField>
-          <FormField id="planner-request-time" label="Preferred time" optional helperText="Used by the Planner when finding a time block.">
-            <input id="planner-request-time" className={inputClass} type="time" value={form.preferred_time_of_day} onChange={(event) => onChange({ ...form, preferred_time_of_day: event.target.value })} />
-          </FormField>
-        </div>
-        <FormField id="planner-request-notes" label="Notes" optional>
-          <textarea id="planner-request-notes" className={`${inputClass} min-h-24`} value={form.notes} onChange={(event) => onChange({ ...form, notes: event.target.value })} />
-        </FormField>
-        <div className="flex flex-wrap gap-2">
+        <div className="sticky bottom-0 -mx-5 mt-auto flex flex-wrap gap-2 border-t border-stone-200 bg-white/95 px-5 py-4 backdrop-blur">
           <Button variant="primary" type="submit" disabled={isSaving} icon={isSaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : undefined}>
             Create Request
           </Button>

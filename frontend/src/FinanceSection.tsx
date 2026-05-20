@@ -1278,7 +1278,7 @@ export default function FinanceSection() {
 
           <Panel title={editingBudgetId ? "Edit Monthly Budget" : "Monthly Budgets"}>
             <form onSubmit={saveBudget} className="mb-5 grid gap-3">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <FormField id="finance-budget-month" label="Month">
                   <input id="finance-budget-month" className={inputClass} type="number" value={budgetForm.month} onChange={(event) => setBudgetForm({ ...budgetForm, month: Number(event.target.value) })} />
                 </FormField>
@@ -1845,7 +1845,7 @@ export default function FinanceSection() {
                 <FormField id="finance-rule-description" label="Description contains" optional helperText="Match text from the raw bank description.">
                   <input id="finance-rule-description" className={inputClass} placeholder="Example: grocery" value={ruleForm.description_contains ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, description_contains: event.target.value })} />
                 </FormField>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <FormField id="finance-rule-min" label="Minimum amount" optional>
                     <input id="finance-rule-min" className={inputClass} type="number" step="0.01" placeholder="0.00" value={ruleForm.amount_min ?? ""} onChange={(event) => setRuleForm({ ...ruleForm, amount_min: asNullableNumber(event.target.value) })} />
                   </FormField>

@@ -35,9 +35,29 @@ textarea {
 
   button,
   [role="button"],
-  input,
-  select {
-    min-height: 44px;
+  summary,
+  select,
+  textarea,
+  input:not([type="checkbox"]):not([type="radio"]) {
+    min-height: 44px !important;
+  }
+
+  button,
+  [role="button"],
+  summary {
+    min-width: 44px;
+  }
+
+  .mobile-bottom-nav,
+  .mobile-more-overlay,
+  .mobile-more-sheet {
+    max-width: 100dvw;
+    right: auto !important;
+    width: 100dvw;
+  }
+
+  .mobile-command-fab {
+    right: 3rem !important;
   }
 }
 
@@ -311,5 +331,30 @@ textarea {
 
   .planner-calendar .fc-timegrid-slot {
     height: 3rem;
+  }
+
+  .planner-calendar .fc-list,
+  .planner-calendar .fc-list-table {
+    max-width: 100%;
+    min-width: 0;
+    width: 100% !important;
+  }
+
+  .planner-calendar .fc-list-day-cushion {
+    align-items: flex-start;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    justify-content: space-between;
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .planner-calendar .fc-list-day-side-text,
+  .planner-calendar .fc-list-day-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 }
