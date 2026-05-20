@@ -206,6 +206,7 @@ import type {
   NewLiftingSetLog,
   NewLiftingWorkout,
   NewLiftingWorkoutTemplate,
+  WorkoutPlanImportSummary,
   NewRoutine,
   NewScheduleRequest,
   NewScheduleAnchor,
@@ -2942,6 +2943,17 @@ export function updateLiftingTemplate(templateId: number, template: LiftingWorko
 
 export function seedLiftingTemplates(): Promise<LiftingWorkoutTemplate[]> {
   return request<LiftingWorkoutTemplate[]>("/fitness/lifting/templates/seed-defaults", { method: "POST" });
+}
+
+export function uploadWorkoutPlanImport(file: File, mode: "merge" | "replace" = "merge"): Promise<WorkoutPlanImportSummary> {
+  const body = new FormData();
+  body.append("file", file);
+  return request<WorkoutPlanImportSummary>(`/fitness/lifting/plan-imports/upload?mode=${encodeURIComponent(mode)}`, {
+    method: "POST",
+    body,
+    timeoutMs: 120_000,
+    timeoutMessage: "The workout plan import is taking longer than expected. Refresh Fitness before trying again.",
+  });
 }
 
 export function createLiftingExerciseTemplate(templateId: number, exercise: NewLiftingExerciseTemplate): Promise<LiftingExerciseTemplate> {

@@ -36,3 +36,4 @@ frontend/.env.*.local
 # Local development runtime
 .dev/
 *.log
+backend/app/fitness/plan-imports/

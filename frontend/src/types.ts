@@ -2771,6 +2771,18 @@ export type LiftingWorkoutTemplateDetail = {
   exercises: LiftingExerciseTemplate[];
 };
 
+export type WorkoutPlanImportSummary = {
+  templates_created: number;
+  templates_updated: number;
+  exercises_created: number;
+  exercises_updated: number;
+  workouts_imported: number;
+  sets_imported: number;
+  sets_skipped_duplicate: number;
+  upcoming_workouts_scheduled: number;
+  warnings: string[];
+};
+
 export type LiftingWorkout = {
   id: number;
   fitness_plan_id: number | null;

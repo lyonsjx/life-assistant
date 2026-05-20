@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from sqlmodel import Session, select
 
 from ..core.audit_log import record_audit_log
@@ -58,6 +59,7 @@ from ..scheduling.planner_engine import process_pending_requests
 from .garmin.routes import router as garmin_router
 from .garmin.sync import garmin_summary
 from .metrics import recalculate_weekly_metrics, week_start_for
+from .plan_import import ImportSummary, import_parsed_plan, parse_workout_plan_xlsx
 from .scheduling_hooks import (
     create_lifting_schedule_request,
     create_next_week_fitness_requests,
@@ -69,6 +71,7 @@ from .smoke import FitnessPlacementSmokeResult, run_fitness_placement_smoke
 
 router = APIRouter(prefix="/fitness", tags=["fitness"])
 router.include_router(garmin_router)
+PLAN_IMPORT_DIR = Path(__file__).resolve().parent / "plan-imports"
 
 
 def apply_update(instance, update_model) -> None:
@@ -588,6 +591,46 @@ def delete_lifting_template(template_id: int, session: Session = Depends(get_ses
 def seed_lifting_templates(session: Session = Depends(get_session)) -> list[LiftingWorkoutTemplate]:
     seed_default_fitness_data(session)
     return list_lifting_templates(session)
+
+
+@router.post("/lifting/plan-imports/upload", response_model=ImportSummary)
+async def upload_lifting_plan_import(
+    file: UploadFile = File(...),
+    mode: str = Query(default="merge", pattern="^(merge|replace)$"),
+    session: Session = Depends(get_session),
+) -> ImportSummary:
+    filename = Path(file.filename or "workout-plan.xlsx").name
+    if Path(filename).suffix.lower() != ".xlsx":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Workout plan uploads must be .xlsx files.")
+    contents = await file.read()
+    if not contents:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded workout plan is empty.")
+    PLAN_IMPORT_DIR.mkdir(parents=True, exist_ok=True)
+    timestamp = utc_now().strftime("%Y%m%d%H%M%S")
+    target = PLAN_IMPORT_DIR / f"{timestamp}-{filename}"
+    target.write_bytes(contents)
+    try:
+        parsed = parse_workout_plan_xlsx(contents)
+        summary = import_parsed_plan(session, parsed, mode=mode)  # type: ignore[arg-type]
+    except Exception as exc:
+        record_system_log(
+            session,
+            level="error",
+            module="fitness",
+            message="Workout plan import failed",
+            details={"filename": filename, "error": str(exc)},
+        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    record_audit_log(
+        session,
+        actor="user",
+        module="fitness",
+        action="upload_lifting_plan_import",
+        object_type="lifting_workout_template",
+        object_id=None,
+        after={"filename": filename, "mode": mode, "summary": summary.model_dump()},
+    )
+    return summary
 
 
 @router.post("/lifting/templates/{template_id}/exercises", response_model=LiftingExerciseTemplateRead, status_code=status.HTTP_201_CREATED)
