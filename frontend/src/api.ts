@@ -373,8 +373,6 @@ function detailFromPayload(payload: unknown): string | null {
 }
 
 async function responseErrorMessage(response: Response, path: string) {
-  if (response.status === 401) return "Your session needs a quick refresh. Sign in again, then retry.";
-  if (response.status === 403) return "This action needs permission or a fresh password check before it can continue.";
   let payloadDetail: string | null = null;
   let textDetail: string | null = null;
   try {
@@ -383,6 +381,18 @@ async function responseErrorMessage(response: Response, path: string) {
     textDetail = safeErrorText(await response.text());
   }
   const detail = payloadDetail ?? textDetail;
+  if (response.status === 401) {
+    if (
+      path === "/auth/login" ||
+      path === "/auth/setup" ||
+      detail?.toLowerCase().includes("invalid username or password") ||
+      detail?.toLowerCase().includes("invalid current password")
+    ) {
+      return detail ?? "Invalid username or password";
+    }
+    return "Your session needs a quick refresh. Sign in again, then retry.";
+  }
+  if (response.status === 403) return "This action needs permission or a fresh password check before it can continue.";
   if (response.status >= 500) {
     return detail ? `The server tripped on this: ${detail}` : "The server tripped on this request. Check System if it keeps happening.";
   }
