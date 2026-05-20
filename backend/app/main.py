@@ -20,7 +20,7 @@ from .core.feature_flags import seed_default_feature_flags
 from .core.production import validate_production_configuration
 from .core.system_log import record_system_log
 from .core.routes import router as core_router
-from .config import ensure_storage_dirs, is_production, scheduler_enabled
+from .config import app_env, ensure_storage_dirs, is_production, scheduler_enabled
 from .dashboard.routes import router as dashboard_router
 from .database import create_db_and_tables, engine, get_session
 from .finance_imports.cleanup import cleanup_archives
@@ -39,6 +39,7 @@ from .finance_imports.import_service import (
     retry_import_run,
     scan_inbox,
 )
+from .finance_imports.demo_seed import seed_demo_finance_review_data
 from .finance_imports.watcher import build_import_status, start_finance_watcher, stop_finance_watcher
 from .fitness.routes import router as fitness_router
 from .fitness.seed import seed_default_fitness_data
@@ -2128,6 +2129,13 @@ def open_finance_inbox(session: Session = Depends(get_session)) -> FinanceOpenIn
     except Exception as exc:
         return FinanceOpenInboxResult(path=str(folders.inbox), opened=False, error=str(exc))
     return FinanceOpenInboxResult(path=str(folders.inbox), opened=True)
+
+
+@app.post("/finance/demo-data/review-rows", response_model=FinanceImportRunRead)
+def seed_finance_demo_review_rows(session: Session = Depends(get_session)) -> FinanceImportRun:
+    if app_env() != "local":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Finance demo review rows can only be seeded in local mode.")
+    return seed_demo_finance_review_data(session)
 
 
 @app.get("/finance/import-runs", response_model=list[FinanceImportRunRead])

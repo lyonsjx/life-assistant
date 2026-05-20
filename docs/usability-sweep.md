@@ -958,3 +958,14 @@ Changes applied:
 
 Validation:
 - `npm run build`, `npm run test:routes`, `npm run test:states`, `npm run test:forms`, and `npm run test:smoke` from `frontend/`
+
+## Mobile follow-up 2026-05-20
+
+Changes applied:
+- Added local-only demo finance review rows so the mobile finance row-review flow can be verified without real statements.
+- Added a local-only demo planned workout so the mobile fitness workout flow can be verified from a fresh database.
+- Collapsed secondary Planner toolbar actions into the existing more menu on mobile; the visible mobile toolbar now keeps Today, Day/Week, New, and More within reach.
+
+Validation:
+- `.venv/bin/pytest -q tests/test_finance_imports.py tests/test_fitness.py` from `backend/`
+- `npm run build`, `npm run test:planner`, and `npm run test:smoke` from `frontend/`
