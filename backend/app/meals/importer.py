@@ -24,6 +24,7 @@ from ..models import (
     utc_now,
 )
 from .normalization import parse_ingredient_line
+from .robots_checker import USER_AGENT, block_private_target
 
 
 class JsonLdParser(HTMLParser):
@@ -57,11 +58,12 @@ def fetch_url(url: str) -> tuple[str, str]:
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"}:
         raise ValueError("Only http and https recipe URLs can be imported.")
+    block_private_target(url)
     response = httpx.get(
         url,
         follow_redirects=True,
         timeout=15,
-        headers={"User-Agent": "LifeAssistantLocalRecipeImporter/0.1"},
+        headers={"User-Agent": USER_AGENT},
     )
     if response.status_code in {401, 402, 403}:
         raise RuntimeError(f"Recipe page appears restricted or login-required. HTTP {response.status_code}.")
@@ -260,7 +262,9 @@ def extract_recipe_metadata(html: str, source_url: str | None = None) -> dict | 
             continue
         candidates.extend(find_recipe_objects(loaded))
     if candidates:
-        return choose_recipe_candidate(candidates, source_url)
+        recipe = choose_recipe_candidate(candidates, source_url)
+        if recipe is not None:
+            return recipe
     return extract_microdata_recipe(html, source_url)
 
 
@@ -289,9 +293,13 @@ def find_recipe_objects(value) -> list[dict]:  # type: ignore[no-untyped-def]
     return recipes
 
 
-def choose_recipe_candidate(candidates: list[dict], source_url: str | None = None) -> dict:
+def choose_recipe_candidate(candidates: list[dict], source_url: str | None = None) -> dict | None:
     if not source_url or len(candidates) == 1:
-        return candidates[0]
+        if not source_url:
+            return candidates[0]
+        explicit_urls = candidate_urls(candidates[0])
+        if not explicit_urls:
+            return candidates[0]
     source = normalize_url_for_match(source_url)
     source_path = urlparse(source).path.strip("/")
     source_slug = re.sub(r"[^a-z0-9]+", "-", source_path.lower()).strip("-")
@@ -317,7 +325,11 @@ def choose_recipe_candidate(candidates: list[dict], source_url: str | None = Non
         score_value += 3 if candidate.get("recipeInstructions") else 0
         return score_value, len(str(candidate.get("name") or ""))
 
-    return max(candidates, key=score)
+    best = max(candidates, key=score)
+    best_score = score(best)[0]
+    if source_path and candidate_urls(best) and best_score < 8:
+        return None
+    return best
 
 
 def candidate_urls(candidate: dict) -> list[str]:

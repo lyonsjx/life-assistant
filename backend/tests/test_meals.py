@@ -120,6 +120,19 @@ def test_import_recipe_chooses_json_ld_matching_source_url(client: TestClient, m
     assert recipe["title"] == "Pan-Seared Pork Chops"
 
 
+def test_import_recipe_rejects_mismatched_json_ld_candidate(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = (FIXTURES / "recipe_mismatched_jsonld_page.html").read_text()
+
+    monkeypatch.setattr("app.meals.importer.fetch_url", lambda url: (html, "https://example.com/recipes/pan-seared-thick-cut-bone-in-pork-chops"))
+    response = client.post("/meals/imports/url", json={"source_url": "https://example.com/recipes/pan-seared-thick-cut-bone-in-pork-chops"})
+    import_run = response.json()
+
+    assert response.status_code == 201
+    assert import_run["status"] == "failed"
+    assert import_run["recipe_id"] is None
+    assert "No schema.org Recipe JSON-LD" in import_run["error_message"]
+
+
 def test_import_recipe_splits_numbered_instruction_blob(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     html = (FIXTURES / "recipe_numbered_instruction_blob.html").read_text()
 
@@ -153,6 +166,9 @@ def test_imported_ingredient_parser_handles_real_world_fractions_and_units() -> 
     flour = parse_ingredient_line("½ cups plus 1 Tbsp. (200 g) all-purpose flour")
     salt = parse_ingredient_line("¼ tsp. (4 g) Diamond Crystal or ¾ tsp. (4 g) Morton kosher salt")
     cumin = parse_ingredient_line("1/2 tablespoons (9g) whole cumin seeds")
+    chicken = parse_ingredient_line("1 chicken, 3 1/2 to 4 pounds")
+    broth = parse_ingredient_line("1 quart low-sodium chicken broth, divided")
+    sugar = parse_ingredient_line("1 to 2 tablespoons granulated sugar")
 
     assert flour.quantity == 0.5
     assert flour.unit == "cup"
@@ -163,6 +179,15 @@ def test_imported_ingredient_parser_handles_real_world_fractions_and_units() -> 
     assert cumin.quantity == 0.5
     assert cumin.unit == "tbsp"
     assert cumin.normalized_name == "whole cumin seed"
+    assert chicken.quantity == 1
+    assert chicken.unit is None
+    assert chicken.normalized_name == "chicken"
+    assert broth.quantity == 1
+    assert broth.unit == "quart"
+    assert broth.normalized_name == "low-sodium chicken broth divided"
+    assert sugar.quantity == 1
+    assert sugar.unit == "tbsp"
+    assert sugar.normalized_name == "granulated sugar"
 
 
 def test_failed_url_import_is_recorded(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

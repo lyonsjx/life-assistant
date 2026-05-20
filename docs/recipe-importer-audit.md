@@ -72,11 +72,50 @@ Still deferred:
 - Article-only newsletter pages without Recipe JSON-LD or explicit recipe microdata still fail intentionally. They need either manual entry or a separately designed article-to-recipe parser.
 - Phase 3 should re-run the same 10 live URLs and regenerate the grocery sanity check to confirm the fixes hold outside fixtures.
 
+## Phase 3 After Fixes
+
+Phase 3 re-ran the same 10 original URLs with substitutions disabled:
+
+`backend/.venv/bin/python backend/scripts/recipe_audit.py --output-dir .dev/recipe-audit-phase3-originals --json-out .dev/recipe-audit-phase3-originals/latest.json --delay 1.5 --no-substitute-blocked`
+
+| Site | Before | After | Result |
+| --- | --- | --- | --- |
+| NYT Cooking | imported, 3 ingredients, 8 steps | imported, 3 ingredients, 8 steps | Still works. |
+| Bon Appetit | imported, 10 ingredients, 4 steps | imported, 10 ingredients, 6 steps | Instruction splitting improved. |
+| Serious Eats | imported in Phase 1 | blocked with HTTP 403 in Phase 3 | Site access changed during the audit window; importer now reports the block honestly. |
+| Smitten Kitchen | failed, no JSON-LD | imported, 7 ingredients, 5 steps | Microdata/Jetpack fallback fixed this path. |
+| Allrecipes | imported with `Alysia&#39;s` title entity | imported with `Alysia's` title, 16 ingredients, 5 steps | Entity decoding and unified fetch user agent fixed this path. |
+| BBC Good Food | imported, 11 ingredients, 2 steps | imported, 11 ingredients, 2 steps | Still works. |
+| King Arthur Baking | imported, 14 ingredients, 8 steps | imported, 14 ingredients, 8 steps | Still works. |
+| Half Baked Harvest | imported, 16 ingredients, 1 step | imported, 16 ingredients, 5 steps | Numbered instruction blob splitting fixed this path. |
+| America's Test Kitchen | imported the wrong Brussels sprouts recipe | failed instead of importing the wrong recipe | Safer behavior: public metadata does not match the requested pork chop URL. |
+| Substack recipe blog | failed, Article JSON-LD only | failed, Article JSON-LD only | Still structurally unsupported without a separate article parser. |
+
+Summary:
+
+- Correct live imports: 7/10.
+- Safe failures: 3/10.
+- Silent wrong imports: 0/10.
+- Structural failures remaining: Substack-style Article pages without recipe metadata, ATK pages that expose only mismatched/paywalled metadata, and any site that actively blocks the importer with HTTP 403.
+
+Phase 3 also tightened two additional gaps found during re-test:
+
+- `fetch_url` now uses the same user agent and private-target guard as the site discovery fetcher.
+- Explicit Recipe JSON-LD URLs that do not plausibly match the requested recipe URL are rejected instead of imported.
+
+Grocery re-test:
+
+- The live audit grocery eval completed with 16 items from the first three successfully imported recipes.
+- A same-three metadata eval for NYT Cooking, Bon Appetit, and Serious Eats completed with 47 items.
+- Fraction parsing, unit alias handling, and major ingredient names are substantially improved: examples such as `½ cups flour`, `¼ tsp salt`, `1/2 tablespoons cumin`, `1 chicken, 3 1/2 to 4 pounds`, and `1 quart broth` now parse into usable grocery rows.
+- Remaining separate multi-unit rows, such as `granulated sugar` in `cup` and `tbsp`, reflect true different units. The app still does not do unit conversion, which is intentionally deferred.
+
 ## Audit Artifacts
 
 The raw run output and excerpts are intentionally local-only:
 
 - `.dev/recipe-audit/latest.json`
+- `.dev/recipe-audit-phase3-originals/latest.json`
 - `.dev/recipe-audit/artifacts/*.html-excerpt.txt`
 - `.dev/recipe-audit/artifacts/*.recipe-jsonld.json`
 

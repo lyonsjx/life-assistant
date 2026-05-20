@@ -81,6 +81,9 @@ COMMON_UNITS = {
     "ml",
     "milliliter",
     "milliliters",
+    "qt",
+    "quart",
+    "quarts",
     "l",
     "liter",
     "liters",
@@ -122,6 +125,9 @@ UNIT_ALIASES = {
     "ml": "ml",
     "milliliter": "ml",
     "milliliters": "ml",
+    "qt": "quart",
+    "quart": "quart",
+    "quarts": "quart",
     "l": "l",
     "liter": "l",
     "liters": "l",
@@ -182,6 +188,12 @@ def normalize_unit(unit: str | None) -> str | None:
 def clean_ingredient_display_name(value: str) -> str:
     text = normalize_fraction_text(value)
     text = re.sub(r"\([^)]*\)", " ", text)
+    text = re.sub(
+        r",\s*(?:about\s*)?\d+(?:\.\d+)?(?:\s+\d+/\d+|/\d+)?\s*(?:to|-)\s*\d+(?:\.\d+)?(?:\s+\d+/\d+|/\d+)?\s*(?:lb|lbs|pounds?|oz|ounces?|g|grams?|kg)\b.*$",
+        " ",
+        text,
+        flags=re.IGNORECASE,
+    )
     text = re.sub(
         r"^\s*plus\s+\d+(?:\.\d+)?(?:\s+\d+/\d+|/\d+)?\s+[A-Za-z.]+\s+",
         " ",
@@ -268,7 +280,7 @@ def parse_ingredient_line(line: str) -> ParsedIngredientLine:
     original = re.sub(r"^[•*\-]\s*", "", original)
     quantity_pattern = r"\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?"
     match = re.match(
-        rf"^(?P<quantity>{quantity_pattern})?\s*(?:[-–]\s*{quantity_pattern}\s*)?(?P<unit>[A-Za-z.]+)?\s*(?P<name>.*)$",
+        rf"^(?P<quantity>{quantity_pattern})?\s*(?:\s*(?:to|[-–])\s*(?:{quantity_pattern})\s*)?(?P<unit>[A-Za-z.]+)?\s*(?P<name>.*)$",
         original,
     )
     quantity = None
