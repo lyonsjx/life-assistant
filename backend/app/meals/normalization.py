@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import html
+import math
 import re
 from dataclasses import dataclass
+from fractions import Fraction
 
 
 GROCERY_CATEGORIES = [
@@ -72,8 +74,16 @@ COMMON_UNITS = {
     "cans",
     "clove",
     "cloves",
+    "bunch",
+    "bunches",
     "stick",
     "sticks",
+    "head",
+    "heads",
+    "loaf",
+    "loaves",
+    "piece",
+    "pieces",
     "pinch",
     "pinches",
     "dash",
@@ -114,10 +124,20 @@ UNIT_ALIASES = {
     "kg": "kg",
     "can": "can",
     "cans": "can",
+    "egg": "egg",
+    "eggs": "egg",
     "clove": "clove",
     "cloves": "clove",
+    "bunch": "bunch",
+    "bunches": "bunch",
     "stick": "stick",
     "sticks": "stick",
+    "head": "head",
+    "heads": "head",
+    "loaf": "loaf",
+    "loaves": "loaf",
+    "piece": "piece",
+    "pieces": "piece",
     "pinch": "pinch",
     "pinches": "pinch",
     "dash": "dash",
@@ -154,6 +174,20 @@ VULGAR_FRACTIONS = {
     "⅞": "7/8",
 }
 
+COUNT_UNITS = {"egg", "clove", "can", "bunch", "stick", "head", "loaf", "piece"}
+SMALL_MEASURE_UNITS = {"tsp", "tbsp", "pinch", "dash"}
+FRACTION_LABELS = {
+    Fraction(1, 8): "⅛",
+    Fraction(1, 4): "¼",
+    Fraction(1, 3): "⅓",
+    Fraction(3, 8): "⅜",
+    Fraction(1, 2): "½",
+    Fraction(5, 8): "⅝",
+    Fraction(2, 3): "⅔",
+    Fraction(3, 4): "¾",
+    Fraction(7, 8): "⅞",
+}
+
 
 @dataclass
 class ParsedIngredientLine:
@@ -183,6 +217,61 @@ def normalize_unit(unit: str | None) -> str | None:
     if cleaned.endswith("s") and cleaned not in UNIT_ALIASES:
         cleaned = cleaned[:-1]
     return UNIT_ALIASES.get(cleaned, cleaned or None)
+
+
+def _round_to_increment(quantity: float, increment: float, *, minimum: float | None = None) -> float:
+    if quantity <= 0:
+        return quantity
+    rounded = math.floor((quantity / increment) + 0.5) * increment
+    if minimum is not None and rounded < minimum:
+        rounded = minimum
+    return round(rounded, 6)
+
+
+def round_grocery_quantity(quantity: float | None, unit: str | None, normalized_name: str | None) -> float | None:
+    if quantity is None:
+        return None
+
+    canonical_unit = normalize_unit(unit)
+    if canonical_unit is None or canonical_unit in COUNT_UNITS:
+        return float(math.ceil(quantity)) if quantity > 0 else quantity
+    if canonical_unit in SMALL_MEASURE_UNITS:
+        return _round_to_increment(quantity, 0.125, minimum=0.125)
+    if canonical_unit == "cup":
+        return _round_to_increment(quantity, 0.25, minimum=0.25)
+    if canonical_unit in {"g", "ml"}:
+        return _round_to_increment(quantity, 5)
+    if canonical_unit in {"kg", "l"}:
+        return _round_to_increment(quantity, 0.1)
+    if canonical_unit == "oz":
+        return _round_to_increment(quantity, 0.5)
+    if canonical_unit == "lb":
+        return _round_to_increment(quantity, 0.25)
+    if quantity < 1:
+        return 1.0
+    return _round_to_increment(quantity, 0.25)
+
+
+def format_grocery_quantity(quantity: float | None) -> str:
+    if quantity is None:
+        return ""
+
+    value = float(quantity)
+    if math.isclose(value, round(value), abs_tol=1e-9):
+        return str(int(round(value)))
+
+    sign = "-" if value < 0 else ""
+    absolute = abs(value)
+    whole = int(math.floor(absolute))
+    remainder = absolute - whole
+
+    for fraction, label in FRACTION_LABELS.items():
+        if math.isclose(remainder, float(fraction), abs_tol=1e-6):
+            if whole:
+                return f"{sign}{whole} {label}"
+            return f"{sign}{label}"
+
+    return f"{value:.2f}"
 
 
 def clean_ingredient_display_name(value: str) -> str:

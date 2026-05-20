@@ -15,7 +15,7 @@ from ..models import (
     RecipeIngredient,
     utc_now,
 )
-from .normalization import normalize_ingredient_name, normalize_unit
+from .normalization import format_grocery_quantity, normalize_ingredient_name, normalize_unit, round_grocery_quantity
 
 
 def pantry_matches(session: Session, normalized_name: str, unit: str | None = None) -> PantryItem | None:
@@ -91,12 +91,13 @@ def generate_grocery_list_from_meal_plan(
         already_in_pantry = match is not None
         if remove_pantry_items and already_in_pantry:
             continue
+        shopping_quantity = round_grocery_quantity(row["quantity"], row["unit"], row["normalized_ingredient_name"])
         session.add(
             GroceryListItem(
                 grocery_list_id=grocery_list.id,
                 ingredient_name=row["ingredient_name"],
                 normalized_ingredient_name=row["normalized_ingredient_name"],
-                quantity=row["quantity"],
+                quantity=shopping_quantity,
                 unit=row["unit"],
                 grocery_category=row["grocery_category"],
                 source_recipe_ids=json.dumps(sorted(row["source_recipe_ids"])),
@@ -136,7 +137,8 @@ def grocery_list_as_text(session: Session, grocery_list_id: int) -> str:
             current_category = item.grocery_category
             lines.append("")
             lines.append(f"{current_category}:")
-        quantity = "" if item.quantity is None else f"{item.quantity:g} "
+        quantity_text = format_grocery_quantity(item.quantity)
+        quantity = f"{quantity_text} " if quantity_text else ""
         unit = "" if not item.unit else f"{item.unit} "
         checked = "x" if item.checked else " "
         pantry_note = " (pantry)" if item.already_in_pantry else ""

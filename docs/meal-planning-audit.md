@@ -233,3 +233,9 @@ Re-ran `backend/scripts/meal_planning_audit.py --delay 1.0 --doc-out .dev/meal-p
 ### 10-Minute UI Sanity Check
 
 Yes, a user starting from a fresh recipe library can now plan a real week in under 10 minutes if they use the happy path: generate or choose recipes, add recommendations to the plan, generate the grocery list, create shopping/prep, and place both on Planner. The biggest remaining drag is cognitive, not mechanical: Meals still spans eight tabs, and grocery source traceability could be clearer while shopping.
+
+## Quantity Rounding Follow-Up
+
+Fixed after Phase 3. Generated grocery lists now round scaled recipe quantities into practical shopping units before saving `GroceryListItem` rows. Exact `RecipeIngredient` quantities remain unchanged, but the aggregate list no longer asks for values such as `3.22222 large egg`, `0.111111 tsp baking powder`, or `0.0740741 cup light brown sugar`.
+
+The text export now renders common grocery fractions such as `¼`, `½`, and `⅛`, so phone/store output reads like a real list instead of raw serving-ratio math.

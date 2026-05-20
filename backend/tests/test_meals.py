@@ -16,7 +16,7 @@ from app.meals.robots_checker import RobotsResult, block_private_target, normali
 from app.meals.recipe_discovery import sitemap_is_likely_recipe_catalog
 from app.meals.sitemap_parser import parse_sitemap_xml
 from app.meals.seed import seed_default_meals_data
-from app.meals.normalization import parse_ingredient_line
+from app.meals.normalization import format_grocery_quantity, parse_ingredient_line, round_grocery_quantity
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -190,6 +190,42 @@ def test_imported_ingredient_parser_handles_real_world_fractions_and_units() -> 
     assert sugar.normalized_name == "granulated sugar"
 
 
+@pytest.mark.parametrize(
+    ("quantity", "unit", "normalized_name", "expected"),
+    [
+        (3.22222, None, "large egg", 4),
+        (0.111111, "tsp", "baking powder", 0.125),
+        (0.0277778, "tsp", "ground nutmeg", 0.125),
+        (0.0740741, "cup", "light brown sugar", 0.25),
+        (3.22222, "lb", "chicken", 3.25),
+        (37.5, "g", "ground almonds", 40),
+        (1.5, "tbsp", "oil", 1.5),
+        (None, "cup", "anything", None),
+    ],
+)
+def test_round_grocery_quantity_uses_human_shopping_units(
+    quantity: float | None,
+    unit: str | None,
+    normalized_name: str,
+    expected: float | None,
+) -> None:
+    assert round_grocery_quantity(quantity, unit, normalized_name) == expected
+
+
+@pytest.mark.parametrize(
+    ("quantity", "expected"),
+    [
+        (0.25, "¼"),
+        (1.5, "1 ½"),
+        (3, "3"),
+        (0.125, "⅛"),
+        (None, ""),
+    ],
+)
+def test_format_grocery_quantity_uses_common_fractions(quantity: float | None, expected: str) -> None:
+    assert format_grocery_quantity(quantity) == expected
+
+
 def test_failed_url_import_is_recorded(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     def fake_fetch(url: str) -> tuple[str, str]:
         raise RuntimeError("restricted")
@@ -278,6 +314,58 @@ def test_grocery_list_normalizes_unit_aliases_before_aggregating(client: TestCli
     assert len(sugar_items) == 1
     assert sugar_items[0]["quantity"] == 3
     assert sugar_items[0]["unit"] == "cup"
+
+
+def test_fractional_servings_generate_sensible_grocery_quantities(client: TestClient) -> None:
+    recipe = client.post("/meals/recipes", json={"title": "Scaled audit recipe", "servings": 4, "favorite": True}).json()
+    ingredients = [
+        {"ingredient_name": "large egg", "normalized_ingredient_name": "large egg", "quantity": 4.296293333333333, "unit": None, "grocery_category": "Dairy & Eggs"},
+        {"ingredient_name": "baking powder", "normalized_ingredient_name": "baking powder", "quantity": 0.148148, "unit": "tsp", "grocery_category": "Pantry"},
+        {"ingredient_name": "ground nutmeg", "normalized_ingredient_name": "ground nutmeg", "quantity": 0.03703706666666667, "unit": "tsp", "grocery_category": "Spices & Seasonings"},
+        {"ingredient_name": "light brown sugar", "normalized_ingredient_name": "light brown sugar", "quantity": 0.09876546666666667, "unit": "cup", "grocery_category": "Pantry"},
+        {"ingredient_name": "chicken", "normalized_ingredient_name": "chicken", "quantity": 4.296293333333333, "unit": "lb", "grocery_category": "Meat & Seafood"},
+        {"ingredient_name": "ground almonds", "normalized_ingredient_name": "ground almonds", "quantity": 50, "unit": "g", "grocery_category": "Pantry"},
+    ]
+    for ingredient in ingredients:
+        response = client.post(f"/meals/recipes/{recipe['id']}/ingredients", json={"recipe_id": recipe["id"], **ingredient})
+        assert response.status_code == 201
+
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Scaled grocery week"}).json()
+    entry = client.post(
+        f"/meals/plans/{plan['id']}/entries",
+        json={
+            "meal_plan_id": plan["id"],
+            "recipe_id": recipe["id"],
+            "date": date.today().isoformat(),
+            "meal_slot": "dinner",
+            "servings_planned": 3,
+        },
+    )
+    assert entry.status_code == 201
+
+    grocery = client.post("/meals/grocery-lists/generate", json={"meal_plan_id": plan["id"]}).json()
+    detail = client.get(f"/meals/grocery-lists/{grocery['id']}").json()
+    by_name = {item["normalized_ingredient_name"]: item for item in detail["items"]}
+
+    assert by_name["large egg"]["quantity"] == 4
+    assert by_name["baking powder"]["quantity"] == 0.125
+    assert by_name["ground nutmeg"]["quantity"] == 0.125
+    assert by_name["light brown sugar"]["quantity"] == 0.25
+    assert by_name["chicken"]["quantity"] == 3.25
+    assert by_name["ground almonds"]["quantity"] == 40
+    assert all(format_grocery_quantity(item["quantity"]) for item in detail["items"])
+
+    text = client.post(f"/meals/grocery-lists/{grocery['id']}/copy-text").json()["text"]
+    assert "4 large egg" in text
+    assert "⅛ tsp baking powder" in text
+    assert "⅛ tsp ground nutmeg" in text
+    assert "¼ cup light brown sugar" in text
+    assert "3 ¼ lb chicken" in text
+    assert "40 g ground almonds" in text
+    assert "3.22222" not in text
+    assert "0.111111" not in text
+    assert "0.0277778" not in text
+    assert "0.0740741" not in text
 
 
 def test_grocery_list_preserves_separate_items_when_units_differ(client: TestClient) -> None:
