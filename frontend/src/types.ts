@@ -2059,6 +2059,15 @@ export type RecipeDetail = {
   tags: RecipeTag[];
 };
 
+export type RecipePossibleDuplicate = {
+  id: number;
+  recipe: Recipe;
+  candidate_recipe: Recipe;
+  similarity_score: number;
+  status: string;
+  created_at: string;
+};
+
 export type MealPlan = {
   id: number;
   week_start_date: string;

@@ -9,17 +9,19 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
 from app.meals.article_recipe_parser import parse_article_recipe
 from app.meals.robots_checker import RobotsResult, block_private_target, normalize_source_url
 from app.meals.recipe_discovery import is_obvious_non_recipe_url, sitemap_is_likely_recipe_catalog
+from app.meals.recipe_dedupe import find_likely_duplicate_recipe, normalize_title, record_possible_duplicate_recipe
 from app.meals.importer import fetch_url
 from app.meals.sitemap_parser import parse_sitemap_xml
 from app.meals.seed import seed_default_meals_data
 from app.meals.normalization import format_grocery_quantity, parse_ingredient_line, round_grocery_quantity
+from app.models import Recipe, RecipePossibleDuplicate
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -46,6 +48,70 @@ def client() -> Generator[TestClient, None, None]:
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def db_session() -> Generator[Session, None, None]:
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        yield session
+
+
+def add_test_recipe(session: Session, title: str, *, source_url: str | None = None, source_domain: str | None = None) -> Recipe:
+    recipe = Recipe(title=title, servings=4, source_type="manual", source_url=source_url, canonical_url=source_url, source_domain=source_domain, active=True)
+    session.add(recipe)
+    session.commit()
+    session.refresh(recipe)
+    return recipe
+
+
+def test_recipe_title_normalization_strips_boilerplate_brand_and_entities() -> None:
+    assert normalize_title("Best Ever Banana &amp; Walnut Bread - Test Kitchen") == "banana walnut bread"
+    assert normalize_title("Recipe for Easy Pasta | Weeknight Site") == "pasta"
+    assert normalize_title("How to Make Classic Tomato Soup — Recipe Name") == "tomato soup"
+
+
+def test_find_likely_duplicate_recipe_returns_high_confidence_duplicate(db_session: Session) -> None:
+    existing = add_test_recipe(db_session, "Banana Bread")
+
+    match = find_likely_duplicate_recipe(db_session, title="Best Ever Banana &amp; Bread")
+
+    assert match is not None
+    recipe, score = match
+    assert recipe.id == existing.id
+    assert score >= 0.85
+
+
+def test_possible_duplicate_record_created_for_medium_similarity(db_session: Session) -> None:
+    existing = add_test_recipe(db_session, "Banana Chocolate Bread")
+    candidate = add_test_recipe(db_session, "Banana Chocolate Chip Bread")
+
+    possible = record_possible_duplicate_recipe(db_session, candidate)
+    db_session.commit()
+
+    assert possible is not None
+    assert possible.recipe_id == existing.id
+    assert possible.candidate_recipe_id == candidate.id
+    assert 0.7 <= possible.similarity_score < 0.85
+    stored = db_session.exec(select(RecipePossibleDuplicate)).all()
+    assert len(stored) == 1
+
+
+def test_below_threshold_recipe_title_does_not_create_possible_duplicate(db_session: Session) -> None:
+    add_test_recipe(db_session, "Banana Bread")
+    candidate = add_test_recipe(db_session, "Tomato Soup")
+
+    possible = record_possible_duplicate_recipe(db_session, candidate)
+    match = find_likely_duplicate_recipe(db_session, title="Carrot Cake")
+
+    assert possible is None
+    assert match is None
+    assert db_session.exec(select(RecipePossibleDuplicate)).all() == []
 
 
 def test_create_recipe(client: TestClient) -> None:

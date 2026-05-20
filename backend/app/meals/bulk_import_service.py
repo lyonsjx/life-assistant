@@ -10,7 +10,7 @@ from ..core.review_queue import create_review_item
 from ..core.system_log import record_system_log
 from ..models import Recipe, RecipeBulkImportItem, RecipeSiteCandidateUrl, RecipeSiteImportRun, utc_now
 from .importer import create_recipe_from_parsed, parse_recipe_json
-from .recipe_dedupe import find_duplicate_recipe
+from .recipe_dedupe import find_recipe_duplicate_or_likely
 from .recipe_discovery import add_candidate_urls, is_obvious_non_recipe_url
 from .recipe_page_parser import extract_item_list_recipe_urls_from_html, parse_page_metadata, parse_recipe_page
 from .robots_checker import fetch_text, normalized_url, same_domain
@@ -131,7 +131,7 @@ def parse_candidate_preview(session: Session, run: RecipeSiteImportRun, candidat
     candidate.confidence_score = parsed["confidence_score"]
     candidate.parser_name = "json_ld_recipe"
     candidate.updated_at = utc_now()
-    duplicate = find_duplicate_recipe(
+    duplicate = find_recipe_duplicate_or_likely(
         session,
         source_url=parsed.get("source_url"),
         canonical_url=parsed.get("canonical_url"),
@@ -198,7 +198,7 @@ def import_selected_recipes(session: Session, run_id: int, *, candidate_ids: lis
             if candidate.canonical_url:
                 parsed["canonical_url"] = candidate.canonical_url
             parsed["source_domain"] = run.normalized_domain
-            duplicate = find_duplicate_recipe(session, source_url=parsed.get("source_url"), canonical_url=parsed.get("canonical_url"), title=parsed.get("title"), source_domain=run.normalized_domain)
+            duplicate = find_recipe_duplicate_or_likely(session, source_url=parsed.get("source_url"), canonical_url=parsed.get("canonical_url"), title=parsed.get("title"), source_domain=run.normalized_domain)
             if duplicate:
                 item.status = "duplicate"
                 item.recipe_id = duplicate.id

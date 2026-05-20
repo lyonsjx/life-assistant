@@ -136,3 +136,9 @@ The Meals import UI now fetches a backend-maintained "Sites known to work" list 
 Substack-style and newsletter-style recipe posts that expose only Article JSON-LD now have a deterministic fallback. When JSON-LD Recipe and explicit recipe microdata are both absent, the importer looks for article sections such as "Ingredients", "What you'll need", "Method", "Instructions", and "Directions", then extracts nearby list items or short paragraphs as ingredients and steps.
 
 Article imports are tagged with `parser_name=article_heuristic` and the UI labels them as imported via article heuristics so the user knows to review ingredients and instructions before relying on the recipe in meal planning. This closes the Phase 1 deferred Article-only page gap for predictable recipe article layouts; freeform prose-only recipes remain intentionally unsupported.
+
+## Smarter Dedup Follow-Up
+
+Recipe duplicate detection now normalizes titles more aggressively before comparing them: HTML entities are decoded, common recipe boilerplate such as "Best Ever" and "How to Make" is stripped, and trailing site/brand suffixes are ignored.
+
+The importer now checks fuzzy title similarity across active recipes after strict URL/domain matching. High-confidence title matches are treated as duplicates during URL and site imports, while medium-confidence matches create pending possible-duplicate pairs for user review. The Meals recipes view surfaces those pairs with confirm-duplicate and confirm-distinct actions, so manual recipes and imported recipes can be cleaned up without deleting history.

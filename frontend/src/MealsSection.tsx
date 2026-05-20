@@ -18,6 +18,8 @@ import {
   addPantryStaplesToGroceryList,
   addRecipeTag,
   approveRecipeImport,
+  confirmRecipeDistinct,
+  confirmRecipeDuplicate,
   createMealPrepPlannerBlock,
   createShoppingTripPlannerBlock,
   completeMealPrepSession,
@@ -62,6 +64,7 @@ import {
   getRecipeFeedback,
   getRecipeImport,
   getRecipeImports,
+  getRecipePossibleDuplicates,
   getRecipeRecommendations,
   getRecipeSiteImport,
   getRecipeSiteImportCandidates,
@@ -124,6 +127,7 @@ import type {
   RecipeFeedback,
   RecipeImportDetail,
   RecipeImportRun,
+  RecipePossibleDuplicate,
   RecipeRecommendation,
   RecipeSiteCandidateUrl,
   RecipeSiteImportRun,
@@ -511,6 +515,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [dashboard, setDashboard] = useState<MealsDashboardSummary | null>(null);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [recipeDetails, setRecipeDetails] = useState<Record<number, RecipeDetail>>({});
+  const [possibleDuplicates, setPossibleDuplicates] = useState<RecipePossibleDuplicate[]>([]);
+  const [showDuplicateReview, setShowDuplicateReview] = useState(false);
   const [selectedRecipeId, setSelectedRecipeId] = useState<number | null>(null);
   const [selectedRecipe, setSelectedRecipe] = useState<RecipeDetail | null>(null);
   const [tags, setTags] = useState<RecipeTag[]>([]);
@@ -616,10 +622,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     }
 
     try {
-      const [summary, recipeList, tagList, categoryList, planList, groceryListList, pantryList, lowStockList, storeList, tripList, prepList, importList, siteImportList, recommendationList, recommendedSourceList] =
+      const [summary, recipeList, duplicateList, tagList, categoryList, planList, groceryListList, pantryList, lowStockList, storeList, tripList, prepList, importList, siteImportList, recommendationList, recommendedSourceList] =
         await Promise.all([
           getMealsDashboard(weekStart()),
           getRecipes(),
+          getRecipePossibleDuplicates(),
           getRecipeTags(),
           getMealGroceryCategories(),
           getMealPlans(),
@@ -653,6 +660,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
 
       setDashboard(summary);
       setRecipes(recipeList);
+      setPossibleDuplicates(duplicateList);
       setRecipeDetails(detailMap);
       setSelectedRecipe(recipeDetail);
       setTags(tagList);
@@ -853,6 +861,41 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await loadMeals(selectedPlanId, selectedGroceryListId, saved.id);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to save recipe"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function confirmPossibleDuplicate(pair: RecipePossibleDuplicate) {
+    const confirmed = await confirm({
+      title: "Merge these recipes?",
+      description: `"${pair.candidate_recipe.title}" will be archived and any missing details will be copied onto "${pair.recipe.title}". No meal plans or grocery history will be deleted.`,
+      confirmLabel: "Merge recipes",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    setIsSaving(true);
+    setError(null);
+    try {
+      await confirmRecipeDuplicate(pair.id);
+      setMessage("Recipe duplicate merged.");
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to merge duplicate recipes"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function markPossibleDuplicateDistinct(pair: RecipePossibleDuplicate) {
+    setIsSaving(true);
+    setError(null);
+    try {
+      await confirmRecipeDistinct(pair.id);
+      setMessage("Recipe pair marked as distinct.");
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to mark recipes as distinct"));
     } finally {
       setIsSaving(false);
     }
@@ -1970,6 +2013,44 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
 
           <section className="grid gap-6">
             <Panel title="Recipes">
+              {possibleDuplicates.length > 0 ? (
+                <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-semibold text-slate-900">Possible duplicates</h3>
+                      <p className="mt-1">
+                        {possibleDuplicates.length} recipe pair{possibleDuplicates.length === 1 ? "" : "s"} look similar. Review them when you have a minute so meal plans stay tidy.
+                      </p>
+                    </div>
+                    <button type="button" className={secondaryButtonClass} onClick={() => setShowDuplicateReview((current) => !current)}>
+                      {showDuplicateReview ? "Hide pairs" : "Review pairs"}
+                    </button>
+                  </div>
+                  {showDuplicateReview ? (
+                    <div className="mt-4 grid gap-3">
+                      {possibleDuplicates.map((pair) => (
+                        <article key={pair.id} className="rounded-lg border border-amber-200 bg-white p-3">
+                          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-sm font-semibold text-slate-900">{Math.round(pair.similarity_score * 100)}% title match</p>
+                            <div className="flex flex-wrap gap-2">
+                              <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void markPossibleDuplicateDistinct(pair)}>
+                                Confirm distinct
+                              </button>
+                              <button type="button" className={buttonClass} disabled={isSaving} onClick={() => void confirmPossibleDuplicate(pair)}>
+                                Confirm duplicate
+                              </button>
+                            </div>
+                          </div>
+                          <div className="grid gap-3 md:grid-cols-2">
+                            <DuplicateRecipeCard label="Keep" recipe={pair.recipe} />
+                            <DuplicateRecipeCard label="Candidate" recipe={pair.candidate_recipe} />
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="mb-4 grid gap-3 md:grid-cols-4">
                 <input className={inputClass} placeholder="Search recipes" value={recipeFilters.search} onChange={(event) => setRecipeFilters({ ...recipeFilters, search: event.target.value })} />
                 <select className={inputClass} value={recipeFilters.mealType} onChange={(event) => setRecipeFilters({ ...recipeFilters, mealType: event.target.value })}>
@@ -3202,6 +3283,19 @@ function MetricCard({ label, value }: { label: string; value: string }) {
     <div className="rounded-lg border border-stone-200 bg-white px-4 py-3 shadow-sm">
       <p className="text-sm text-stone-500">{label}</p>
       <p className="mt-1 text-xl font-semibold text-slate-900">{value}</p>
+    </div>
+  );
+}
+
+function DuplicateRecipeCard({ label, recipe }: { label: string; recipe: Recipe }) {
+  return (
+    <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+      <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">{label}</p>
+      <h4 className="mt-1 font-semibold text-slate-900">{recipe.title}</h4>
+      <p className="mt-1 text-sm text-stone-600">
+        {recipe.meal_type.replace("_", " ")} - {recipe.total_minutes ?? "?"} min - {recipe.servings} servings
+      </p>
+      <p className="mt-2 break-words text-xs text-stone-500">{recipe.source_url || recipe.source_domain || recipe.source_type}</p>
     </div>
   );
 }

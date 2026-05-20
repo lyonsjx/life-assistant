@@ -1795,6 +1795,15 @@ class Recipe(RecipeBase, table=True):
     updated_at: datetime | None = None
 
 
+class RecipePossibleDuplicate(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    recipe_id: int = Field(foreign_key="recipe.id", index=True)
+    candidate_recipe_id: int = Field(foreign_key="recipe.id", index=True)
+    similarity_score: float
+    status: str = Field(default="pending", max_length=40)
+    created_at: datetime = Field(default_factory=utc_now, nullable=False)
+
+
 class RecipeCreate(RecipeBase):
     pass
 
@@ -1803,6 +1812,15 @@ class RecipeRead(RecipeBase):
     id: int
     created_at: datetime
     updated_at: datetime | None
+
+
+class RecipePossibleDuplicateRead(SQLModel):
+    id: int
+    recipe: RecipeRead
+    candidate_recipe: RecipeRead
+    similarity_score: float
+    status: str
+    created_at: datetime
 
 
 class RecipeUpdate(SQLModel):

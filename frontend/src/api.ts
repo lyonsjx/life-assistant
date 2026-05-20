@@ -226,6 +226,7 @@ import type {
   RecipeIngredientUpdate,
   RecipeInstruction,
   RecipeInstructionUpdate,
+  RecipePossibleDuplicate,
   RecipeRecommendation,
   RecipeRecommendationGenerateRequest,
   RecipeRecommendationRun,
@@ -1804,6 +1805,22 @@ export function getRecipes(params?: {
   if (params?.max_time) search.set("max_time", String(params.max_time));
   const query = search.toString();
   return request<Recipe[]>(`/meals/recipes${query ? `?${query}` : ""}`);
+}
+
+export function getRecipePossibleDuplicates(): Promise<RecipePossibleDuplicate[]> {
+  return request<RecipePossibleDuplicate[]>("/meals/possible-duplicates");
+}
+
+export function confirmRecipeDuplicate(duplicateId: number): Promise<RecipePossibleDuplicate> {
+  return request<RecipePossibleDuplicate>(`/meals/possible-duplicates/${duplicateId}/confirm-duplicate`, {
+    method: "POST",
+  });
+}
+
+export function confirmRecipeDistinct(duplicateId: number): Promise<RecipePossibleDuplicate> {
+  return request<RecipePossibleDuplicate>(`/meals/possible-duplicates/${duplicateId}/confirm-distinct`, {
+    method: "POST",
+  });
 }
 
 export function createRecipe(recipe: NewRecipe): Promise<Recipe> {

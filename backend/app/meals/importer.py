@@ -25,6 +25,7 @@ from ..models import (
 )
 from .article_recipe_parser import article_recipe_to_schema, parse_article_recipe
 from .normalization import parse_ingredient_line
+from .recipe_dedupe import find_recipe_duplicate_or_likely, record_possible_duplicate_recipe
 from .robots_checker import blocked_access_message, block_private_target, fetch_headers
 
 
@@ -524,6 +525,16 @@ def parse_recipe_json(recipe_json: dict, source_url: str) -> dict:
 
 
 def create_recipe_from_parsed(session: Session, parsed: dict, source_type: str = "url_import") -> Recipe:
+    duplicate = find_recipe_duplicate_or_likely(
+        session,
+        source_url=parsed.get("source_url"),
+        canonical_url=parsed.get("canonical_url") or parsed.get("source_url"),
+        title=parsed.get("title"),
+        source_domain=parsed.get("source_domain") or urlparse(parsed.get("source_url") or "").netloc.lower() or None,
+    )
+    if duplicate is not None:
+        return duplicate
+
     nutrition = parsed.get("nutrition") or {}
     recipe = Recipe(
         title=parsed["title"],
@@ -570,6 +581,9 @@ def create_recipe_from_parsed(session: Session, parsed: dict, source_type: str =
         session.add(RecipeInstruction(recipe_id=recipe.id, step_number=index, instruction_text=instruction))
     for tag_name in parsed.get("tags", []):
         add_recipe_tag(session, recipe.id, tag_name, "custom")
+    session.commit()
+    session.refresh(recipe)
+    record_possible_duplicate_recipe(session, recipe)
     session.commit()
     session.refresh(recipe)
     return recipe
