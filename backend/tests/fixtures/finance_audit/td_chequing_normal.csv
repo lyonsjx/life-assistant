@@ -1,0 +1,4 @@
+Date,Description,Debit,Credit,Balance,Currency
+2026-05-01,[Demo] Grocery Store,54.32,,1200.00,CAD
+2026-05-02,[Demo] Payroll Deposit,,1500.00,2700.00,CAD
+2026-05-03,[Demo] Transfer to Savings,100.00,,2600.00,CAD
