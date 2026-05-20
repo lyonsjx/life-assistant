@@ -2990,6 +2990,10 @@ export function getLiftingWorkouts(): Promise<LiftingWorkout[]> {
   return request<LiftingWorkout[]>("/fitness/lifting/workouts");
 }
 
+export function getLiftingWorkout(workoutId: number): Promise<LiftingWorkout> {
+  return request<LiftingWorkout>(`/fitness/lifting/workouts/${workoutId}`);
+}
+
 export function createLiftingWorkout(workout: NewLiftingWorkout): Promise<LiftingWorkout> {
   return request<LiftingWorkout>("/fitness/lifting/workouts", { method: "POST", body: JSON.stringify(workout) });
 }
@@ -3020,6 +3024,10 @@ export function createLiftingLog(log: NewLiftingSetLog): Promise<LiftingSetLog> 
 
 export function updateLiftingLog(logId: number, log: LiftingSetLogUpdate): Promise<LiftingSetLog> {
   return request<LiftingSetLog>(`/fitness/lifting/logs/${logId}`, { method: "PATCH", body: JSON.stringify(log) });
+}
+
+export function deleteLiftingLog(logId: number): Promise<void> {
+  return request<void>(`/fitness/lifting/logs/${logId}`, { method: "DELETE" });
 }
 
 export function getFitnessWeekMetrics(weekStart?: string): Promise<FitnessMetricSnapshot> {

@@ -1,4 +1,4 @@
-import { CheckCircle2, ExternalLink, RefreshCw, SkipForward, Trash2, X } from "lucide-react";
+import { CheckCircle2, Dumbbell, ExternalLink, RefreshCw, SkipForward, Trash2, X } from "lucide-react";
 
 import { Button, CategoryBadge, StatusBadge } from "../ui";
 import type { ScheduleConflict, TimeBlock } from "../../types";
@@ -14,6 +14,7 @@ export function TimeBlockDetailDrawer({
   onSyncTimeBlock,
   onDeleteGoogleEvent,
   onNavigate,
+  onStartWorkout,
 }: {
   block: TimeBlock;
   conflicts: ScheduleConflict[];
@@ -24,8 +25,10 @@ export function TimeBlockDetailDrawer({
   onSyncTimeBlock: (block: TimeBlock) => Promise<void>;
   onDeleteGoogleEvent: (block: TimeBlock) => Promise<void>;
   onNavigate: (view: string) => void;
+  onStartWorkout: (workoutId: number) => void;
 }) {
   const isImportedGoogleBlock = block.source_type === "google_calendar";
+  const liftingWorkoutId = block.source_type === "LiftingWorkout" && block.source_id ? block.source_id : null;
 
   return (
     <aside className="fixed inset-y-0 right-0 z-40 w-full max-w-md overflow-y-auto border-l border-stone-200 bg-white p-5 shadow-2xl">
@@ -81,6 +84,11 @@ export function TimeBlockDetailDrawer({
           </>
         ) : (
           <>
+            {liftingWorkoutId ? (
+              <Button variant="primary" icon={<Dumbbell className="h-4 w-4" aria-hidden="true" />} onClick={() => onStartWorkout(liftingWorkoutId)}>
+                Start workout
+              </Button>
+            ) : null}
             <Button variant="primary" onClick={onEdit}>Edit</Button>
             <Button variant="success" icon={<CheckCircle2 className="h-4 w-4" aria-hidden="true" />} onClick={() => void onBlockStatus(block, "completed")}>
               Done

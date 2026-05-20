@@ -178,7 +178,7 @@ const inputClass = "min-h-10 rounded-md border border-stone-300 px-3 py-2 text-s
 const buttonClass = "inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:cursor-not-allowed disabled:bg-stone-400";
 const secondaryButtonClass = "inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800 disabled:cursor-not-allowed disabled:opacity-60";
 
-export default function FitnessSection() {
+export default function FitnessSection({ onStartLiftingWorkout }: { onStartLiftingWorkout?: (workoutId: number) => void }) {
   const { confirm, confirmationDialog } = useConfirmDialog();
   const [activeTab, setActiveTab] = useState<FitnessView>("dashboard");
   const [dashboard, setDashboard] = useState<FitnessDashboardSummary | null>(null);
@@ -640,6 +640,7 @@ export default function FitnessSection() {
             onSchedule={(id) => runAction(() => requestLiftingWorkoutSchedule(id), "Lift sent to Planner. If it cannot fit, Planner will show the conflict.")}
             onComplete={(id) => runAction(() => completeLiftingWorkout(id), "Lift marked complete.")}
             onSkip={(id) => runAction(() => skipLiftingWorkout(id), "Lift skipped.")}
+            onStart={onStartLiftingWorkout}
           />
         </section>
         </>
@@ -954,7 +955,23 @@ function WorkoutRow({ workout, type }: { workout: RunningWorkout | LiftingWorkou
   );
 }
 
-function WorkoutList({ title, workouts, type, onSchedule, onComplete, onSkip }: { title: string; workouts: (RunningWorkout | LiftingWorkout)[]; type: "run" | "lift"; onSchedule: (id: number) => Promise<unknown>; onComplete: (id: number) => Promise<unknown>; onSkip: (id: number) => Promise<unknown> }) {
+function WorkoutList({
+  title,
+  workouts,
+  type,
+  onSchedule,
+  onComplete,
+  onSkip,
+  onStart,
+}: {
+  title: string;
+  workouts: (RunningWorkout | LiftingWorkout)[];
+  type: "run" | "lift";
+  onSchedule: (id: number) => Promise<unknown>;
+  onComplete: (id: number) => Promise<unknown>;
+  onSkip: (id: number) => Promise<unknown>;
+  onStart?: (id: number) => void;
+}) {
   return (
     <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
       <h2 className="mb-4 text-lg font-semibold">{title}</h2>
@@ -967,6 +984,12 @@ function WorkoutList({ title, workouts, type, onSchedule, onComplete, onSkip }: 
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <WorkoutRow workout={workout} type={type} />
                 <div className="flex flex-wrap gap-2">
+                  {type === "lift" && onStart ? (
+                    <button type="button" className={buttonClass} onClick={() => onStart(workout.id)}>
+                      <Activity className="h-4 w-4" aria-hidden="true" />
+                      Start
+                    </button>
+                  ) : null}
                   <button type="button" className={secondaryButtonClass} onClick={() => void onSchedule(workout.id)}>
                     <CalendarPlus className="h-4 w-4" aria-hidden="true" />
                     Request Planner Time

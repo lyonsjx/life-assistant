@@ -57,6 +57,7 @@ import ReviewQueuePanel from "./ReviewQueuePanel";
 import PlannerCalendarPage from "./PlannerCalendarPage";
 import SettingsSection from "./SettingsSection";
 import SystemSection from "./SystemSection";
+import WorkoutLoggerPage from "./WorkoutLoggerPage";
 import type {
   ActionItem,
   DashboardWeeklyReviewSummary,
@@ -269,6 +270,11 @@ function textValue(value: unknown, fallback = "Not set") {
 
 function numberValue(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function parseWorkoutLoggerId(pathname: string) {
+  const match = pathname.match(/\/fitness\/workouts\/(\d+)\/log/);
+  return match?.[1] ? Number(match[1]) : null;
 }
 
 function moneyValue(value: unknown) {
@@ -495,6 +501,15 @@ function AppContent() {
     if (nextView === "meals" && !options?.mealsView) setMealsInitialView("dashboard");
     setActiveView(nextView);
     const nextPath = pathForView(nextView, options?.mealsView);
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, "", nextPath);
+    }
+  }
+
+  function openWorkoutLogger(workoutId: number) {
+    setActiveView("workout_logger");
+    setIsMobileMoreOpen(false);
+    const nextPath = `/fitness/workouts/${workoutId}/log`;
     if (window.location.pathname !== nextPath) {
       window.history.pushState({}, "", nextPath);
     }
@@ -778,6 +793,17 @@ function AppContent() {
     : (todayDashboard?.fitness_today.length ?? 0) > 0
       ? "Workout is planned; Planner is finding the slot"
       : "No workout on deck";
+  const todayLiftToStart = useMemo(() => {
+    for (const item of todayDashboard?.fitness_today ?? []) {
+      const id = numberValue(item.id);
+      const type = textValue(item.type, "").toLowerCase();
+      const status = textValue(item.status, "planned").toLowerCase();
+      if (id !== null && type === "lift" && !["completed", "skipped", "cancelled"].includes(status)) {
+        return { id, title: workoutTitle(item) };
+      }
+    }
+    return null;
+  }, [todayDashboard]);
   const latestStepsRecord = todayDashboard?.garmin_summary?.latest_steps as Record<string, unknown> | null | undefined;
   const latestStepsText = typeof latestStepsRecord?.steps === "number" ? `${latestStepsRecord.steps.toLocaleString()} steps latest` : "Steps appear after Garmin sync";
   const latestVo2Record = todayDashboard?.garmin_summary?.latest_vo2_max as Record<string, unknown> | null | undefined;
@@ -1455,6 +1481,7 @@ function AppContent() {
     weeklyReview?.habit_completion_counts.reduce((total, habit) => total + habit.completed_count, 0) ?? 0;
   const pageTitle = activeView === "not_found" ? "Page Not Found" : activeRoute?.label ?? "Life Assistant";
   const activeRouteDisabled = activeRoute ? !isModuleRouteEnabled(activeRoute, enabledModuleKeys) : false;
+  const workoutLoggerId = parseWorkoutLoggerId(window.location.pathname);
 
   return (
     <main className="min-h-screen bg-stone-50 pb-24 text-slate-950 md:pb-0">
@@ -1574,6 +1601,12 @@ function AppContent() {
             actionLabel="Open Command Palette"
             onAction={() => setIsCommandPaletteOpen(true)}
           />
+        ) : activeView === "workout_logger" ? (
+          <WorkoutLoggerPage
+            workoutId={workoutLoggerId}
+            onBackToPlanner={() => navigate("planner")}
+            onBackToFitness={() => navigate("fitness")}
+          />
         ) : activeView === "today" ? (
           <>
             <NextActionCard
@@ -1603,6 +1636,12 @@ function AppContent() {
                     {isGeneratingDay ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CalendarCheck className="h-4 w-4" aria-hidden="true" />}
                     Plan today
                   </button>
+                  {todayLiftToStart ? (
+                    <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md bg-slate-950 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-800" onClick={() => openWorkoutLogger(todayLiftToStart.id)}>
+                      <Dumbbell className="h-4 w-4" aria-hidden="true" />
+                      Start workout
+                    </button>
+                  ) : null}
                   <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800" onClick={() => navigate("insights")}>
                     <Lightbulb className="h-4 w-4" aria-hidden="true" />
                     Insights
@@ -3165,6 +3204,7 @@ function AppContent() {
             onSyncTimeBlock={handleSyncTimeBlock}
             onDeleteGoogleEvent={handleDeleteGoogleEvent}
             onNavigate={navigate}
+            onStartWorkout={openWorkoutLogger}
           />
         ) : activeView === "finances" ? (
           <FinanceSection />
@@ -3173,7 +3213,7 @@ function AppContent() {
         ) : activeView === "housework" ? (
           <HouseworkSection />
         ) : activeView === "fitness" ? (
-          <FitnessSection />
+          <FitnessSection onStartLiftingWorkout={openWorkoutLogger} />
         ) : activeView === "reminders" ? (
           <RemindersSection />
         ) : activeView === "insights" ? (

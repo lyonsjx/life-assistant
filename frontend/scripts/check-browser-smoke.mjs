@@ -49,7 +49,7 @@ function parseRoutes() {
     const path = line.match(/path:\s*"([^"]+)"/)?.[1];
     const label = line.match(/label:\s*"([^"]+)"/)?.[1] ?? key;
     if (key && path && path.startsWith("/")) {
-      routes.push({ key, path, label });
+      routes.push({ key, path: path.replace(/:[^/]+/g, "1"), label });
       const aliases = line.match(/aliases:\s*\[([^\]]*)\]/)?.[1] ?? "";
       for (const aliasMatch of aliases.matchAll(/"([^"]+)"/g)) {
         routes.push({ key: `${key}-alias-${routes.length}`, path: aliasMatch[1], label: `${label} alias` });
@@ -240,6 +240,40 @@ async function login(page, frontendUrl, username, password) {
   await page.waitForLoadState("networkidle", { timeout: timeoutMs });
 }
 
+async function seedWorkoutLoggerRoute(page, backendUrl) {
+  const token = await page.evaluate(() => window.localStorage.getItem("lifeAssistant.accessToken"));
+  if (!token) throw new Error("Could not seed workout logger route because no access token was stored after login");
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+  };
+  const templateResponse = await fetch(`${backendUrl}/fitness/lifting/templates/seed-defaults`, { method: "POST", headers });
+  if (!templateResponse.ok) throw new Error(`Could not seed lifting templates for browser smoke: ${templateResponse.status}`);
+  const templates = await templateResponse.json();
+  const template = Array.isArray(templates) ? templates[0] : null;
+  if (!template?.id) throw new Error("Could not seed workout logger route because no lifting template was returned");
+
+  const today = new Date();
+  const localDate = new Date(today.getTime() - today.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  const workoutResponse = await fetch(`${backendUrl}/fitness/lifting/workouts`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      fitness_plan_id: null,
+      workout_template_id: template.id,
+      title: "[Demo] Browser smoke lift",
+      planned_date: localDate,
+      planned_duration_minutes: 45,
+      focus: template.focus || "strength",
+      status: "planned",
+      schedule_request_id: null,
+      planner_time_block_id: null,
+      notes: "Created by the browser smoke test so the workout logger route has real data.",
+    }),
+  });
+  if (!workoutResponse.ok) throw new Error(`Could not seed lifting workout for browser smoke: ${workoutResponse.status}`);
+}
+
 async function assertRoute(page, frontendUrl, route) {
   const consoleErrors = [];
   const failedRequests = [];
@@ -315,6 +349,7 @@ async function runBrowserSmoke(frontendUrl, backendInfo) {
 
   try {
     await login(page, frontendUrl, backendInfo.username, backendInfo.password);
+    await seedWorkoutLoggerRoute(page, backendInfo.backend_url);
     for (const route of routes) {
       const result = await assertRoute(page, frontendUrl, route);
       if (!result.ok) {
