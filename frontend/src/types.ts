@@ -265,6 +265,7 @@ export type AuthStatus = {
   display_name: string | null;
   local_network_access_enabled: boolean;
   requires_setup: boolean;
+  password_reset_available: boolean;
 };
 
 export type AuthTokenResponse = {

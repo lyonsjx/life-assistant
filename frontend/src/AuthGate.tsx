@@ -1,6 +1,6 @@
 import { FormEvent, ReactNode, useState } from "react";
 import { friendlyErrorMessage } from "./errorHandling";
-import { LockKeyhole, Loader2, ShieldCheck } from "lucide-react";
+import { KeyRound, LockKeyhole, Loader2, ShieldCheck } from "lucide-react";
 import { useAuth } from "./AuthContext";
 import { FormField } from "./components/forms";
 
@@ -13,9 +13,14 @@ function AuthForm({ mode }: { mode: "setup" | "login" }) {
   const [username, setUsername] = useState(auth.status?.username ?? "james");
   const [displayName, setDisplayName] = useState(auth.status?.display_name ?? "");
   const [password, setPassword] = useState("");
+  const [resetCode, setResetCode] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [isResetOpen, setIsResetOpen] = useState(false);
   const [trustedDevice, setTrustedDevice] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [resetError, setResetError] = useState<string | null>(null);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -34,9 +39,29 @@ function AuthForm({ mode }: { mode: "setup" | "login" }) {
     }
   }
 
+  async function handlePasswordReset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsResetting(true);
+    setResetError(null);
+    setError(null);
+    try {
+      await auth.resetPassword({
+        username,
+        reset_code: resetCode || null,
+        new_password: newPassword,
+        device_name: deviceName(),
+        trusted_device: trustedDevice,
+      });
+    } catch (caught) {
+      setResetError(friendlyErrorMessage(caught, "Password reset failed"));
+    } finally {
+      setIsResetting(false);
+    }
+  }
+
   return (
     <main className="min-h-screen bg-stone-950 px-4 py-8 text-stone-100">
-      <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-md items-center">
+      <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-md flex-col justify-center gap-4">
         <form onSubmit={handleSubmit} className="w-full rounded-2xl border border-white/10 bg-stone-900 p-6 shadow-2xl">
           <div className="mb-6 flex items-center gap-3">
             <div className="rounded-2xl bg-cyan-500/15 p-3 text-cyan-200">
@@ -78,6 +103,60 @@ function AuthForm({ mode }: { mode: "setup" | "login" }) {
             This is single-user local authentication. Do not expose the backend to the public internet.
           </p>
         </form>
+        {mode === "login" ? (
+          <section className="w-full rounded-2xl border border-white/10 bg-stone-900 p-4 shadow-2xl">
+            <button
+              type="button"
+              className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-white/10 bg-stone-950 px-3 py-3 text-left text-sm font-semibold text-stone-100 hover:border-cyan-300/50"
+              onClick={() => setIsResetOpen((current) => !current)}
+            >
+              <span className="inline-flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-cyan-200" aria-hidden="true" />
+                Reset password
+              </span>
+              <span className="text-xs text-stone-400">{isResetOpen ? "Close" : "Open"}</span>
+            </button>
+            {isResetOpen ? (
+              <form onSubmit={handlePasswordReset} className="mt-4 grid gap-3">
+                <p className="text-sm leading-6 text-stone-300">
+                  Use the reset code from <span className="font-semibold text-stone-100">LOGIN_PASSWORD_RESET_CODE</span>, set a new password, and this browser will sign in immediately.
+                </p>
+                {!auth.status?.password_reset_available ? (
+                  <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-sm text-amber-100">
+                    Password reset is not enabled yet. Set LOGIN_PASSWORD_RESET_CODE in Railway Variables, redeploy, then use that code here.
+                  </div>
+                ) : null}
+                {resetError ? <div className="rounded-xl border border-rose-400/30 bg-rose-400/10 px-3 py-2 text-sm text-rose-100">{resetError}</div> : null}
+                <label className="block text-sm font-medium text-stone-200">
+                  Reset code
+                  <input
+                    className="mt-1 w-full rounded-xl border border-white/10 bg-stone-950 px-3 py-3 text-stone-100 outline-none ring-cyan-400 focus:ring-2"
+                    type="password"
+                    value={resetCode}
+                    onChange={(event) => setResetCode(event.target.value)}
+                    autoComplete="one-time-code"
+                  />
+                </label>
+                <label className="block text-sm font-medium text-stone-200">
+                  New password
+                  <input
+                    className="mt-1 w-full rounded-xl border border-white/10 bg-stone-950 px-3 py-3 text-stone-100 outline-none ring-cyan-400 focus:ring-2"
+                    type="password"
+                    value={newPassword}
+                    onChange={(event) => setNewPassword(event.target.value)}
+                    autoComplete="new-password"
+                  />
+                </label>
+                <button
+                  className="flex min-h-12 w-full items-center justify-center rounded-xl bg-cyan-500 px-4 py-3 font-semibold text-stone-950 hover:bg-cyan-400 disabled:opacity-60"
+                  disabled={isResetting || !newPassword || newPassword.length < 8 || (auth.status?.password_reset_available && !resetCode)}
+                >
+                  {isResetting ? <Loader2 className="h-5 w-5 animate-spin" /> : "Reset and log in"}
+                </button>
+              </form>
+            ) : null}
+          </section>
+        ) : null}
       </div>
     </main>
   );

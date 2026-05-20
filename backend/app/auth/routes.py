@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import secrets
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlmodel import Session, select
 
+from ..config import is_production, login_password_reset_available, login_password_reset_code
 from ..core.audit_log import record_audit_log
 from ..database import get_session
 from ..models import (
     AuthLoginRequest,
+    AuthPasswordResetRequest,
     AuthRefreshRequest,
     AuthSession,
     AuthSessionRead,
@@ -73,6 +77,7 @@ def auth_status(session: Session = Depends(get_session)) -> AuthStatus:
         display_name=user.display_name if user else None,
         local_network_access_enabled=local_enabled,
         requires_setup=not bool(user and user.password_hash),
+        password_reset_available=login_password_reset_available(),
     )
 
 
@@ -114,6 +119,63 @@ def login(payload: AuthLoginRequest, request: Request, session: Session = Depend
         trusted_device=payload.trusted_device and bool(get_security_setting(session, "trusted_device_sessions_enabled", True)),
     )
     record_audit_log(session, actor="user", module="auth", action="login_success", object_type="auth_session", object_id=auth_session.id, after={"trusted_device": auth_session.trusted_device})
+    return token_response(access_token, refresh_token, access_expires_at, user, auth_session)
+
+
+@router.post("/reset-password", response_model=AuthTokenResponse)
+def reset_password_from_login(payload: AuthPasswordResetRequest, request: Request, session: Session = Depends(get_session)) -> AuthTokenResponse:
+    if not login_password_reset_available():
+        raise HTTPException(
+            status_code=503,
+            detail="Password reset is not enabled. Set LOGIN_PASSWORD_RESET_CODE in Railway, redeploy, then use that code here.",
+        )
+    user = get_auth_user(session)
+    if user is None:
+        raise HTTPException(status_code=404, detail="No auth user exists yet. Use first-time setup instead.")
+    if payload.username and payload.username != user.username:
+        record_login_attempt(session, username=payload.username, ip_address=client_ip(request), user_agent=user_agent(request), success=False, failure_reason="invalid_reset")
+        raise HTTPException(status_code=401, detail="Invalid username or reset code")
+
+    configured_code = login_password_reset_code()
+    if is_production() and not configured_code:
+        raise HTTPException(
+            status_code=503,
+            detail="Production password reset requires LOGIN_PASSWORD_RESET_CODE to be set.",
+        )
+    if configured_code and not secrets.compare_digest(payload.reset_code or "", configured_code):
+        record_login_attempt(session, username=user.username, ip_address=client_ip(request), user_agent=user_agent(request), success=False, failure_reason="invalid_reset")
+        raise HTTPException(status_code=401, detail="Invalid username or reset code")
+
+    user.password_hash = hash_password(payload.new_password)
+    user.password_set_at = utc_now()
+    user.auth_enabled = True
+    user.updated_at = utc_now()
+    session.add(user)
+
+    active_sessions = session.exec(select(AuthSession).where(AuthSession.user_id == user.id, AuthSession.revoked_at == None)).all()  # noqa: E711
+    for row in active_sessions:
+        row.revoked_at = utc_now()
+        session.add(row)
+    session.commit()
+    session.refresh(user)
+
+    access_token, refresh_token, auth_session, access_expires_at = create_session(
+        session,
+        user=user,
+        request=request,
+        device_name=payload.device_name,
+        trusted_device=payload.trusted_device and bool(get_security_setting(session, "trusted_device_sessions_enabled", True)),
+    )
+    record_login_attempt(session, username=user.username, ip_address=client_ip(request), user_agent=user_agent(request), success=True)
+    record_audit_log(
+        session,
+        actor="user",
+        module="auth",
+        action="password_reset_from_login",
+        object_type="user_auth",
+        object_id=user.id,
+        after={"revoked_sessions": len(active_sessions), "trusted_device": auth_session.trusted_device},
+    )
     return token_response(access_token, refresh_token, access_expires_at, user, auth_session)
 
 

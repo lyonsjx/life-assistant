@@ -83,6 +83,16 @@ def auth_required() -> bool:
     return bool_env("AUTH_REQUIRED", is_production())
 
 
+def login_password_reset_code() -> str | None:
+    return env("LOGIN_PASSWORD_RESET_CODE") or env("LIFE_ASSISTANT_PASSWORD_RESET_CODE")
+
+
+def login_password_reset_available() -> bool:
+    if login_password_reset_code():
+        return True
+    return not is_production() and bool_env("LOGIN_PASSWORD_RESET_ALLOW_LOCAL_NO_CODE", True)
+
+
 def local_file_watcher_enabled() -> bool:
     return bool_env("LOCAL_FILE_WATCHER_ENABLED", not is_production())
 

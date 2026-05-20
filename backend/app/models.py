@@ -1349,6 +1349,7 @@ class AuthStatus(SQLModel):
     display_name: str | None = None
     local_network_access_enabled: bool = False
     requires_setup: bool = False
+    password_reset_available: bool = False
 
 
 class AuthSetupRequest(SQLModel):
@@ -1361,6 +1362,14 @@ class AuthSetupRequest(SQLModel):
 class AuthLoginRequest(SQLModel):
     username: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=1, max_length=300)
+    device_name: str | None = Field(default=None, max_length=200)
+    trusted_device: bool = False
+
+
+class AuthPasswordResetRequest(SQLModel):
+    username: str | None = Field(default=None, max_length=120)
+    reset_code: str | None = Field(default=None, max_length=300)
+    new_password: str = Field(min_length=8, max_length=300)
     device_name: str | None = Field(default=None, max_length=200)
     trusted_device: bool = False
 

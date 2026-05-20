@@ -68,6 +68,67 @@ def test_login_success_and_failure_records_attempt(client: TestClient, session: 
     assert [attempt.success for attempt in attempts][-2:] == [False, True]
 
 
+def test_login_page_password_reset_requires_code_in_production(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    setup_login(client)
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("LOGIN_PASSWORD_RESET_CODE", raising=False)
+    monkeypatch.delenv("LIFE_ASSISTANT_PASSWORD_RESET_CODE", raising=False)
+
+    response = client.post("/auth/reset-password", json={"username": "james", "new_password": "new horse battery"})
+
+    assert response.status_code == 503
+    assert "LOGIN_PASSWORD_RESET_CODE" in response.json()["detail"]
+
+
+def test_login_page_password_reset_with_code_changes_password_and_logs_in(client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = setup_login(client)
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("LOGIN_PASSWORD_RESET_CODE", "owner-reset-code")
+
+    response = client.post(
+        "/auth/reset-password",
+        json={
+            "username": "james",
+            "reset_code": "owner-reset-code",
+            "new_password": "new horse battery",
+            "trusted_device": True,
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["access_token"]
+    assert payload["user"]["username"] == "james"
+    user = session.exec(select(UserAuth)).first()
+    assert user is not None
+    assert verify_password("new horse battery", user.password_hash)
+    assert not verify_password("correct horse battery", user.password_hash)
+    old_session = session.get(AuthSession, original["session"]["id"])
+    assert old_session is not None and old_session.revoked_at is not None
+    assert session.exec(select(AuditLog).where(AuditLog.action == "password_reset_from_login")).first() is not None
+
+    old_password = client.post("/auth/login", json={"username": "james", "password": "correct horse battery"})
+    new_password = client.post("/auth/login", json={"username": "james", "password": "new horse battery"})
+    assert old_password.status_code == 401
+    assert new_password.status_code == 200
+
+
+def test_login_page_password_reset_rejects_wrong_code(client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    setup_login(client)
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("LOGIN_PASSWORD_RESET_CODE", "owner-reset-code")
+
+    response = client.post(
+        "/auth/reset-password",
+        json={"username": "james", "reset_code": "wrong", "new_password": "new horse battery"},
+    )
+
+    assert response.status_code == 401
+    user = session.exec(select(UserAuth)).first()
+    assert user is not None
+    assert verify_password("correct horse battery", user.password_hash)
+
+
 def test_rate_limiting_creates_system_log_and_review_item(client: TestClient, session: Session) -> None:
     setup_login(client)
 

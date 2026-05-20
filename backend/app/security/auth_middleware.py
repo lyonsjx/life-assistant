@@ -18,6 +18,7 @@ OPEN_PATHS = (
     "/auth/status",
     "/auth/setup",
     "/auth/login",
+    "/auth/reset-password",
     "/auth/refresh",
     "/calendar/google/callback",
     "/core/health/production",

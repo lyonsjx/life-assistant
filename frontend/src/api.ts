@@ -579,6 +579,18 @@ export async function login(payload: { username: string; password: string; devic
   return response;
 }
 
+export async function resetLoginPassword(payload: {
+  username?: string | null;
+  reset_code?: string | null;
+  new_password: string;
+  device_name?: string | null;
+  trusted_device?: boolean;
+}): Promise<AuthTokenResponse> {
+  const response = await request<AuthTokenResponse>("/auth/reset-password", { method: "POST", body: JSON.stringify(payload) });
+  storeAuthTokens(response);
+  return response;
+}
+
 export async function logout(): Promise<void> {
   try {
     await request<{ status: string }>("/auth/logout", { method: "POST" });

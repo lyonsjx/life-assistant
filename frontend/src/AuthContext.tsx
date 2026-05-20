@@ -1,5 +1,5 @@
 import { createContext, ReactNode, useContext, useEffect, useMemo, useState } from "react";
-import { clearStoredAuthTokens, getAuthStatus, getMe, getStoredAccessToken, lockApp, login, logout, reauth as reauthRequest, setupAuth } from "./api";
+import { clearStoredAuthTokens, getAuthStatus, getMe, getStoredAccessToken, lockApp, login, logout, reauth as reauthRequest, resetLoginPassword, setupAuth } from "./api";
 import type { AuthStatus, AuthUser } from "./types";
 
 type AuthContextValue = {
@@ -12,6 +12,7 @@ type AuthContextValue = {
   reauthRequired: boolean;
   setup: (payload: { username: string; password: string; display_name?: string | null; device_name?: string | null }) => Promise<void>;
   signIn: (payload: { username: string; password: string; device_name?: string | null; trusted_device?: boolean }) => Promise<void>;
+  resetPassword: (payload: { username?: string | null; reset_code?: string | null; new_password: string; device_name?: string | null; trusted_device?: boolean }) => Promise<void>;
   signOut: () => Promise<void>;
   lock: () => Promise<void>;
   reauthenticate: (password: string) => Promise<void>;
@@ -86,7 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       async setup(payload) {
         const response = await setupAuth(payload);
         setUser(response.user);
-        setStatus({ auth_configured: true, auth_enabled: true, username: response.user.username, display_name: response.user.display_name, local_network_access_enabled: false, requires_setup: false });
+        setStatus({ auth_configured: true, auth_enabled: true, username: response.user.username, display_name: response.user.display_name, local_network_access_enabled: false, requires_setup: false, password_reset_available: status?.password_reset_available ?? false });
         setSessionExpired(false);
       },
       async signIn(payload) {
@@ -94,6 +95,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(response.user);
         setStatus((current) => current ? { ...current, auth_configured: true, auth_enabled: true, username: response.user.username, display_name: response.user.display_name, requires_setup: false } : current);
         setSessionExpired(false);
+      },
+      async resetPassword(payload) {
+        const response = await resetLoginPassword(payload);
+        setUser(response.user);
+        setStatus((current) => current ? { ...current, auth_configured: true, auth_enabled: true, username: response.user.username, display_name: response.user.display_name, requires_setup: false } : current);
+        setSessionExpired(false);
+        setReauthRequired(false);
       },
       async signOut() {
         await logout();
