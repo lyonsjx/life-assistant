@@ -1,0 +1,68 @@
+# Recipe Importer Audit
+
+Date: 2026-05-19
+
+Phase 1 audited the deterministic recipe importer against real recipe pages, then ran a small meal-plan-to-grocery-list check. The audit used `backend/scripts/recipe_audit.py`, a disposable SQLite database, and temporary artifacts under `.dev/recipe-audit/`. It did not touch the app database.
+
+## Per-URL Results
+
+| Site | URL | Recipe JSON-LD | Confidence | Status | Ingredients | Instructions | Problems |
+| --- | --- | --- | ---: | --- | ---: | ---: | --- |
+| NYT Cooking | `https://cooking.nytimes.com/recipes/1018731-buttermilk-brined-roast-chicken` | yes | 1.00 | imported | 3 | 8 | None found in the importer path. |
+| Bon Appetit | `https://www.bonappetit.com/recipe/bas-best-chocolate-chip-cookies` | yes | 1.00 | imported | 10 | 4 | Imports cleanly, but ingredients expose fraction/unit parsing problems in grocery output. |
+| Serious Eats | `https://www.seriouseats.com/the-best-chili-recipe` | yes | 1.00 | imported | 37 | 8 | Imports cleanly, but long ingredient lines expose quantity/range and pantry-match weaknesses. |
+| Smitten Kitchen | `https://smittenkitchen.com/2019/02/chocolate-puddle-cakes/` | no | n/a | failed | 0 | 0 | Page has Jetpack/microdata recipe markup (`itemprop="recipeIngredient"`) but no JSON-LD Recipe. |
+| Allrecipes | `https://www.allrecipes.com/recipe/24074/alysias-basic-meat-lasagna/` | yes | 1.00 | imported | 16 | 5 | Title was stored with HTML entity text: `Alysia&#39;s Basic Meat Lasagna`. |
+| BBC Good Food | `https://www.bbcgoodfood.com/recipes/easy-chicken-curry` | yes | 1.00 | imported | 11 | 2 | Imports cleanly. |
+| King Arthur Baking | `https://www.kingarthurbaking.com/recipes/banana-bread-recipe` | yes | 1.00 | imported | 14 | 8 | Imports cleanly. |
+| Half Baked Harvest | `https://www.halfbakedharvest.com/one-pan-chicken-zucchini-rice-pilaf/` | yes | 1.00 | imported | 16 | 1 | Instructions are a single combined numbered blob instead of separate steps. |
+| America's Test Kitchen | `https://www.americastestkitchen.com/recipes/14550-pan-seared-thick-cut-bone-in-pork-chops` | yes | 1.00 | imported wrong recipe | 6 | 2 | Importer chose `Toaster-Oven Roasted Brussels Sprouts`, likely from a related recipe JSON-LD object. |
+| Substack recipe blog | `https://anewsletter.alisoneroman.com/p/dilly-bean-stew-with-cabbage-and-frizzled-onions` | no Recipe object | n/a | failed | 0 | 0 | Final page has Article JSON-LD, not Recipe JSON-LD or recipe microdata. Needs manual import or a separate article parser. |
+
+## Ranked Root Causes
+
+1. **Ingredient parsing is the highest-impact usability gap.** Eight of ten pages imported, but the grocery list had bad quantities, bad names, and missed pantry matches. Unicode fractions, mixed numbers, ranges, parenthetical package sizes, and leading punctuation are not handled well enough.
+2. **Grocery aggregation uses units too literally.** `cup` and `cups`, `tbsp` and `tablespoons`, and similar aliases can split one ingredient into multiple grocery rows.
+3. **Recipe JSON-LD selection can choose the wrong recipe.** America's Test Kitchen exposed this: the page contains multiple Recipe objects, and the importer picked the first valid-looking one instead of the one matching the requested URL/page.
+4. **Non-JSON-LD recipe cards have no fallback.** Smitten Kitchen exposes usable Jetpack/microdata recipe ingredients and directions, but the importer fails because it only accepts JSON-LD Recipe metadata.
+5. **Instruction flattening misses numbered blobs.** Half Baked Harvest stores all directions in one HowToStep text field with embedded numbered steps; the importer saves it as one step.
+6. **HTML entity decoding is incomplete.** Allrecipes imported a title containing `&#39;`.
+7. **Article-only recipe newsletters remain structurally unsupported.** The Substack-hosted page does not expose structured recipe fields. A deterministic importer should keep this as explicit manual review unless a future article parser is intentionally added.
+
+## Grocery-List Eval
+
+The audit imported the first three successful recipes, created a disposable meal plan, and generated a grocery list with pantry removal enabled.
+
+- Result: completed.
+- Imported recipes used: NYT Cooking, Bon Appetit, Serious Eats.
+- Grocery item count: 50.
+- Exact multi-unit duplicate detected: `dark brown sugar` split across `cup` and `tablespoons`.
+- Sanity check: **failed for practical use**. The list is generated, but ingredient rows are messy enough that shopping would be annoying.
+
+Examples from the generated list:
+
+- `½ cups plus 1 Tbsp. (200 g) all-purpose flour...` became quantity `1`, no unit, and ingredient name beginning with `cups plus`.
+- `¼ tsp. ... kosher salt` became quantity `1`, no unit.
+- `¾ tsp. baking soda` lost the quantity.
+- `1/2 tablespoons whole cumin seeds` became quantity `1`, no unit.
+- `1 chicken, 3 1/2 to 4 pounds` normalized into the ingredient name.
+- Pantry `Kosher salt` did not match lines like `kosher salt or fine sea salt`.
+
+## Fix List
+
+1. Harden ingredient parsing: decode HTML entities, normalize Unicode fractions, parse mixed fractions and ranges, ignore parenthetical metric/package sizes when they are secondary, and avoid pushing leftover quantity text into ingredient names.
+2. Normalize unit aliases before grocery aggregation and pantry matching.
+3. Rank Recipe JSON-LD candidates by URL/canonical/page title/mainEntityOfPage instead of accepting the first Recipe object.
+4. Split single instruction blobs that contain numbered steps into separate RecipeInstruction rows.
+5. Add a conservative microdata/Jetpack fallback for pages with explicit `recipeIngredient` and recipe direction markup.
+6. Keep Article-only newsletter pages as failed/manual-review with clearer wording, not silent broken imports.
+
+## Audit Artifacts
+
+The raw run output and excerpts are intentionally local-only:
+
+- `.dev/recipe-audit/latest.json`
+- `.dev/recipe-audit/artifacts/*.html-excerpt.txt`
+- `.dev/recipe-audit/artifacts/*.recipe-jsonld.json`
+
+These files are not committed because they are generated network artifacts.
