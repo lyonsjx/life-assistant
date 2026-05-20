@@ -35,6 +35,7 @@ export type AppView =
   | "calendar"
   | "settings"
   | "system"
+  | "workout_logger"
   | "not_found";
 
 export type NavGroupKey = "home" | "life" | "intelligence" | "system";
@@ -79,6 +80,7 @@ export const ROUTES: RouteMeta[] = [
   { key: "grocery-list", path: "/meals/grocery", label: "Grocery List", view: "meals", module: "meals", moduleKey: "meals", icon: ShoppingBasket, group: "life", breadcrumbLabel: "Grocery List", showInMobileMore: true, showInCommandPalette: true, mealsView: "grocery" },
   { key: "housework", path: "/housework", label: "Housework", view: "housework", module: "housework", moduleKey: "housework", icon: Home, group: "life", breadcrumbLabel: "Housework", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true },
   { key: "fitness", path: "/fitness", label: "Fitness", view: "fitness", module: "fitness", moduleKey: "fitness", icon: Dumbbell, group: "life", breadcrumbLabel: "Fitness", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true },
+  { key: "workout-logger", path: "/fitness/workouts/:workoutId/log", label: "Workout Logger", view: "workout_logger", module: "fitness", moduleKey: "fitness", icon: Dumbbell, group: "life", breadcrumbLabel: "Workout Logger" },
   { key: "garmin", path: "/garmin", label: "Garmin", view: "fitness", module: "fitness", moduleKey: "fitness", icon: Dumbbell, group: "life", breadcrumbLabel: "Garmin", showInMobileMore: true, showInCommandPalette: true },
   { key: "finance", path: "/finance", label: "Finance", view: "finances", module: "finance", moduleKey: "finance", icon: DollarSign, group: "life", breadcrumbLabel: "Finance", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true, aliases: ["/finances"] },
 
@@ -116,7 +118,14 @@ export function routeForPath(pathname: string) {
   const normalized = pathname.replace(/\/+$/, "") || "/today";
   const exact = ROUTES.find((route) => route.path === normalized || route.aliases?.includes(normalized));
   if (exact) return exact;
+  const dynamic = ROUTES.find((route) => route.path.includes(":") && routePathPattern(route.path).test(normalized));
+  if (dynamic) return dynamic;
   return routePriority.find((route) => normalized.startsWith(`${route.path}/`));
+}
+
+function routePathPattern(path: string) {
+  const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/:([a-zA-Z0-9_]+)/g, "[^/]+");
+  return new RegExp(`^${escaped}$`);
 }
 
 export function viewForPath(pathname: string): { view: AppView; mealsView?: MealsRouteView; route?: RouteMeta; notFound?: boolean } {
@@ -152,6 +161,7 @@ export function breadcrumbsForPath(pathname: string) {
 }
 
 function detailBreadcrumbLabel(pathname: string) {
+  if (/\/fitness\/workouts\/[^/]+\/log/.test(pathname)) return "Log workout";
   if (/\/finance\/imports\/[^/]+/.test(pathname)) return "Import detail";
   if (/\/finance\/transactions\/[^/]+/.test(pathname)) return "Transaction detail";
   if (/\/meals\/recipes\/[^/]+/.test(pathname)) return "Recipe detail";

@@ -1,0 +1,552 @@
+import { useEffect, useMemo, useState } from "react";
+import { CheckCircle2, ChevronLeft, ChevronRight, Loader2, MoreVertical, Plus, XCircle } from "lucide-react";
+
+import {
+  completeLiftingWorkout,
+  createLiftingLog,
+  deleteLiftingLog,
+  getLiftingLogs,
+  getLiftingTemplate,
+  getLiftingWorkout,
+  getLiftingWorkouts,
+  skipLiftingWorkout,
+  updateLiftingLog,
+} from "./api";
+import { friendlyErrorMessage } from "./errorHandling";
+import { EmptyState, ErrorState, LoadingState, StatusBadge } from "./components/ui";
+import type { LiftingExerciseTemplate, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplateDetail, NewLiftingSetLog } from "./types";
+
+type SetInput = {
+  reps: string;
+  weight: string;
+  perceivedEffort: string;
+  logId: number | null;
+};
+
+type Props = {
+  workoutId: number | null;
+  onBackToPlanner: () => void;
+  onBackToFitness: () => void;
+};
+
+const inputClass =
+  "min-h-12 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-base font-semibold text-slate-950 outline-none transition focus:border-cyan-800 focus:ring-2 focus:ring-cyan-100";
+const buttonClass =
+  "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60";
+
+function formatDate(value?: string | null) {
+  if (!value) return "No date";
+  return new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date(`${value}T00:00:00`));
+}
+
+function formatNumber(value: number | null | undefined) {
+  if (value === null || value === undefined) return "";
+  return Number.isInteger(value) ? String(value) : String(Math.round(value * 10) / 10);
+}
+
+function toNumberOrNull(value: string) {
+  if (value.trim() === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function toIntegerOrNull(value: string) {
+  const parsed = toNumberOrNull(value);
+  return parsed === null ? null : Math.round(parsed);
+}
+
+function setKey(exerciseName: string, setNumber: number) {
+  return `${exerciseName}::${setNumber}`;
+}
+
+function prescription(exercise: LiftingExerciseTemplate) {
+  const sets = exercise.default_sets ?? 1;
+  const reps = exercise.default_reps ? String(exercise.default_reps) : "?";
+  const weight = exercise.default_weight !== null && exercise.default_weight !== undefined ? ` @ ${formatNumber(exercise.default_weight)} ${exercise.default_weight_unit || "lb"}` : "";
+  return `${sets} x ${reps}${weight}`;
+}
+
+function logSummary(logs: LiftingSetLog[]) {
+  return logs
+    .sort((a, b) => a.set_number - b.set_number)
+    .map((log) => `${formatNumber(log.weight)}x${log.reps ?? "?"}`)
+    .join(", ");
+}
+
+function previousExerciseSummary(
+  exerciseName: string,
+  currentWorkoutId: number,
+  workouts: LiftingWorkout[],
+  logs: LiftingSetLog[],
+) {
+  const logsByWorkout = new Map<number, LiftingSetLog[]>();
+  for (const log of logs) {
+    if (!log.lifting_workout_id || log.lifting_workout_id === currentWorkoutId || log.exercise_name !== exerciseName) continue;
+    logsByWorkout.set(log.lifting_workout_id, [...(logsByWorkout.get(log.lifting_workout_id) ?? []), log]);
+  }
+
+  const previousWorkout = workouts
+    .filter((workout) => workout.id !== currentWorkoutId && logsByWorkout.has(workout.id))
+    .sort((a, b) => b.planned_date.localeCompare(a.planned_date))[0];
+
+  if (!previousWorkout) return "First time logging this.";
+  return `Last: ${logSummary(logsByWorkout.get(previousWorkout.id) ?? [])} (${formatDate(previousWorkout.planned_date)})`;
+}
+
+function currentWorkoutLogs(workoutId: number | null, logs: LiftingSetLog[]) {
+  return workoutId ? logs.filter((log) => log.lifting_workout_id === workoutId) : [];
+}
+
+export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackToFitness }: Props) {
+  const [workout, setWorkout] = useState<LiftingWorkout | null>(null);
+  const [templateDetail, setTemplateDetail] = useState<LiftingWorkoutTemplateDetail | null>(null);
+  const [allWorkouts, setAllWorkouts] = useState<LiftingWorkout[]>([]);
+  const [logs, setLogs] = useState<LiftingSetLog[]>([]);
+  const [setInputs, setSetInputs] = useState<Record<string, SetInput>>({});
+  const [extraSets, setExtraSets] = useState<Record<number, number>>({});
+  const [expandedRpe, setExpandedRpe] = useState<Record<string, boolean>>({});
+  const [currentExerciseIndex, setCurrentExerciseIndex] = useState(0);
+  const [isLoading, setIsLoading] = useState(true);
+  const [savingSetKey, setSavingSetKey] = useState<string | null>(null);
+  const [isFinishing, setIsFinishing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const exercises = templateDetail?.exercises ?? [];
+  const activeExercise = exercises[currentExerciseIndex] ?? null;
+  const workoutLogs = useMemo(() => currentWorkoutLogs(workoutId, logs), [logs, workoutId]);
+  const hasLoggedAnySet = workoutLogs.length > 0;
+
+  const logsByKey = useMemo(() => {
+    const lookup = new Map<string, LiftingSetLog>();
+    for (const log of workoutLogs) {
+      lookup.set(setKey(log.exercise_name, log.set_number), log);
+    }
+    return lookup;
+  }, [workoutLogs]);
+
+  async function loadWorkoutLogger() {
+    if (!workoutId) {
+      setWorkout(null);
+      setTemplateDetail(null);
+      setAllWorkouts([]);
+      setLogs([]);
+      setIsLoading(false);
+      return;
+    }
+
+    setIsLoading(true);
+    setError(null);
+    try {
+      const loadedWorkout = await getLiftingWorkout(workoutId);
+      const [loadedLogs, loadedWorkouts, loadedTemplate] = await Promise.all([
+        getLiftingLogs(),
+        getLiftingWorkouts(),
+        loadedWorkout.workout_template_id ? getLiftingTemplate(loadedWorkout.workout_template_id) : Promise.resolve(null),
+      ]);
+      setWorkout(loadedWorkout);
+      setLogs(loadedLogs);
+      setAllWorkouts(loadedWorkouts);
+      setTemplateDetail(loadedTemplate);
+      setCurrentExerciseIndex(0);
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to load this workout."));
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadWorkoutLogger();
+  }, [workoutId]);
+
+  useEffect(() => {
+    if (!templateDetail || !workoutId) return;
+    const nextInputs: Record<string, SetInput> = {};
+    const currentLogs = currentWorkoutLogs(workoutId, logs);
+    for (const exercise of templateDetail.exercises) {
+      const exerciseLogs = currentLogs.filter((log) => log.exercise_name === exercise.exercise_name);
+      const highestLoggedSet = exerciseLogs.reduce((highest, log) => Math.max(highest, log.set_number), 0);
+      const totalSets = Math.max(exercise.default_sets ?? 1, highestLoggedSet);
+      for (let setNumber = 1; setNumber <= totalSets; setNumber += 1) {
+        const existing = exerciseLogs.find((log) => log.set_number === setNumber);
+        nextInputs[setKey(exercise.exercise_name, setNumber)] = {
+          reps: existing?.reps !== null && existing?.reps !== undefined ? String(existing.reps) : String(exercise.default_reps ?? ""),
+          weight: existing?.weight !== null && existing?.weight !== undefined ? formatNumber(existing.weight) : formatNumber(exercise.default_weight),
+          perceivedEffort: existing?.perceived_effort ? String(existing.perceived_effort) : "",
+          logId: existing?.id ?? null,
+        };
+      }
+    }
+    setSetInputs(nextInputs);
+  }, [templateDetail, logs, workoutId]);
+
+  function setInputValue(key: string, patch: Partial<SetInput>) {
+    const emptyRow: SetInput = { reps: "", weight: "", perceivedEffort: "", logId: null };
+    setSetInputs((current) => ({ ...current, [key]: { ...(current[key] ?? emptyRow), ...patch } }));
+  }
+
+  function totalSetsForExercise(exercise: LiftingExerciseTemplate) {
+    const existing = workoutLogs.filter((log) => log.exercise_name === exercise.exercise_name);
+    const highestLogged = existing.reduce((highest, log) => Math.max(highest, log.set_number), 0);
+    return Math.max(exercise.default_sets ?? 1, highestLogged, (exercise.default_sets ?? 1) + (extraSets[exercise.id] ?? 0));
+  }
+
+  function addSet(exercise: LiftingExerciseTemplate) {
+    const nextSetNumber = totalSetsForExercise(exercise) + 1;
+    const key = setKey(exercise.exercise_name, nextSetNumber);
+    setExtraSets((current) => ({ ...current, [exercise.id]: (current[exercise.id] ?? 0) + 1 }));
+    setSetInputs((current) => ({
+      ...current,
+      [key]: {
+        reps: String(exercise.default_reps ?? ""),
+        weight: formatNumber(exercise.default_weight),
+        perceivedEffort: "",
+        logId: null,
+      },
+    }));
+  }
+
+  function isSetDirty(row: SetInput | undefined, log: LiftingSetLog | undefined) {
+    if (!row || !log) return false;
+    return (
+      toIntegerOrNull(row.reps) !== log.reps ||
+      toNumberOrNull(row.weight) !== log.weight ||
+      (row.perceivedEffort ? Number(row.perceivedEffort) : null) !== log.perceived_effort
+    );
+  }
+
+  function payloadForSet(exercise: LiftingExerciseTemplate, setNumber: number, row: SetInput): NewLiftingSetLog {
+    return {
+      lifting_workout_id: workoutId,
+      exercise_name: exercise.exercise_name,
+      set_number: setNumber,
+      reps: toIntegerOrNull(row.reps),
+      weight: toNumberOrNull(row.weight),
+      weight_unit: exercise.default_weight_unit || "lb",
+      duration_seconds: null,
+      distance: null,
+      distance_unit: null,
+      perceived_effort: row.perceivedEffort ? Number(row.perceivedEffort) : null,
+      completed: true,
+      notes: null,
+    };
+  }
+
+  async function handleSetButton(exercise: LiftingExerciseTemplate, setNumber: number) {
+    if (!workoutId) return;
+    const key = setKey(exercise.exercise_name, setNumber);
+    const row = setInputs[key] ?? {
+      reps: String(exercise.default_reps ?? ""),
+      weight: formatNumber(exercise.default_weight),
+      perceivedEffort: "",
+      logId: null,
+    };
+    const existing = logsByKey.get(key);
+    const dirty = isSetDirty(row, existing);
+    setSavingSetKey(key);
+    setError(null);
+    try {
+      if (existing && !dirty) {
+        await deleteLiftingLog(existing.id);
+        setLogs((current) => current.filter((log) => log.id !== existing.id));
+        setInputValue(key, { logId: null });
+        setNotice(`Set ${setNumber} unmarked.`);
+        return;
+      }
+      if (existing && dirty) {
+        const updated = await updateLiftingLog(existing.id, payloadForSet(exercise, setNumber, row));
+        setLogs((current) => current.map((log) => (log.id === updated.id ? updated : log)));
+        setNotice(`Set ${setNumber} updated.`);
+        return;
+      }
+      const created = await createLiftingLog(payloadForSet(exercise, setNumber, row));
+      setLogs((current) => [created, ...current]);
+      setSetInputs((current) => ({ ...current, [key]: { ...row, logId: created.id } }));
+      setNotice(`Set ${setNumber} logged.`);
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to save this set."));
+    } finally {
+      setSavingSetKey(null);
+    }
+  }
+
+  function unloggedSetCount() {
+    let count = 0;
+    for (const exercise of exercises) {
+      for (let setNumber = 1; setNumber <= totalSetsForExercise(exercise); setNumber += 1) {
+        if (!logsByKey.has(setKey(exercise.exercise_name, setNumber))) count += 1;
+      }
+    }
+    return count;
+  }
+
+  async function finishWorkout() {
+    if (!workoutId) return;
+    const missing = unloggedSetCount();
+    if (missing > 0) {
+      const confirmed = window.confirm(`You have ${missing} unlogged set${missing === 1 ? "" : "s"}. Finish anyway?`);
+      if (!confirmed) return;
+    }
+    setIsFinishing(true);
+    setError(null);
+    try {
+      await completeLiftingWorkout(workoutId);
+      onBackToPlanner();
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to finish this workout."));
+    } finally {
+      setIsFinishing(false);
+    }
+  }
+
+  async function skipWorkout() {
+    if (!workoutId) return;
+    const confirmed = window.confirm("Skip this workout and head back to Planner?");
+    if (!confirmed) return;
+    setIsFinishing(true);
+    setError(null);
+    try {
+      await skipLiftingWorkout(workoutId);
+      onBackToPlanner();
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to skip this workout."));
+    } finally {
+      setIsFinishing(false);
+    }
+  }
+
+  if (!workoutId) {
+    return (
+      <section className="mx-auto w-full max-w-2xl rounded-xl border border-stone-200 bg-white p-5 shadow-sm">
+        <EmptyState
+          title="Open a scheduled lift to start logging."
+          description="Use Planner or the Fitness lifting list to open a workout session."
+          actions={
+            <button type="button" className={`${buttonClass} bg-cyan-800 text-white hover:bg-cyan-900`} onClick={onBackToFitness}>
+              Open Fitness
+            </button>
+          }
+        />
+      </section>
+    );
+  }
+
+  if (isLoading) return <LoadingState label="Loading workout logger" />;
+
+  if (error && !workout) {
+    return (
+      <section className="mx-auto w-full max-w-2xl">
+        <ErrorState
+          title="Workout logger could not open."
+          message={error}
+          actions={<button type="button" className={`${buttonClass} bg-cyan-800 text-white hover:bg-cyan-900`} onClick={onBackToFitness}>Back to Fitness</button>}
+        />
+      </section>
+    );
+  }
+
+  if (!workout) {
+    return (
+      <section className="mx-auto w-full max-w-2xl">
+        <ErrorState title="Workout not found." message="This workout may have been removed or lives in another environment." />
+      </section>
+    );
+  }
+
+  return (
+    <section className="mx-auto grid w-full max-w-2xl gap-4">
+      <header className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <button type="button" className="mb-3 inline-flex min-h-10 items-center gap-2 rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={onBackToPlanner}>
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              Planner
+            </button>
+            <h2 className="text-2xl font-semibold text-slate-950">{workout.title}</h2>
+            <p className="mt-1 text-sm text-stone-600">{formatDate(workout.planned_date)} · {workout.planned_duration_minutes} min · {workout.focus}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <StatusBadge status={workout.status} />
+              {templateDetail?.template ? <span className="rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-xs font-semibold text-stone-700">{templateDetail.template.name}</span> : null}
+            </div>
+          </div>
+          <details className="relative">
+            <summary className="flex min-h-11 w-11 cursor-pointer list-none items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700" aria-label="Workout options">
+              <MoreVertical className="h-5 w-5" aria-hidden="true" />
+            </summary>
+            <div className="absolute right-0 z-10 mt-2 w-44 rounded-lg border border-stone-200 bg-white p-2 shadow-lg">
+              <button type="button" className="flex min-h-11 w-full items-center rounded-md px-3 py-2 text-left text-sm font-semibold text-rose-700 hover:bg-rose-50" onClick={() => void skipWorkout()}>
+                Skip this workout
+              </button>
+            </div>
+          </details>
+        </div>
+        <button
+          type="button"
+          className={`${buttonClass} mt-4 w-full ${hasLoggedAnySet ? "bg-slate-900 text-white hover:bg-slate-800" : "border border-stone-300 bg-stone-100 text-stone-500"}`}
+          disabled={!hasLoggedAnySet || isFinishing}
+          onClick={() => void finishWorkout()}
+        >
+          {isFinishing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
+          Finish workout
+        </button>
+      </header>
+
+      {notice ? (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">{notice}</div>
+      ) : null}
+      {error ? (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-900">{error}</div>
+      ) : null}
+
+      {exercises.length ? (
+        <nav className="overflow-x-auto rounded-xl border border-stone-200 bg-white p-2 shadow-sm" aria-label="Workout exercise progress">
+          <div className="flex min-w-max gap-2">
+            {exercises.map((exercise, index) => (
+              <button
+                key={exercise.id}
+                type="button"
+                className={`min-h-11 rounded-lg px-3 py-2 text-sm font-semibold ${
+                  index === currentExerciseIndex ? "bg-cyan-800 text-white" : "bg-stone-100 text-stone-700"
+                }`}
+                onClick={() => setCurrentExerciseIndex(index)}
+              >
+                {exercise.exercise_name}
+              </button>
+            ))}
+          </div>
+        </nav>
+      ) : null}
+
+      {!activeExercise ? (
+        <EmptyState title="No exercise template is attached." description="This workout exists, but it does not have exercise prescriptions yet. Open Fitness templates to add exercises." />
+      ) : (
+        <article className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
+          <div>
+            <p className="text-sm font-semibold uppercase tracking-wide text-cyan-700">Current exercise</p>
+            <h3 className="mt-1 text-3xl font-semibold text-slate-950">{activeExercise.exercise_name}</h3>
+            <p className="mt-2 text-base font-semibold text-slate-700">{prescription(activeExercise)}</p>
+            {activeExercise.notes ? <p className="mt-2 text-sm leading-6 text-stone-600">{activeExercise.notes}</p> : null}
+            <p className="mt-3 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm font-semibold text-stone-700">
+              {previousExerciseSummary(activeExercise.exercise_name, workout.id, allWorkouts, logs)}
+            </p>
+          </div>
+
+          <div className="mt-5 grid gap-3">
+            {Array.from({ length: totalSetsForExercise(activeExercise) }, (_, index) => {
+              const setNumber = index + 1;
+              const key = setKey(activeExercise.exercise_name, setNumber);
+              const row = setInputs[key] ?? { reps: String(activeExercise.default_reps ?? ""), weight: formatNumber(activeExercise.default_weight), perceivedEffort: "", logId: null };
+              const existing = logsByKey.get(key);
+              const done = Boolean(existing);
+              const dirty = isSetDirty(row, existing);
+              return (
+                <section key={key} className={`rounded-xl border p-3 ${done ? "border-emerald-200 bg-emerald-50/70" : "border-stone-200 bg-stone-50"}`}>
+                  <div className="grid grid-cols-[4rem_1fr_1fr] gap-2">
+                    <div className="flex min-h-12 items-center text-sm font-bold text-slate-800">Set {setNumber}</div>
+                    <label className="grid gap-1 text-xs font-semibold uppercase tracking-wide text-stone-500">
+                      Reps
+                      <input
+                        aria-label={`Set ${setNumber} reps for ${activeExercise.exercise_name}`}
+                        className={inputClass}
+                        inputMode="numeric"
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={row.reps}
+                        onChange={(event) => setInputValue(key, { reps: event.target.value })}
+                      />
+                    </label>
+                    <label className="grid gap-1 text-xs font-semibold uppercase tracking-wide text-stone-500">
+                      Weight
+                      <input
+                        aria-label={`Set ${setNumber} weight for ${activeExercise.exercise_name}`}
+                        className={inputClass}
+                        inputMode="decimal"
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        value={row.weight}
+                        onChange={(event) => setInputValue(key, { weight: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className={`${buttonClass} flex-1 ${done && !dirty ? "border border-emerald-300 bg-white text-emerald-800" : "bg-emerald-700 text-white hover:bg-emerald-800"}`}
+                      disabled={savingSetKey === key}
+                      onClick={() => void handleSetButton(activeExercise, setNumber)}
+                    >
+                      {savingSetKey === key ? (
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : done && !dirty ? (
+                        <XCircle className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      {done && !dirty ? "Undo" : dirty ? "Save" : "Done"}
+                    </button>
+                    <button
+                      type="button"
+                      className={`${buttonClass} border border-stone-300 bg-white text-slate-700`}
+                      onClick={() => setExpandedRpe((current) => ({ ...current, [key]: !current[key] }))}
+                    >
+                      RPE{row.perceivedEffort ? ` ${row.perceivedEffort}` : ""}
+                    </button>
+                  </div>
+                  {expandedRpe[key] ? (
+                    <div className="mt-3 grid grid-cols-5 gap-2" aria-label={`RPE picker for set ${setNumber}`}>
+                      {Array.from({ length: 10 }, (_, rpeIndex) => {
+                        const rpe = String(rpeIndex + 1);
+                        const selected = row.perceivedEffort === rpe;
+                        return (
+                          <button
+                            key={rpe}
+                            type="button"
+                            className={`min-h-11 rounded-lg text-sm font-semibold ${selected ? "bg-cyan-800 text-white" : "border border-stone-300 bg-white text-slate-700"}`}
+                            onClick={() => setInputValue(key, { perceivedEffort: selected ? "" : rpe })}
+                          >
+                            {rpe}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </section>
+              );
+            })}
+          </div>
+
+          <button type="button" className={`${buttonClass} mt-4 w-full border border-stone-300 bg-white text-slate-700 hover:border-cyan-800 hover:text-cyan-900`} onClick={() => addSet(activeExercise)}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Add set
+          </button>
+        </article>
+      )}
+
+      {exercises.length ? (
+        <div className="sticky bottom-20 z-20 grid grid-cols-2 gap-2 rounded-xl border border-stone-200 bg-white/95 p-2 shadow-lg backdrop-blur md:static md:shadow-sm">
+          <button
+            type="button"
+            className={`${buttonClass} border border-stone-300 bg-white text-slate-700`}
+            disabled={currentExerciseIndex === 0}
+            onClick={() => setCurrentExerciseIndex((current) => Math.max(0, current - 1))}
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            Previous
+          </button>
+          <button
+            type="button"
+            className={`${buttonClass} bg-cyan-800 text-white hover:bg-cyan-900`}
+            disabled={currentExerciseIndex >= exercises.length - 1}
+            onClick={() => setCurrentExerciseIndex((current) => Math.min(exercises.length - 1, current + 1))}
+          >
+            Next exercise
+            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
+    </section>
+  );
+}

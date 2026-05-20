@@ -70,6 +70,7 @@ type PlannerCalendarPageProps = {
   onSyncTimeBlock: (block: TimeBlock) => Promise<void>;
   onDeleteGoogleEvent: (block: TimeBlock) => Promise<void>;
   onNavigate: (view: string) => void;
+  onStartWorkout: (workoutId: number) => void;
 };
 
 type PlannerSlotRecovery = {
@@ -238,6 +239,7 @@ export default function PlannerCalendarPage({
   onSyncTimeBlock,
   onDeleteGoogleEvent,
   onNavigate,
+  onStartWorkout,
 }: PlannerCalendarPageProps) {
   const { confirm, confirmationDialog } = useConfirmDialog();
   const calendarRef = useRef<FullCalendar>(null);
@@ -780,6 +782,10 @@ export default function PlannerCalendarPage({
           onSyncTimeBlock={(block) => refreshAfterBlockAction(() => onSyncTimeBlock(block))}
           onDeleteGoogleEvent={(block) => refreshAfterBlockAction(() => onDeleteGoogleEvent(block))}
           onNavigate={onNavigate}
+          onStartWorkout={(workoutId) => {
+            setSelectedBlock(null);
+            onStartWorkout(workoutId);
+          }}
         />
       ) : null}
 
