@@ -11,17 +11,17 @@ Summary: 7/12 fixtures matched expectations; 5 surfaced parser or workflow gaps.
 | Fixture | Scenario | Parser | Parser confidence | Run status | Rows | Account result | Findings |
 | --- | --- | --- | ---: | --- | ---: | --- | --- |
 | `td_chequing_normal.csv` | TD chequing CSV with normal transactions | td_csv | 0.85 | needs_review | 3 | TD Chequing (auto_detected) | No issues found. |
-| `td_chequing_edge_cases.csv` | TD chequing CSV with negative amounts, foreign currency, and refunds | td_csv | 0.85 | needs_review | 3 | TD Chequing (auto_detected) | Row 1: amount 5.0 != -5.0 |
+| `td_chequing_edge_cases.csv` | TD chequing CSV with negative amounts, foreign currency, and refunds | td_csv | 0.85 | needs_review | 3 | TD Chequing (auto_detected) | No issues found. |
 | `td_infinite_quoted_commas.csv` | TD Visa CSV with merchant text containing commas | td_csv | 0.85 | needs_review | 2 | TD Infinite Visa (auto_detected) | No issues found. |
 | `td_infinite_mixed_case_headers.csv` | TD Visa CSV with mixed-case headers | td_csv | 0.85 | needs_review | 2 | TD Infinite Visa (auto_detected) | No issues found. |
-| `td_usd_multicurrency.ofx` | OFX/QFX with multi-currency account context | td_ofx_qfx | 0.75 | needs_review | 2 | TD USD Visa (auto_detected) | Row 1: currency CAD != USD; Row 2: currency CAD != USD |
+| `td_usd_multicurrency.ofx` | OFX/QFX with multi-currency account context | td_ofx_qfx | 0.75 | needs_review | 2 | TD USD Visa (auto_detected) | No issues found. |
 | `td_chequing_missing_fitid_name.qfx` | OFX/QFX with a transaction missing FITID or NAME | td_ofx_qfx | 0.75 | needs_review | 3 | TD Chequing (auto_detected) | No issues found. |
 | `amex_statement_synthetic.pdf` | American Express synthetic PDF statement | amex_pdf | 0.8 | needs_review | 3 | American Express (auto_detected) | No issues found. |
-| `generic_mixed_dates.csv` | Generic CSV with mixed date formats | td_csv | 0.45 | needs_mapping | 3 | none (needs_mapping) | Row 3: date none != 2026-05-22 |
+| `generic_mixed_dates.csv` | Generic CSV with mixed date formats | td_csv | 0.85 | needs_mapping | 3 | none (needs_mapping) | No issues found. |
 | `generic_extra_columns.csv` | Generic CSV with extra unknown columns | td_csv | 0.85 | needs_mapping | 2 | none (needs_mapping) | No issues found. |
-| `generic_blank_rows_footer.csv` | CSV with leading blank rows and footer text rows | td_csv | 0.45 | needs_mapping | 0 | none (needs_mapping) | Expected 2 parsed rows, got 0. |
+| `generic_blank_rows_footer.csv` | CSV with leading blank rows and footer text rows | td_csv | 0.85 | needs_mapping | 2 | none (needs_mapping) | No issues found. |
 | `generic_empty_headers.csv` | Empty CSV with headers only | td_csv | 0.45 | needs_mapping | 0 | none (needs_mapping) | No issues found. |
-| `generic_malformed.csv` | Malformed CSV with mismatched quote/column count | td_csv | 0.45 | needs_mapping | 1 | none (needs_mapping) | Expected 0 parsed rows, got 1. |
+| `generic_malformed.csv` | Malformed CSV with mismatched quote/column count | td_csv |  | failed | 0 | none (unresolved) | No issues found. |
 
 ## Row Samples
 
@@ -35,7 +35,7 @@ Summary: 7/12 fixtures matched expectations; 5 surfaced parser or workflow gaps.
 
 - Status: `needs_review`
 - Error/warning: none
-- Parsed rows: 2026-05-06 · 5 CAD · [Demo] Debit adjustment with negative sign · needs_review · confidence 0.85<br>2026-05-07 · -18.99 USD · [Demo] US terminal purchase · needs_review · confidence 0.85<br>2026-05-08 · 12.34 CAD · [Demo] Store refund · needs_review · confidence 0.85
+- Parsed rows: 2026-05-06 · -5 CAD · [Demo] Debit adjustment with negative sign · needs_review · confidence 0.85<br>2026-05-07 · -18.99 USD · [Demo] US terminal purchase · needs_review · confidence 0.85<br>2026-05-08 · 12.34 CAD · [Demo] Store refund · needs_review · confidence 0.85
 - Fixture note: Checks sign handling for already-negative debit exports and mixed-currency rows.
 
 ### `td_infinite_quoted_commas.csv`
@@ -54,7 +54,7 @@ Summary: 7/12 fixtures matched expectations; 5 surfaced parser or workflow gaps.
 
 - Status: `needs_review`
 - Error/warning: none
-- Parsed rows: 2026-05-14 · -45.67 CAD · [Demo] US Online Store Card purchase · needs_review · confidence 0.8<br>2026-05-15 · 100 CAD · [Demo] Payment Received · needs_review · confidence 0.8
+- Parsed rows: 2026-05-14 · -45.67 USD · [Demo] US Online Store Card purchase · needs_review · confidence 0.8<br>2026-05-15 · 100 USD · [Demo] Payment Received · needs_review · confidence 0.8
 - Fixture note: Checks whether CURDEF/account context is carried to row currency.
 
 ### `td_chequing_missing_fitid_name.qfx`
@@ -74,7 +74,7 @@ Summary: 7/12 fixtures matched expectations; 5 surfaced parser or workflow gaps.
 
 - Status: `needs_mapping`
 - Error/warning: One or more rows could not be confidently mapped.
-- Parsed rows: 2026-05-20 · -4.5 CAD · [Demo] Coffee shop · needs_review · confidence 0.85<br>2026-05-21 · -87.32 CAD · [Demo] Grocery · needs_review · confidence 0.85<br>? · -19.99 CAD · [Demo] Book store · needs_review · confidence 0.35
+- Parsed rows: 2026-05-20 · -4.5 CAD · [Demo] Coffee shop · needs_review · confidence 0.85<br>2026-05-21 · -87.32 CAD · [Demo] Grocery · needs_review · confidence 0.85<br>2026-05-22 · -19.99 CAD · [Demo] Book store · needs_review · confidence 0.85
 
 ### `generic_extra_columns.csv`
 
@@ -86,7 +86,7 @@ Summary: 7/12 fixtures matched expectations; 5 surfaced parser or workflow gaps.
 
 - Status: `needs_mapping`
 - Error/warning: none
-- Parsed rows: No parsed rows.
+- Parsed rows: 2026-05-24 · -33.45 CAD · [Demo] Hardware Store · needs_review · confidence 0.85<br>2026-05-25 · 12 CAD · [Demo] Refund · needs_review · confidence 0.85
 
 ### `generic_empty_headers.csv`
 
@@ -96,10 +96,17 @@ Summary: 7/12 fixtures matched expectations; 5 surfaced parser or workflow gaps.
 
 ### `generic_malformed.csv`
 
-- Status: `needs_mapping`
-- Error/warning: One or more rows could not be confidently mapped.
-- Parsed rows: 2026-05-26 ·  CAD · [Demo] Broken quote,-12.34,CAD
- · needs_review · confidence 0.35
+- Status: `failed`
+- Error/warning: CSV parse error: unexpected end of data
+- Parsed rows: No parsed rows.
+
+## Phase 2 Summary
+
+- Fixed `td_chequing_edge_cases.csv`: debit-column values are normalized as expenses whether the export writes `5.00` or `-5.00`.
+- Fixed `td_usd_multicurrency.ofx`: OFX/QFX rows now inherit `CURDEF`/row currency instead of defaulting to CAD.
+- Fixed `generic_mixed_dates.csv`: DD-MMM-YY dates such as `22-May-26` now parse.
+- Fixed `generic_blank_rows_footer.csv`: CSV parsing now finds the real header after leading blank rows and skips footer/note rows.
+- Fixed `generic_malformed.csv`: malformed quoted CSV now fails clearly instead of producing a partial bogus row.
 
 ## Ranked Fix List
 
