@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from datetime import date as Date, datetime, time, timezone
+from typing import Any
 
+from sqlalchemy import Column, JSON
 from sqlmodel import Field, SQLModel
 
 from .config import backup_dir, finance_import_dir, housework_photo_dir
@@ -772,7 +774,7 @@ class InsightBase(SQLModel):
     data_start_date: Date | None = Field(default=None, index=True)
     data_end_date: Date | None = Field(default=None, index=True)
     raw_context_json: str | None = None
-    evidence_json: str | None = None
+    evidence_json: list[dict[str, Any]] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
 
 
 class Insight(InsightBase, table=True):
@@ -810,7 +812,7 @@ class InsightUpdate(SQLModel):
     data_start_date: Date | None = None
     data_end_date: Date | None = None
     raw_context_json: str | None = None
-    evidence_json: str | None = None
+    evidence_json: list[dict[str, Any]] | None = None
 
 
 class InsightRuleBase(SQLModel):

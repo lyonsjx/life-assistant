@@ -19,6 +19,7 @@ from app.models import (
     BackupRun,
     CleaningJob,
     FinanceImportRun,
+    FeatureFlag,
     GarminDailyStepMetric,
     GarminRecoveryMetric,
     GarminSleepMetric,
@@ -31,6 +32,7 @@ from app.models import (
     TimeBlock,
     utc_now,
 )
+from app.insights.ai_runner import run_ai_weekly_insights
 from app.scheduling.seed import seed_default_scheduling_data
 
 
@@ -99,6 +101,15 @@ def add_hard_run_with_recovery_context(session: Session) -> RunningWorkout:
     session.commit()
     session.refresh(workout)
     return workout
+
+
+def enable_flag(session: Session, key: str) -> None:
+    flag = session.exec(select(FeatureFlag).where(FeatureFlag.key == key)).first()
+    if flag is None:
+        flag = FeatureFlag(key=key, enabled=True, description=f"Test flag {key}")
+    flag.enabled = True
+    session.add(flag)
+    session.commit()
 
 
 def test_run_today_creates_low_sleep_and_readiness_insights(client: TestClient, session: Session) -> None:
@@ -241,3 +252,141 @@ def test_critical_schedule_conflict_creates_critical_insight(client: TestClient,
     assert insight is not None
     assert insight.severity == "critical"
     assert insight.created_review_item_id is not None
+
+
+def test_ai_weekly_runner_persists_evidence_and_clamps_severity(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    add_time_block(session, title="Late finance review", category="finance", start=time(21, 0), minutes=60)
+    add_time_block(session, title="Skipped run", category="fitness", start=time(7, 0), minutes=45)
+
+    def fake_generate_ai_response(**kwargs):
+        return {
+            "hypotheses": [
+                {
+                    "title": "Late admin blocks may be crowding recovery",
+                    "description": "Finance and fitness signals landed in the same week, so this is worth watching as a pattern rather than a rule.",
+                    "severity": "critical",
+                    "source_module": "planner",
+                    "confidence_score": 0.74,
+                    "evidence_keys": ["planner.blocks_by_category", "fitness.sessions_by_status"],
+                }
+            ]
+        }
+
+    monkeypatch.setattr("app.insights.ai_runner.generate_ai_response", fake_generate_ai_response)
+
+    run = run_ai_weekly_insights(session, week_start=TODAY)
+
+    assert run.status == "completed"
+    assert run.insights_created == 1
+    insight = session.exec(select(Insight).where(Insight.source_module == "ai_insights")).first()
+    assert insight is not None
+    assert insight.insight_type == "hypothesis"
+    assert insight.severity == "info"
+    assert insight.evidence_json
+    assert {item["key"] for item in insight.evidence_json} == {"planner.blocks_by_category", "fitness.sessions_by_status"}
+
+
+def test_ai_weekly_runner_no_key_is_completed_noop(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_generate_ai_response(**kwargs):
+        raise RuntimeError("OPENAI_API_KEY is not configured.")
+
+    monkeypatch.setattr("app.insights.ai_runner.generate_ai_response", fake_generate_ai_response)
+
+    run = run_ai_weekly_insights(session, week_start=TODAY)
+
+    assert run.status == "completed"
+    assert run.insights_created == 0
+    assert "OpenAI is not configured" in (run.error_message or "")
+    assert session.exec(select(Insight).where(Insight.source_module == "ai_insights")).first() is None
+
+
+def test_ai_weekly_runner_drops_unknown_evidence(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_generate_ai_response(**kwargs):
+        return {
+            "hypotheses": [
+                {
+                    "title": "Unsupported pattern",
+                    "description": "This should not be saved because it cites no valid evidence.",
+                    "severity": "info",
+                    "source_module": "ai_insights",
+                    "confidence_score": 0.6,
+                    "evidence_keys": ["not.present"],
+                }
+            ]
+        }
+
+    monkeypatch.setattr("app.insights.ai_runner.generate_ai_response", fake_generate_ai_response)
+
+    run = run_ai_weekly_insights(session, week_start=TODAY)
+
+    assert run.status == "completed"
+    assert run.insights_created == 0
+    assert session.exec(select(Insight).where(Insight.source_module == "ai_insights")).first() is None
+
+
+def test_run_ai_weekly_endpoint_rate_limits_with_next_available(client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    enable_flag(session, "ai_insights_enabled")
+
+    def fake_generate_ai_response(**kwargs):
+        return {
+            "hypotheses": [
+                {
+                    "title": "A watchable weekly pattern",
+                    "description": "The weekly data supports a gentle hypothesis to review later.",
+                    "severity": "high",
+                    "source_module": "ai_insights",
+                    "confidence_score": 0.7,
+                    "evidence_keys": ["planner.blocks_by_status"],
+                }
+            ]
+        }
+
+    monkeypatch.setattr("app.insights.ai_runner.generate_ai_response", fake_generate_ai_response)
+
+    first = client.post(f"/insights/run-ai-weekly?week_start={TODAY.isoformat()}")
+    second = client.post(f"/insights/run-ai-weekly?week_start={TODAY.isoformat()}")
+
+    assert first.status_code == 200
+    assert first.json()["skipped"] is False
+    assert second.status_code == 200
+    payload = second.json()
+    assert payload["skipped"] is True
+    assert payload["last_run_id"] == first.json()["id"]
+    assert payload["next_available_at"]
+
+
+def test_run_ai_weekly_endpoint_requires_feature_flag(client: TestClient) -> None:
+    response = client.post(f"/insights/run-ai-weekly?week_start={TODAY.isoformat()}")
+
+    assert response.status_code == 403
+
+
+def test_today_dashboard_excludes_ai_insights(client: TestClient, session: Session) -> None:
+    session.add(
+        Insight(
+            title="AI pattern should stay off Today",
+            description="AI insights live on the Insights page only.",
+            insight_type="hypothesis",
+            source_module="ai_insights",
+            severity="info",
+            status="active",
+        )
+    )
+    session.add(
+        Insight(
+            title="Deterministic insight can show",
+            description="This one is rule-based.",
+            insight_type="suggestion",
+            source_module="planner",
+            severity="info",
+            status="active",
+        )
+    )
+    session.commit()
+
+    response = client.get(f"/dashboard/today?date={TODAY.isoformat()}")
+
+    assert response.status_code == 200
+    titles = {item["title"] for item in response.json()["top_insights"]}
+    assert "Deterministic insight can show" in titles
+    assert "AI pattern should stay off Today" not in titles

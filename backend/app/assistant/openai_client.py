@@ -61,7 +61,7 @@ class AssistantIntentResponse(BaseModel):
     proposals: list[dict[str, Any]] = Field(default_factory=list)
 
 
-def generate_ai_response(*, user_text: str, context: dict[str, Any], model: str | None = None) -> dict[str, Any]:
+def generate_ai_response(*, user_text: str, context: dict[str, Any], model: str | None = None, system_prompt: str | None = None) -> dict[str, Any]:
     if not ai_assistant_available():
         raise RuntimeError("OPENAI_API_KEY is not configured.")
 
@@ -77,7 +77,7 @@ def generate_ai_response(*, user_text: str, context: dict[str, Any], model: str 
     response = client.chat.completions.create(  # pragma: no cover - exercised only with optional API key.
         model=model_name,
         messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt or SYSTEM_PROMPT},
             {"role": "user", "content": prompt},
         ],
         response_format={"type": "json_object"},

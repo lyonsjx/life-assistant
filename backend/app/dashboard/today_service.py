@@ -315,7 +315,7 @@ def get_today_dashboard(session: Session, target_date: date) -> TodayDashboardSu
     return TodayDashboardSummary(
         date=target_date,
         daily_autopilot=build_daily_autopilot(session, target_date).model_dump(mode="json"),
-        top_insights=active_insights(session, limit=5),
+        top_insights=active_insights(session, exclude_source_module="ai_insights", limit=5),
         today_time_blocks=blocks,
         top_priority_action_items=actions[:5],
         open_review_items=review_items,
