@@ -1,0 +1,199 @@
+# Meal Planning Flow Audit
+
+Date: 2026-05-19
+
+Phase 1 walked the path from recipe library to meal plan, grocery list, shopping/prep scheduling, and feedback loop using a disposable smoke backend. It did not touch the app database.
+
+## Audit Context
+
+- Backend URL: `http://127.0.0.1:52913`
+- Disposable database: `/var/folders/_7/pgr9d0hn63jdd7_71gsn2n0h0000gn/T/life-assistant-smoke-87t8yehj/life_assistant_smoke.db`
+- Local artifacts: `/Users/jameslyons/projects/life-assistant/.dev/meal-planning-audit`
+- Week under audit: `2026-05-25`
+
+## Seed the recipe library
+
+**What worked**
+- Imported `chocolate puddle cakes`.
+- Imported `Easy chicken curry`.
+- Imported `Banana Bread`.
+- Imported `BA’s Best Chocolate Chip Cookies`.
+- Imported `One Pan Herb Butter Chicken and Zucchini Rice Pilaf`.
+- Imported `Buttermilk-Brined Roast Chicken`.
+- Recipe library now has 12 recipes; 2 favorites marked; 3 pantry staples created.
+
+**What broke or surprised me**
+- **medium: Recipe import failed during seed.** `https://www.allrecipes.com/recipe/24074/alysias-basic-meat-lasagna/` returned status `failed`: Recipe page appears restricted or login-required. HTTP 403.
+
+**Silently dropped or hidden data**
+- None found.
+
+## Pick recipes for the week
+
+**What worked**
+- Browse path works: `/meals/recipes` returned 12 recipes and 5 favorites to choose from.
+- Recommendation path works: generated 8 suggestions; top score is 45.0.
+- Auto-generate path works: created `Meal Plan 2026-05-25` with 8 entries.
+
+**What broke or surprised me**
+- **high: Accepting a recipe recommendation does not put it on a meal plan.** POST `/meals/recommendations/{id}/plan` only marks the recommendation as `planned`; it does not create or attach a `MealPlanEntry`, so the user still has to manually place the recipe.
+
+**Silently dropped or hidden data**
+- Recommendation approval increments recipe planning metadata but does not surface a concrete next step in the meal plan.
+
+## Build the meal plan
+
+**What worked**
+- Manual plan assembly works: same recipe twice, imported recipes, and edge-case recipes produced 6 entries.
+
+**What broke or surprised me**
+- **medium: Ingredient-only recipes can enter meal plans without warning.** The backend allows a recipe with ingredients but no instructions to be planned and used in groceries; this is flexible, but the UI should call out incomplete recipes.
+
+**Silently dropped or hidden data**
+- A recipe created without a servings field is silently normalized to `1`, so the app cannot distinguish unknown yield from single-serving.
+
+## Generate and adjust the grocery list
+
+**What worked**
+- Grocery generation works: 32 items across 6 categories.
+- Generated grocery rows preserve `source_recipe_ids` for recipe traceability.
+- Manual item add, item check-off, and item removal endpoints work.
+- Low-stock pantry staples can be pushed into the list (3 added).
+- Text export is grouped and checkbox-friendly for a phone.
+
+**What broke or surprised me**
+- **medium: Pantry matching did not flag any generated rows.** Seeded pantry staples did not match the generated list. This may be recipe-dependent, but it leaves the user to manually remove known staples.
+
+**Silently dropped or hidden data**
+- The grocery API returns recipe IDs, not recipe names; the text export also omits source recipes, so the phone list is not self-explanatory when an item looks odd.
+
+## Hand grocery shopping and meal prep to Planner
+
+**What worked**
+- Shopping trip can become a meals ScheduleRequest and then a Planner TimeBlock after processing pending requests.
+- Meal prep can become a meals ScheduleRequest and then a Planner TimeBlock after processing pending requests.
+- Conflict detection sees meal workflow gaps such as orphan shopping/prep requests.
+
+**What broke or surprised me**
+- **high: `create-planner-block` does not create a TimeBlock.** For shopping trips and meal prep, the endpoint named `create-planner-block` returns the existing ScheduleRequest. The user still has to run Planner processing before a calendar block appears.
+
+**Silently dropped or hidden data**
+- None found.
+
+## Use the grocery list
+
+**What worked**
+- Checking items and completing the whole grocery list works; completion marks every item checked.
+
+**What broke or surprised me**
+- No issues found.
+
+**Silently dropped or hidden data**
+- Completing the grocery list does not complete the related ShoppingTrip; the user must mark both separately.
+- Completing grocery items does not adjust pantry quantities. That may be correct for safety, but it is not surfaced to the user.
+
+## Close the loop with made/skipped meals
+
+**What worked**
+- Mark-made with feedback updates the MealPlanEntry and recipe feedback aggregates.
+- Mark-skipped updates the MealPlanEntry and recipe skip counters.
+- Recommendation generation still works after made/skipped feedback.
+- Meals dashboard reflects the active meal plan after planning and feedback.
+
+**What broke or surprised me**
+- No issues found.
+
+**Silently dropped or hidden data**
+- None found.
+
+## Frontend walk-through
+
+**What worked**
+- `Dashboard` view is present in `MealsSection.tsx`.
+- `Recipes` view is present in `MealsSection.tsx`.
+- `Meal Plan` view is present in `MealsSection.tsx`.
+- `Grocery List` view is present in `MealsSection.tsx`.
+- `Pantry` view is present in `MealsSection.tsx`.
+- `Shopping` view is present in `MealsSection.tsx`.
+- `Recipe Imports` view is present in `MealsSection.tsx`.
+- `Meal Prep` view is present in `MealsSection.tsx`.
+- The major CTAs are present, but they are spread across separate tabs rather than a single guided handoff.
+
+**What broke or surprised me**
+- **high: Meal Prep recipe selection is still ID/manual-note based.** The prep form asks the user to type recipe IDs instead of choosing recipes from the week, which breaks the otherwise guided workflow.
+- **medium: Grocery quick item form still uses placeholder-only labels.** The grocery item add row uses bare inputs for item, quantity, and unit. That is fast on desktop but weak for mobile/accessibility.
+
+**Silently dropped or hidden data**
+- The frontend has enough views to complete the flow, but the user must know the order: generate plan -> generate grocery list -> create shopping trip -> process Planner requests -> schedule prep.
+
+## Grocery List Text Sample
+
+```text
+Audit Week Meal Plan Grocery List
+
+Bakery:
+- [ ] 0.75 small bunch of coriander leaves chopped
+
+Beverages:
+- [x] 1 case Sparkling water
+
+Dairy & Eggs:
+- [ ] 75 g Greek yogurt
+- [ ] 3 egg yolk
+- [ ] 3.22222 large egg
+
+Meat & Seafood:
+- [ ] 4.5 chicken thighs boneless and skinless
+
+Other:
+- [ ] 0.111111 tsp King Arthur Pure Vanilla Extract
+- [ ] 0.25 cup King Arthur Unbleached All-Purpose Flour
+- [ ] 0.333333 tbsp apricot jam or orange marmalade, optional but tasty
+- [ ] 0.111111 tsp baking powder
+- [ ] 0.111111 tsp baking soda
+- [ ] 9 oz bittersweet chocolate, roughly chopped
+- [ ] 300 g can chopped tomatoes
+- [ ] 0.0555556 cup chopped walnuts, optional
+- [ ] 6 tsp cocoa powder, plus more for dusting
+- [ ] 3 tbsp granulated sugar
+- [ ] 37.5 g ground almonds
+- [ ] 0.111111 tsp ground cinnamon
+- [ ] 0.0277778 tsp ground nutmeg
+- [ ] 0.0277778 cup honey
+- [ ] 0.0740741 cup light brown sugar or dark brown sugar, packed
+- [ ] 1.5 tbsp sunflower oil
+- [ ] thumb-sized piece of ginger grated
+
+Pantry:
+- [ ] 1 box Kosher salt
+- [ ] 0.5 bottle Olive oil
+- [ ] 1 cup Rice
+
+Produce:
+- [ ] 1 cup 2 cup spinach
+- [ ] 0.166667 cup bananas, mashed
+- [ ] 1.5 garlic cloves crushed
+- [ ] 0.75 onion thinly sliced
+
+Spices & Seasonings:
+- [ ] 0.375 tsp fine sea salt or a couple pinches of flaky salt
+- [ ] 2.25 tbsp medium spice paste
+- [ ] 0.111111 tsp table salt
+- [ ] 0.888889 tbsp unsalted butter, at cool room temperature
+- [ ] 12 tbsp unsalted butter, cut into chunks, plus more for dishes
+```
+
+## Ranked Fix List
+
+1. **high: `create-planner-block` does not create a TimeBlock.** For shopping trips and meal prep, the endpoint named `create-planner-block` returns the existing ScheduleRequest. The user still has to run Planner processing before a calendar block appears.
+2. **high: Accepting a recipe recommendation does not put it on a meal plan.** POST `/meals/recommendations/{id}/plan` only marks the recommendation as `planned`; it does not create or attach a `MealPlanEntry`, so the user still has to manually place the recipe.
+3. **high: Meal Prep recipe selection is still ID/manual-note based.** The prep form asks the user to type recipe IDs instead of choosing recipes from the week, which breaks the otherwise guided workflow.
+4. **medium: Grocery quick item form still uses placeholder-only labels.** The grocery item add row uses bare inputs for item, quantity, and unit. That is fast on desktop but weak for mobile/accessibility.
+5. **medium: Ingredient-only recipes can enter meal plans without warning.** The backend allows a recipe with ingredients but no instructions to be planned and used in groceries; this is flexible, but the UI should call out incomplete recipes.
+6. **medium: Pantry matching did not flag any generated rows.** Seeded pantry staples did not match the generated list. This may be recipe-dependent, but it leaves the user to manually remove known staples.
+7. **medium: Recipe import failed during seed.** `https://www.allrecipes.com/recipe/24074/alysias-basic-meat-lasagna/` returned status `failed`: Recipe page appears restricted or login-required. HTTP 403.
+
+## Phase 1 Summary
+
+The backend pieces are present and most core endpoints work, but the workflow is not yet coherent enough for a normal user to go from recipes to store-ready plan without knowing hidden ordering rules.
+The highest-impact fixes should focus on making recommendation acceptance create real plan entries, making shopping/prep handoff honestly create or clearly request Planner blocks, and replacing ID/manual recipe entry in meal prep with actual recipe selection.
