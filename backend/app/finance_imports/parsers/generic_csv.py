@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import csv
 from pathlib import Path
 
 from .base import ParsedResult, ParsedTransactionRow
-from .common import infer_transaction_type, parse_date, parse_money, pick
+from .common import infer_transaction_type, parse_date, parse_money, pick, read_csv_dict_rows
 
 
 class GenericCsvParser:
@@ -16,9 +15,7 @@ class GenericCsvParser:
         return 0.25 if file_path.suffix.lower() == ".csv" else 0
 
     def parse(self, file_path: Path, account_hint: str | None = None) -> ParsedResult:
-        with file_path.open("r", encoding="utf-8-sig", newline="") as file:
-            reader = csv.DictReader(file)
-            rows = [dict(row) for row in reader] if reader.fieldnames else []
+        rows = read_csv_dict_rows(file_path)
 
         parsed_rows: list[ParsedTransactionRow] = []
         warnings: list[str] = []
@@ -27,6 +24,8 @@ class GenericCsvParser:
             description = pick(row, "Description", "Name", "Merchant", "Memo")
             amount = parse_money(pick(row, "Amount", "Debit", "Credit"))
             currency = (pick(row, "Currency") or "CAD").upper()
+            if description is None and amount is None:
+                continue
             confidence = 0.7 if parsed_date and description and amount is not None else 0.3
             if confidence < 0.6:
                 warnings.append("Unknown CSV layout needs review or future column mapping.")

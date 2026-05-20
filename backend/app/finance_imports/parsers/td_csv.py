@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import csv
 from pathlib import Path
 
 from .base import ParsedResult, ParsedTransactionRow
-from .common import infer_transaction_type, parse_date, parse_money, pick
+from .common import infer_transaction_type, parse_date, parse_money, pick, read_csv_dict_rows
 
 
 class TDCsvParser:
@@ -53,8 +52,13 @@ class TDCsvParser:
             balance = parse_money(pick(row, "Balance"))
             currency = (pick(row, "Currency") or ("USD" if is_usd else "CAD")).upper()
 
+            if description is None and debit is None and credit is None and amount is None:
+                continue
+
             if debit is not None or credit is not None:
-                amount = (credit or 0) - (debit or 0)
+                debit_amount = -abs(debit) if debit is not None else 0
+                credit_amount = abs(credit) if credit is not None else 0
+                amount = credit_amount + debit_amount
             elif amount is not None and is_credit_card:
                 description_text = (description or "").lower()
                 if "payment" in description_text or "refund" in description_text or "credit" in description_text:
@@ -94,14 +98,4 @@ class TDCsvParser:
         )
 
     def _read_rows(self, file_path: Path) -> list[dict[str, str]]:
-        with file_path.open("r", encoding="utf-8-sig", newline="") as file:
-            sample = file.read(4096)
-            file.seek(0)
-            try:
-                dialect = csv.Sniffer().sniff(sample)
-            except csv.Error:
-                dialect = csv.excel
-            reader = csv.DictReader(file, dialect=dialect)
-            if not reader.fieldnames:
-                return []
-            return [dict(row) for row in reader]
+        return read_csv_dict_rows(file_path)

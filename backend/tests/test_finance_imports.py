@@ -140,6 +140,43 @@ def test_td_usd_credit_card_currency_handling() -> None:
     assert result.transactions[0].parsed_amount == -45.67
 
 
+def test_finance_audit_td_chequing_negative_debit_keeps_expense_sign() -> None:
+    result = TDCsvParser().parse(FIXTURES / "finance_audit" / "td_chequing_edge_cases.csv")
+
+    assert result.transactions[0].parsed_amount == -5.0
+    assert result.transactions[1].parsed_amount == -18.99
+    assert result.transactions[2].parsed_amount == 12.34
+
+
+def test_finance_audit_ofx_uses_curdef_currency() -> None:
+    result = TDOfxQfxParser().parse(FIXTURES / "finance_audit" / "td_usd_multicurrency.ofx")
+
+    assert len(result.transactions) == 2
+    assert {row.parsed_currency for row in result.transactions} == {"USD"}
+
+
+def test_finance_audit_csv_date_and_header_variations() -> None:
+    mixed_dates = TDCsvParser().parse(FIXTURES / "finance_audit" / "generic_mixed_dates.csv")
+    blank_footer = TDCsvParser().parse(FIXTURES / "finance_audit" / "generic_blank_rows_footer.csv")
+
+    assert mixed_dates.transactions[2].parsed_date == date(2026, 5, 22)
+    assert len(blank_footer.transactions) == 2
+    assert [row.parsed_description for row in blank_footer.transactions] == ["[Demo] Hardware Store", "[Demo] Refund"]
+
+
+def test_finance_audit_malformed_csv_fails_clearly(session: Session) -> None:
+    settings = get_import_settings(session)
+    folders = ensure_import_folders(settings.default_watch_folder)
+    file_path = copy_fixture("finance_audit/generic_malformed.csv", folders.inbox / "generic_malformed.csv")
+
+    run = process_file(session, file_path, stable_seconds=0)
+
+    assert run.status == "failed"
+    assert run.rows_found == 0
+    assert run.error_message is not None
+    assert "csv parse error" in run.error_message.lower()
+
+
 def test_ofx_qfx_basic_parser(tmp_path: Path) -> None:
     file_path = tmp_path / "td_chequing.ofx"
     file_path.write_text(

@@ -20,6 +20,7 @@ class TDOfxQfxParser:
         text = file_path.read_text(encoding="utf-8", errors="ignore")
         account_hints = []
         account_id = self._tag(text, "ACCTID") or self._tag(text, "ACCTFROM")
+        account_currency = (self._tag(text, "CURDEF") or "CAD").upper()
         if account_id:
             account_hints.append(account_id)
         transactions = []
@@ -37,7 +38,7 @@ class TDOfxQfxParser:
                     parsed_description=description or name or memo,
                     parsed_merchant=name,
                     parsed_amount=amount,
-                    parsed_currency="CAD",
+                    parsed_currency=(self._tag(block, "CURDEF") or self._tag(block, "CURSYM") or account_currency).upper(),
                     parsed_transaction_type=transaction_type,
                     raw_text=block.strip(),
                     confidence_score=0.8 if parsed_date and amount is not None else 0.4,
