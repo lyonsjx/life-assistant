@@ -206,3 +206,30 @@ The highest-impact fixes should focus on making recommendation acceptance create
 - **Deferred:** ingredient-only recipes still need a gentle incomplete-recipe warning.
 - **Deferred:** pantry matching still needs a deeper matching pass against real generated grocery rows.
 - **Deferred:** source recipe names in grocery-list text export would make odd grocery lines easier to understand in the store.
+
+## Phase 3 After Fixes
+
+Re-ran `backend/scripts/meal_planning_audit.py --delay 1.0 --doc-out .dev/meal-planning-audit/phase3.md` against a fresh disposable smoke backend after Phase 2. The same workflow was re-walked from recipe import through meal planning, grocery generation, shopping/prep scheduling, list use, and made/skipped feedback.
+
+### Before / After By Step
+
+- **Seed the recipe library:** Still works for 6 of 7 live URLs. AllRecipes still returns HTTP 403 and remains a safe importer failure rather than a meal-planning flow bug.
+- **Pick recipes for the week:** Fixed. Browse, recommendations, and auto-generate all work; accepting a recommendation no longer silently stops at `status=planned`.
+- **Build the meal plan:** Mostly unchanged. Manual assembly works, including duplicate recipes and imported recipes. Ingredient-only recipes can still enter plans without a warning.
+- **Generate and adjust the grocery list:** Mostly unchanged. Grocery generation, manual item add/remove, check-off, low-stock staples, and phone text export all work. Pantry matching still did not flag generated rows in this data set, and recipe source names are still not shown in the text export.
+- **Hand grocery shopping and meal prep to Planner:** Fixed. The explicit `create-planner-block` endpoints now return real meals TimeBlocks, and both shopping and meal prep appeared as visible Planner blocks.
+- **Use the grocery list:** Works. Item check-off and whole-list completion work. Completing the list still does not complete the related ShoppingTrip or update pantry quantities.
+- **Close the loop:** Works. Mark-made with feedback updates recipe aggregates; mark-skipped updates skip counters; recommendations still run afterward.
+- **Frontend walk-through:** Improved. The previous Meal Prep ID/manual-entry issue and grocery placeholder-only quick-add issue are fixed. The eight-tab Meals flow is still dense, but the main weekly planning path is now discoverable from the visible CTAs.
+
+### Remaining Ranked Issues
+
+1. **medium: Ingredient-only recipes can enter meal plans without warning.** This is flexible but should be surfaced as an incomplete-recipe warning.
+2. **medium: Pantry matching did not flag any generated rows.** Matching likely needs a deeper normalized-name pass against real imported recipe lines.
+3. **medium: Grocery text export lacks recipe names.** It is usable in store, but source recipe names would make odd quantities easier to trust.
+4. **medium: Grocery/list completion is not linked to shopping trip or pantry updates.** This may be correct for safety, but the UI should explain it.
+5. **medium: AllRecipes import failed with HTTP 403.** This is an expected restricted-site behavior and should remain documented as a source limitation.
+
+### 10-Minute UI Sanity Check
+
+Yes, a user starting from a fresh recipe library can now plan a real week in under 10 minutes if they use the happy path: generate or choose recipes, add recommendations to the plan, generate the grocery list, create shopping/prep, and place both on Planner. The biggest remaining drag is cognitive, not mechanical: Meals still spans eight tabs, and grocery source traceability could be clearer while shopping.
