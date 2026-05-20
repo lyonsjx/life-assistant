@@ -9,7 +9,9 @@ import {
   approveStatementTransactionRaw,
   applyTransactionImportRule,
   bulkApproveImportedTransactionRows,
+  bulkApproveStatementTransactionRows,
   bulkExcludeImportedTransactionRows,
+  bulkExcludeStatementTransactionRows,
   cleanupFinanceImports,
   createAccountImportAlias,
   createBill,
@@ -66,6 +68,7 @@ import ModuleInsightsPanel from "./ModuleInsightsPanel";
 import type {
   AccountImportAlias,
   Bill,
+  BulkActionSummary,
   Budget,
   Debt,
   FinanceImportReviewRows,
@@ -767,13 +770,28 @@ export default function FinanceSection() {
   }
 
   async function bulkApproveRows() {
-    if (selectedRawIds.length === 0) return;
+    const totalSelected = selectedRawIds.length + selectedStatementIds.length;
+    if (totalSelected === 0) return;
+    const confirmed = await confirm({
+      title: `Approve ${totalSelected} selected import row${totalSelected === 1 ? "" : "s"}?`,
+      description: "Approved rows become finance transactions. You can still edit the transactions afterward.",
+      confirmLabel: "Approve rows",
+    });
+    if (!confirmed) return;
     setIsSaving(true);
     try {
-      await bulkApproveImportedTransactionRows(selectedRawIds);
+      const summaries: BulkActionSummary[] = [];
+      if (selectedRawIds.length) summaries.push(await bulkApproveImportedTransactionRows(selectedRawIds));
+      if (selectedStatementIds.length) summaries.push(await bulkApproveStatementTransactionRows(selectedStatementIds));
+      const approved = summaries.reduce((total, summary) => total + summary.resolved, 0);
+      const failed = summaries.reduce((total, summary) => total + summary.failed.length, 0);
       setSelectedRawIds([]);
+      setSelectedStatementIds([]);
       await loadFinance();
-      showMessage("Selected import rows approved.");
+      if (selectedStatementId) {
+        setSelectedStatementRows(await getStatementTransactions(selectedStatementId));
+      }
+      showMessage(`${approved} import row${approved === 1 ? "" : "s"} approved.${failed ? ` ${failed} could not be updated.` : ""}`);
     } catch (caught) {
       setMessage(null);
       setError(friendlyErrorMessage(caught, "Unable to approve selected rows"));
@@ -783,20 +801,29 @@ export default function FinanceSection() {
   }
 
   async function bulkExcludeRows() {
-    if (selectedRawIds.length === 0) return;
+    const totalSelected = selectedRawIds.length + selectedStatementIds.length;
+    if (totalSelected === 0) return;
     const confirmed = await confirm({
       title: "Exclude selected import rows?",
-      description: `${selectedRawIds.length} selected row${selectedRawIds.length === 1 ? "" : "s"} will be marked excluded and will not become transactions unless you review them again later.`,
+      description: `${totalSelected} selected row${totalSelected === 1 ? "" : "s"} will be marked excluded and will not become transactions unless you review them again later.`,
       confirmLabel: "Exclude rows",
       destructive: true,
     });
     if (!confirmed) return;
     setIsSaving(true);
     try {
-      await bulkExcludeImportedTransactionRows(selectedRawIds);
+      const summaries: BulkActionSummary[] = [];
+      if (selectedRawIds.length) summaries.push(await bulkExcludeImportedTransactionRows(selectedRawIds));
+      if (selectedStatementIds.length) summaries.push(await bulkExcludeStatementTransactionRows(selectedStatementIds));
+      const excluded = summaries.reduce((total, summary) => total + summary.resolved, 0);
+      const failed = summaries.reduce((total, summary) => total + summary.failed.length, 0);
       setSelectedRawIds([]);
+      setSelectedStatementIds([]);
       await loadFinance();
-      showMessage("Selected import rows excluded.");
+      if (selectedStatementId) {
+        setSelectedStatementRows(await getStatementTransactions(selectedStatementId));
+      }
+      showMessage(`${excluded} import row${excluded === 1 ? "" : "s"} excluded.${failed ? ` ${failed} could not be updated.` : ""}`);
     } catch (caught) {
       setMessage(null);
       setError(friendlyErrorMessage(caught, "Unable to exclude selected rows"));
@@ -1738,10 +1765,10 @@ export default function FinanceSection() {
                   ))}
                 </select>
                 <div className="flex gap-2">
-                  <button type="button" className={secondaryButtonClass} onClick={bulkApproveRows} disabled={selectedRawIds.length === 0 || isSaving}>
+                  <button type="button" className={secondaryButtonClass} onClick={bulkApproveRows} disabled={selectedRawIds.length + selectedStatementIds.length === 0 || isSaving}>
                     Approve selected
                   </button>
-                  <button type="button" className={secondaryButtonClass} onClick={bulkExcludeRows} disabled={selectedRawIds.length === 0 || isSaving}>
+                  <button type="button" className={secondaryButtonClass} onClick={bulkExcludeRows} disabled={selectedRawIds.length + selectedStatementIds.length === 0 || isSaving}>
                     Exclude selected
                   </button>
                 </div>

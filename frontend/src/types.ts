@@ -1278,6 +1278,12 @@ export type ReviewBulkActionSummary = {
   failed: { item_id: number; reason: string }[];
 };
 
+export type BulkActionSummary = {
+  resolved: number;
+  affected_ids: number[];
+  failed: { item_id: number; reason: string }[];
+};
+
 export type AuditLog = {
   id: number;
   actor: string;

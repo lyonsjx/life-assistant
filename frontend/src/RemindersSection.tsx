@@ -4,6 +4,9 @@ import { Bell, CheckCircle2, Clock3, EyeOff, Loader2, Moon, Plus, RotateCw, Sett
 
 import {
   completeReminder,
+  bulkArchiveReminders,
+  bulkCompleteReminders,
+  bulkSnoozeReminders,
   archiveStaleGeneratedReminders,
   createReminder,
   createReminderRule,
@@ -26,10 +29,10 @@ import {
   updateReminderRule,
   updateReminderSettings,
 } from "./api";
-import { DataCardList, DataToolbar, PaginationControls, paginate } from "./components/data";
+import { BulkActionBar, DataCardList, DataToolbar, PaginationControls, paginate } from "./components/data";
 import { FormField, fieldDescribedBy } from "./components/forms";
-import { EmptyState, ErrorState, LoadingState, RetryButton, StatusBadge } from "./components/ui";
-import type { NewReminder, NewReminderRule, NotificationEvent, Reminder, ReminderHygieneSummary, ReminderRule, ReminderSettings } from "./types";
+import { EmptyState, ErrorState, LoadingState, RetryButton, StatusBadge, useConfirmDialog } from "./components/ui";
+import type { BulkActionSummary, NewReminder, NewReminderRule, NotificationEvent, Reminder, ReminderHygieneSummary, ReminderRule, ReminderSettings } from "./types";
 
 const emptyReminder: NewReminder = {
   title: "",
@@ -69,6 +72,39 @@ function badgeClass(value: string) {
   if (["dismissed", "snoozed", "medium"].includes(value)) return "bg-amber-50 text-amber-700 ring-amber-200";
   if (["overdue", "failed", "high", "triggered"].includes(value)) return "bg-rose-50 text-rose-700 ring-rose-200";
   return "bg-stone-50 text-stone-700 ring-stone-200";
+}
+
+function tomorrowMorning() {
+  const date = new Date();
+  date.setDate(date.getDate() + 1);
+  date.setHours(9, 0, 0, 0);
+  return date.toISOString();
+}
+
+function nextWeek() {
+  const date = new Date();
+  date.setDate(date.getDate() + 7);
+  date.setHours(9, 0, 0, 0);
+  return date.toISOString();
+}
+
+function nextMonth() {
+  const date = new Date();
+  date.setMonth(date.getMonth() + 1);
+  date.setHours(9, 0, 0, 0);
+  return date.toISOString();
+}
+
+function snoozeDateForChoice(choice: string) {
+  if (choice === "one_week") return nextWeek();
+  if (choice === "next_month") return nextMonth();
+  return tomorrowMorning();
+}
+
+function snoozeLabelForChoice(choice: string) {
+  if (choice === "one_week") return "1 week";
+  if (choice === "next_month") return "next month";
+  return "1 day";
 }
 
 function reminderPayload(form: NewReminder): NewReminder {
@@ -135,6 +171,7 @@ function HygieneMetric({ label, value }: { label: string; value: number }) {
 }
 
 export default function RemindersSection() {
+  const { confirm, confirmationDialog } = useConfirmDialog();
   const [today, setToday] = useState<Reminder[]>([]);
   const [upcoming, setUpcoming] = useState<Reminder[]>([]);
   const [overdue, setOverdue] = useState<Reminder[]>([]);
@@ -150,6 +187,9 @@ export default function RemindersSection() {
   const [reminderSourceFilter, setReminderSourceFilter] = useState("");
   const [reminderSort, setReminderSort] = useState("trigger-asc");
   const [reminderPage, setReminderPage] = useState(1);
+  const [selectedReminderIds, setSelectedReminderIds] = useState<Set<number>>(new Set());
+  const [bulkSnoozeChoice, setBulkSnoozeChoice] = useState("one_day");
+  const [bulkBusyLabel, setBulkBusyLabel] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -182,6 +222,7 @@ export default function RemindersSection() {
   }, [allReminders, reminderQuery, reminderStatusFilter, reminderSourceFilter, reminderSort]);
   const reminderSafePage = Math.min(reminderPage, Math.max(1, Math.ceil(filteredReminders.length / reminderPageSize)));
   const pagedReminders = paginate(filteredReminders, reminderSafePage, reminderPageSize);
+  const allVisibleSelected = pagedReminders.length > 0 && pagedReminders.every((reminder) => selectedReminderIds.has(reminder.id));
 
   async function loadReminders() {
     setIsLoading(true);
@@ -252,6 +293,75 @@ export default function RemindersSection() {
     } catch (caught) {
       setError(friendlyErrorMessage(caught, `Unable to ${action} reminder`));
     }
+  }
+
+  function toggleReminderSelection(reminderId: number) {
+    setSelectedReminderIds((current) => {
+      const next = new Set(current);
+      if (next.has(reminderId)) next.delete(reminderId);
+      else next.add(reminderId);
+      return next;
+    });
+  }
+
+  function toggleAllVisibleReminders(checked: boolean) {
+    setSelectedReminderIds((current) => {
+      const next = new Set(current);
+      for (const reminder of pagedReminders) {
+        if (checked) next.add(reminder.id);
+        else next.delete(reminder.id);
+      }
+      return next;
+    });
+  }
+
+  async function confirmReminderBulkAction(actionLabel: string, count: number, destructive = false) {
+    return confirm({
+      title: `${actionLabel} ${count} selected reminder${count === 1 ? "" : "s"}?`,
+      description: "This only changes the reminders you selected.",
+      confirmLabel: actionLabel,
+      destructive,
+    });
+  }
+
+  async function runReminderBulkAction(label: string, action: () => Promise<BulkActionSummary>, doneWord: string) {
+    setBulkBusyLabel(label);
+    setError(null);
+    setMessage(null);
+    try {
+      const summary = await action();
+      const failureNote = summary.failed.length ? ` ${summary.failed.length} could not be updated.` : "";
+      await loadReminders();
+      setSelectedReminderIds(new Set());
+      setMessage(`${summary.resolved} reminder${summary.resolved === 1 ? "" : "s"} ${doneWord}.${failureNote}`);
+    } catch (caught) {
+      setMessage(null);
+      setError(friendlyErrorMessage(caught, `${label} failed`));
+    } finally {
+      setBulkBusyLabel(null);
+    }
+  }
+
+  async function bulkSnoozeSelected() {
+    const ids = [...selectedReminderIds];
+    if (!ids.length) return;
+    const label = snoozeLabelForChoice(bulkSnoozeChoice);
+    if (!(await confirmReminderBulkAction(`Snooze for ${label}`, ids.length))) return;
+    await runReminderBulkAction(`Snoozing reminders for ${label}`, () => bulkSnoozeReminders(ids, snoozeDateForChoice(bulkSnoozeChoice)), "snoozed");
+  }
+
+  async function bulkCompleteSelected() {
+    const ids = [...selectedReminderIds];
+    if (!ids.length) return;
+    if (!(await confirmReminderBulkAction("Mark complete", ids.length))) return;
+    await runReminderBulkAction("Completing reminders", () => bulkCompleteReminders(ids), "completed");
+  }
+
+  async function bulkArchiveSelected() {
+    const ids = [...selectedReminderIds];
+    if (!ids.length) return;
+    if (!(await confirmReminderBulkAction("Archive", ids.length, true))) return;
+    await runReminderBulkAction("Archiving reminders", () => bulkArchiveReminders(ids), "archived");
   }
 
   async function handleCreateReminder(event: FormEvent<HTMLFormElement>) {
@@ -469,12 +579,33 @@ export default function RemindersSection() {
               resultCount={filteredReminders.length}
               totalCount={allReminders.length}
             />
+            {pagedReminders.length > 0 ? (
+              <label className="mb-3 inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm font-semibold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  onChange={(event) => toggleAllVisibleReminders(event.target.checked)}
+                  aria-label="Select all visible reminders"
+                />
+                Select all visible
+              </label>
+            ) : null}
             <DataCardList
               emptyTitle="No nudges match these filters."
               emptyDescription="Try clearing filters or creating a nudge."
               rows={pagedReminders.map((reminder) => ({
                 id: reminder.id,
-                title: reminder.title,
+                title: (
+                  <label className="flex min-h-10 items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={selectedReminderIds.has(reminder.id)}
+                      onChange={() => toggleReminderSelection(reminder.id)}
+                      aria-label={`Select reminder ${reminder.title}`}
+                    />
+                    <span>{reminder.title}</span>
+                  </label>
+                ),
                 subtitle: `Appears ${formatDateTime(reminder.trigger_at)} · Due ${formatDateTime(reminder.due_at)}`,
                 meta: `${reminder.source_module} · ${reminder.reminder_type}`,
                 description: reminder.description,
@@ -497,6 +628,32 @@ export default function RemindersSection() {
               }))}
             />
             <PaginationControls page={reminderSafePage} pageSize={reminderPageSize} totalItems={filteredReminders.length} onPageChange={setReminderPage} />
+            <div className="sticky bottom-4 z-30">
+              <BulkActionBar selectedCount={selectedReminderIds.size} onClearSelection={() => setSelectedReminderIds(new Set())}>
+                <button type="button" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 font-semibold text-emerald-800 disabled:cursor-not-allowed disabled:opacity-60" onClick={() => void bulkCompleteSelected()} disabled={Boolean(bulkBusyLabel)}>
+                  Mark complete selected
+                </button>
+                <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-60" onClick={() => void bulkArchiveSelected()} disabled={Boolean(bulkBusyLabel)}>
+                  Archive selected
+                </button>
+                <label className="flex min-h-10 items-center gap-2 rounded-md border border-cyan-200 bg-white px-3 text-sm font-semibold text-cyan-950">
+                  Snooze
+                  <select
+                    aria-label="Bulk reminder snooze duration"
+                    className="rounded border border-cyan-200 bg-white px-2 py-1 text-sm"
+                    value={bulkSnoozeChoice}
+                    onChange={(event) => setBulkSnoozeChoice(event.target.value)}
+                  >
+                    <option value="one_day">1 day</option>
+                    <option value="one_week">1 week</option>
+                    <option value="next_month">Next month</option>
+                  </select>
+                </label>
+                <button type="button" className="rounded-md border border-cyan-300 bg-white px-3 py-2 font-semibold text-cyan-900 disabled:cursor-not-allowed disabled:opacity-60" onClick={() => void bulkSnoozeSelected()} disabled={Boolean(bulkBusyLabel)}>
+                  Snooze selected
+                </button>
+              </BulkActionBar>
+            </div>
           </section>
 
           <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
@@ -650,6 +807,8 @@ export default function RemindersSection() {
           ))}
         </div>
       </section>
+
+      {confirmationDialog}
     </div>
   );
 }

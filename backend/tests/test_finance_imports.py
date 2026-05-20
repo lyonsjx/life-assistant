@@ -524,6 +524,38 @@ def test_finance_demo_review_rows_seed_is_local_and_idempotent(client: TestClien
     assert {"[Demo] Coffee shop", "[Demo] Grocery"}.issubset({row["parsed_merchant"] for row in demo_rows})
 
 
+def test_bulk_approve_import_rows_returns_summary(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "local")
+    client.post("/finance/demo-data/review-rows")
+    rows = client.get("/finance/imports/review").json()["raw_transactions"]
+    demo_rows = [row for row in rows if (row.get("raw_text") or "").startswith("[Demo]")]
+    row_ids = [row["id"] for row in demo_rows[:2]]
+
+    response = client.post("/finance/imports/raw/bulk/approve", json={"item_ids": row_ids})
+    audit_rows = client.get("/core/audit-log", params={"module": "finance", "limit": 20}).json()
+
+    assert response.status_code == 200
+    assert response.json()["resolved"] == 2
+    assert response.json()["failed"] == []
+    assert any(row["action"] == "bulk_approve_imported_transaction_raw_import_rows" for row in audit_rows)
+
+
+def test_bulk_exclude_import_rows_partial_failure_and_idempotent(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "local")
+    client.post("/finance/demo-data/review-rows")
+    rows = client.get("/finance/imports/review").json()["raw_transactions"]
+    row = next(row for row in rows if (row.get("raw_text") or "").startswith("[Demo]"))
+
+    first = client.post("/finance/imports/raw/bulk/exclude", json={"item_ids": [row["id"], 999999]})
+    second = client.post("/finance/imports/raw/bulk/exclude", json={"item_ids": [row["id"]]})
+
+    assert first.status_code == 200
+    assert first.json()["resolved"] == 1
+    assert first.json()["failed"] == [{"item_id": 999999, "reason": "Raw transaction not found"}]
+    assert second.status_code == 200
+    assert second.json()["resolved"] == 1
+
+
 def test_finance_demo_review_rows_rejected_in_production(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("AUTH_REQUIRED", "false")

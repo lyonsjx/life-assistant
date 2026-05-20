@@ -29,6 +29,7 @@ import type {
   BillUpdate,
   Budget,
   BudgetUpdate,
+  BulkActionSummary,
   DailyCheckIn,
   DailyCheckInUpdate,
   DailyBriefing,
@@ -1680,17 +1681,17 @@ export function excludeImportedTransactionRaw(rawId: number): Promise<ImportedTr
   });
 }
 
-export function bulkApproveImportedTransactionRows(rawIds: number[], categoryId?: number | null, transactionType?: string | null): Promise<FinanceTransaction[]> {
-  return request<FinanceTransaction[]>("/finance/imports/raw/bulk-approve", {
+export function bulkApproveImportedTransactionRows(rawIds: number[], categoryId?: number | null, transactionType?: string | null): Promise<BulkActionSummary> {
+  return request<BulkActionSummary>("/finance/imports/raw/bulk/approve", {
     method: "POST",
-    body: JSON.stringify({ raw_ids: rawIds, category_id: categoryId ?? null, transaction_type: transactionType ?? null }),
+    body: JSON.stringify({ item_ids: rawIds, category_id: categoryId ?? null, transaction_type: transactionType ?? null }),
   });
 }
 
-export function bulkExcludeImportedTransactionRows(rawIds: number[]): Promise<ImportedTransactionRaw[]> {
-  return request<ImportedTransactionRaw[]>("/finance/imports/raw/bulk-exclude", {
+export function bulkExcludeImportedTransactionRows(rawIds: number[]): Promise<BulkActionSummary> {
+  return request<BulkActionSummary>("/finance/imports/raw/bulk/exclude", {
     method: "POST",
-    body: JSON.stringify({ raw_ids: rawIds }),
+    body: JSON.stringify({ item_ids: rawIds }),
   });
 }
 
@@ -1718,6 +1719,20 @@ export function approveStatementTransactionRaw(rawId: number): Promise<FinanceTr
 export function excludeStatementTransactionRaw(rawId: number): Promise<StatementTransactionRaw> {
   return request<StatementTransactionRaw>(`/finance/statements/raw-transactions/${rawId}/exclude`, {
     method: "POST",
+  });
+}
+
+export function bulkApproveStatementTransactionRows(rawIds: number[]): Promise<BulkActionSummary> {
+  return request<BulkActionSummary>("/finance/statements/raw-transactions/bulk/approve", {
+    method: "POST",
+    body: JSON.stringify({ item_ids: rawIds }),
+  });
+}
+
+export function bulkExcludeStatementTransactionRows(rawIds: number[]): Promise<BulkActionSummary> {
+  return request<BulkActionSummary>("/finance/statements/raw-transactions/bulk/exclude", {
+    method: "POST",
+    body: JSON.stringify({ item_ids: rawIds }),
   });
 }
 
@@ -2753,6 +2768,27 @@ export function dismissReminder(reminderId: number): Promise<Reminder> {
 
 export function completeReminder(reminderId: number): Promise<Reminder> {
   return request<Reminder>(`/reminders/${reminderId}/complete`, { method: "POST" });
+}
+
+export function bulkSnoozeReminders(reminderIds: number[], snoozeUntil: string): Promise<BulkActionSummary> {
+  return request<BulkActionSummary>("/reminders/bulk/snooze", {
+    method: "POST",
+    body: JSON.stringify({ item_ids: reminderIds, snooze_until: snoozeUntil }),
+  });
+}
+
+export function bulkCompleteReminders(reminderIds: number[]): Promise<BulkActionSummary> {
+  return request<BulkActionSummary>("/reminders/bulk/complete", {
+    method: "POST",
+    body: JSON.stringify({ item_ids: reminderIds }),
+  });
+}
+
+export function bulkArchiveReminders(reminderIds: number[]): Promise<BulkActionSummary> {
+  return request<BulkActionSummary>("/reminders/bulk/archive", {
+    method: "POST",
+    body: JSON.stringify({ item_ids: reminderIds }),
+  });
 }
 
 export function getReminderRules(): Promise<ReminderRule[]> {

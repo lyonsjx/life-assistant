@@ -3423,6 +3423,23 @@ class RawBulkActionRequest(SQLModel):
     transaction_type: str | None = None
 
 
+class BulkActionFailure(SQLModel):
+    item_id: int
+    reason: str
+
+
+class BulkActionSummary(SQLModel):
+    resolved: int = 0
+    affected_ids: list[int] = Field(default_factory=list)
+    failed: list[BulkActionFailure] = Field(default_factory=list)
+
+
+class FinanceImportRowBulkActionRequest(SQLModel):
+    item_ids: list[int] = Field(default_factory=list)
+    category_id: int | None = None
+    transaction_type: str | None = None
+
+
 class SpendingSummary(SQLModel):
     name: str
     amount: float
@@ -4943,6 +4960,11 @@ class ReminderUpdate(SQLModel):
 class ReminderSnoozeRequest(SQLModel):
     minutes: int | None = Field(default=None, ge=1, le=10080)
     snoozed_until: datetime | None = None
+
+
+class ReminderBulkActionRequest(SQLModel):
+    item_ids: list[int] = Field(default_factory=list)
+    snooze_until: datetime | None = None
 
 
 class ReminderRuleBase(SQLModel):
