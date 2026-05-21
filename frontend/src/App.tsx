@@ -1506,6 +1506,7 @@ function AppContent() {
   const pageTitle = activeView === "not_found" ? "Page Not Found" : activeRoute?.label ?? "Life Assistant";
   const activeRouteDisabled = activeRoute ? !isModuleRouteEnabled(activeRoute, enabledModuleKeys) : false;
   const workoutLoggerId = parseWorkoutLoggerId(window.location.pathname);
+  const isWorkoutLoggerView = activeView === "workout_logger";
   const headerMetrics: HeaderMetricItem[] = [
     { label: "Tasks", value: tasks.length, helper: "Open task list", onClick: () => navigate("today") },
     { label: "Open", value: openTaskCount, helper: "Open tasks", onClick: () => navigate("today") },
@@ -1529,73 +1530,87 @@ function AppContent() {
         <header className="flex flex-col gap-3 border-b border-stone-200 pb-4 md:gap-5 md:pb-6">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
             <div>
-              <p className="hidden text-sm font-medium uppercase text-cyan-700 md:block">Life Assistant</p>
+              {isWorkoutLoggerView ? (
+                <button
+                  type="button"
+                  className="hidden min-h-10 items-center rounded-md text-sm font-semibold text-cyan-800 hover:text-cyan-950 md:mb-2 md:inline-flex"
+                  onClick={() => navigate("planner")}
+                >
+                  &larr; Planner
+                </button>
+              ) : (
+                <p className="hidden text-sm font-medium uppercase text-cyan-700 md:block">Life Assistant</p>
+              )}
               <h1 className="text-2xl font-semibold text-slate-950 md:mt-2 sm:text-3xl">{pageTitle}</h1>
             </div>
-            {phoneHeaderMetrics.length ? (
+            {!isWorkoutLoggerView && phoneHeaderMetrics.length ? (
               <div className="flex flex-wrap gap-3 text-sm sm:hidden">
                 {phoneHeaderMetrics.map((metric) => (
                   <HeaderMetric key={metric.label} {...metric} />
                 ))}
               </div>
             ) : null}
-            <div className="hidden grid-cols-2 gap-3 text-sm sm:grid sm:grid-cols-4 lg:min-w-[36rem]">
-              {headerMetrics.map((metric) => (
-                <HeaderMetric key={metric.label} {...metric} />
-              ))}
-            </div>
+            {!isWorkoutLoggerView ? (
+              <div className="hidden grid-cols-2 gap-3 text-sm sm:grid sm:grid-cols-4 lg:min-w-[36rem]">
+                {headerMetrics.map((metric) => (
+                  <HeaderMetric key={metric.label} {...metric} />
+                ))}
+              </div>
+            ) : null}
           </div>
 
-          <nav className="hidden gap-4 md:grid" aria-label="Primary navigation">
-            {desktopNavGroups.map((group) => (
-              <div key={group.key} className="flex flex-wrap items-center gap-2">
-                <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-stone-500">{group.label}</span>
-                {group.routes.map((route) => {
-                  const Icon = route.icon;
-                  const active = activeView === route.view;
-                  const count = navCount(route);
-                  return (
-                    <button
-                      key={route.key}
-                      type="button"
-                      className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
-                        active
-                          ? "bg-cyan-800 text-white"
-                          : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
-                      }`}
-                      onClick={() => navigate(route.view, route.mealsView ? { mealsView: route.mealsView } : undefined)}
-                    >
-                      <Icon className="h-4 w-4" aria-hidden="true" />
-                      {route.label}
-                      {count ? <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs">{count}</span> : null}
-                    </button>
-                  );
-                })}
+          {!isWorkoutLoggerView ? (
+            <nav className="hidden gap-4 md:grid" aria-label="Primary navigation">
+              {desktopNavGroups.map((group) => (
+                <div key={group.key} className="flex flex-wrap items-center gap-2">
+                  <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-stone-500">{group.label}</span>
+                  {group.routes.map((route) => {
+                    const Icon = route.icon;
+                    const active = activeView === route.view;
+                    const count = navCount(route);
+                    return (
+                      <button
+                        key={route.key}
+                        type="button"
+                        className={`inline-flex min-h-10 items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition ${
+                          active
+                            ? "bg-cyan-800 text-white"
+                            : "border border-stone-300 bg-white text-slate-700 hover:border-cyan-700 hover:text-cyan-800"
+                        }`}
+                        onClick={() => navigate(route.view, route.mealsView ? { mealsView: route.mealsView } : undefined)}
+                      >
+                        <Icon className="h-4 w-4" aria-hidden="true" />
+                        {route.label}
+                        {count ? <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs">{count}</span> : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-stone-500">Tools</span>
+                <button
+                  type="button"
+                  className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
+                  onClick={() => setIsCommandPaletteOpen(true)}
+                >
+                  <Command className="h-4 w-4" aria-hidden="true" />
+                  Search / Cmd K
+                </button>
+                <button
+                  type="button"
+                  className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
+                  onClick={() => void auth.lock()}
+                >
+                  <LockKeyhole className="h-4 w-4" aria-hidden="true" />
+                  Lock
+                </button>
               </div>
-            ))}
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-stone-500">Tools</span>
-              <button
-                type="button"
-                className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
-                onClick={() => setIsCommandPaletteOpen(true)}
-              >
-                <Command className="h-4 w-4" aria-hidden="true" />
-                Search / Cmd K
-              </button>
-              <button
-                type="button"
-                className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800"
-                onClick={() => void auth.lock()}
-              >
-                <LockKeyhole className="h-4 w-4" aria-hidden="true" />
-                Lock
-              </button>
-            </div>
-          </nav>
+            </nav>
+          ) : null}
         </header>
 
-        {activeBreadcrumbs.length > 1 ? (
+        {activeBreadcrumbs.length > 1 && !isWorkoutLoggerView ? (
           <nav className="flex flex-wrap items-center gap-2 text-sm text-stone-500" aria-label="Breadcrumb">
             {activeBreadcrumbs.map((crumb, index) => (
               <span key={`${crumb.path}-${crumb.label}`} className="inline-flex items-center gap-2">

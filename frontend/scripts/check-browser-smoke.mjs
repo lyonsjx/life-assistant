@@ -22,6 +22,7 @@ const optionalIntegrationPatterns = [
   /googleapis\.com/i,
   /garmin/i,
 ];
+const chromelessRouteKeys = new Set(["workout-logger"]);
 
 let shuttingDown = false;
 const childProcesses = new Set();
@@ -306,7 +307,9 @@ async function assertRoute(page, frontendUrl, route) {
     await page.goto(`${frontendUrl}${route.path}`, { waitUntil: "domcontentloaded", timeout: timeoutMs });
     await page.waitForLoadState("networkidle", { timeout: timeoutMs });
     await page.locator("main").waitFor({ state: "attached", timeout: timeoutMs });
-    await page.locator('nav[aria-label="Primary navigation"]').waitFor({ state: "attached", timeout: timeoutMs });
+    if (!chromelessRouteKeys.has(route.key)) {
+      await page.locator('nav[aria-label="Primary navigation"]').waitFor({ state: "attached", timeout: timeoutMs });
+    }
     const mainText = (await page.locator("main").innerText({ timeout: 10_000 })).trim();
     if (!mainText) {
       throw new Error("React shell mounted, but main content is blank");

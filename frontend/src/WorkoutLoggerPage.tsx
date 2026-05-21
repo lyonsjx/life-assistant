@@ -188,6 +188,9 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const restFinishCueRef = useRef<number | null>(null);
+  const exerciseTabsRef = useRef<HTMLDivElement | null>(null);
+  const activeExerciseTabRef = useRef<HTMLButtonElement | null>(null);
+  const [exerciseTabFades, setExerciseTabFades] = useState({ left: false, right: false });
 
   const exercises = templateDetail?.exercises ?? [];
   const activeExercise = exercises[currentExerciseIndex] ?? null;
@@ -204,6 +207,16 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
 
   function prescribedWeightForExercise(exercise: LiftingExerciseTemplate) {
     return workout?.prescribed_weights?.[exercise.id];
+  }
+
+  function updateExerciseTabFades() {
+    const scroller = exerciseTabsRef.current;
+    if (!scroller) return;
+    const maxScrollLeft = scroller.scrollWidth - scroller.clientWidth;
+    setExerciseTabFades({
+      left: scroller.scrollLeft > 4,
+      right: scroller.scrollLeft < maxScrollLeft - 4,
+    });
   }
 
   async function loadWorkoutLogger() {
@@ -244,6 +257,18 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
   useEffect(() => {
     void loadWorkoutLogger();
   }, [workoutId]);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      updateExerciseTabFades();
+      activeExerciseTabRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+    });
+    window.addEventListener("resize", updateExerciseTabFades);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", updateExerciseTabFades);
+    };
+  }, [currentExerciseIndex, exercises.length]);
 
   useEffect(() => {
     function handleVisibilityChange() {
@@ -581,21 +606,34 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
       ) : null}
 
       {exercises.length ? (
-        <nav className="overflow-x-auto rounded-xl border border-stone-200 bg-white p-2 shadow-sm" aria-label="Workout exercise progress">
-          <div className="flex min-w-max gap-2">
-            {exercises.map((exercise, index) => (
-              <button
-                key={exercise.id}
-                type="button"
-                className={`min-h-11 rounded-lg px-3 py-2 text-sm font-semibold ${
-                  index === currentExerciseIndex ? "bg-cyan-800 text-white" : "bg-stone-100 text-stone-700"
-                }`}
-                onClick={() => setCurrentExerciseIndex(index)}
-              >
-                {exercise.exercise_name}
-              </button>
-            ))}
+        <nav className="relative overflow-hidden rounded-xl border border-stone-200 bg-white shadow-sm" aria-label="Workout exercise progress">
+          <div
+            ref={exerciseTabsRef}
+            className="overflow-x-auto whitespace-nowrap p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            onScroll={updateExerciseTabFades}
+          >
+            <div className="flex w-max gap-2">
+              {exercises.map((exercise, index) => (
+                <button
+                  key={exercise.id}
+                  ref={index === currentExerciseIndex ? activeExerciseTabRef : undefined}
+                  type="button"
+                  className={`min-h-11 shrink-0 rounded-lg px-3 py-2 text-sm font-semibold ${
+                    index === currentExerciseIndex ? "bg-cyan-800 text-white" : "bg-stone-100 text-stone-700"
+                  }`}
+                  onClick={() => setCurrentExerciseIndex(index)}
+                >
+                  {exercise.exercise_name}
+                </button>
+              ))}
+            </div>
           </div>
+          {exerciseTabFades.left ? (
+            <div className="pointer-events-none absolute inset-y-0 left-0 w-8 bg-gradient-to-r from-white to-transparent" aria-hidden="true" />
+          ) : null}
+          {exerciseTabFades.right ? (
+            <div className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-white to-transparent" aria-hidden="true" />
+          ) : null}
         </nav>
       ) : null}
 
