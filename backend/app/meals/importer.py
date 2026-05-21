@@ -24,6 +24,7 @@ from ..models import (
     utc_now,
 )
 from .article_recipe_parser import article_recipe_to_schema, parse_article_recipe
+from .meal_type_classifier import infer_meal_type
 from .normalization import parse_ingredient_line
 from .recipe_dedupe import find_recipe_duplicate_or_likely, record_possible_duplicate_recipe
 from .robots_checker import blocked_access_message, block_private_target, fetch_headers
@@ -473,6 +474,8 @@ def parse_recipe_json(recipe_json: dict, source_url: str) -> dict:
     recipe_category = recipe_json.get("recipeCategory")
     if isinstance(recipe_category, list):
         recipe_category = recipe_category[0] if recipe_category else None
+    normalized_meal_type = normalize_meal_type(recipe_category)
+    source_meal_type_explicit = normalized_meal_type in {"breakfast", "lunch", "dinner", "snack"} and bool(recipe_category)
 
     title = clean_text(recipe_json.get("name") or "")
     confidence = 0
@@ -507,7 +510,8 @@ def parse_recipe_json(recipe_json: dict, source_url: str) -> dict:
         "cook_minutes": parse_duration_minutes(recipe_json.get("cookTime")),
         "total_minutes": parse_duration_minutes(recipe_json.get("totalTime")),
         "cuisine": recipe_json.get("recipeCuisine") if isinstance(recipe_json.get("recipeCuisine"), str) else None,
-        "meal_type": normalize_meal_type(recipe_category),
+        "meal_type": normalized_meal_type,
+        "meal_type_source": "source" if source_meal_type_explicit else "none",
         "ingredients": [clean_text(str(ingredient)) for ingredient in ingredients if clean_text(str(ingredient))],
         "instructions": instructions,
         "nutrition": {
@@ -536,6 +540,17 @@ def create_recipe_from_parsed(session: Session, parsed: dict, source_type: str =
         return duplicate
 
     nutrition = parsed.get("nutrition") or {}
+    parsed_meal_type = parsed.get("meal_type")
+    if parsed.get("meal_type_source") == "source" and parsed_meal_type in {"breakfast", "lunch", "dinner", "snack"}:
+        meal_type = parsed_meal_type
+    elif parsed_meal_type in {None, "", "other", "dinner"}:
+        meal_type = infer_meal_type(
+            parsed.get("title") or "",
+            [str(item) for item in parsed.get("ingredients", [])],
+            {str(tag) for tag in parsed.get("tags", [])},
+        )
+    else:
+        meal_type = parsed_meal_type
     recipe = Recipe(
         title=parsed["title"],
         description=parsed.get("description"),
@@ -550,7 +565,7 @@ def create_recipe_from_parsed(session: Session, parsed: dict, source_type: str =
         cook_minutes=parsed.get("cook_minutes"),
         total_minutes=parsed.get("total_minutes"),
         cuisine=parsed.get("cuisine"),
-        meal_type=parsed.get("meal_type") or "other",
+        meal_type=meal_type or "dinner",
         calories_per_serving=nutrition.get("calories_per_serving"),
         protein_grams=nutrition.get("protein_grams"),
         carbs_grams=nutrition.get("carbs_grams"),

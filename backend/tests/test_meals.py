@@ -14,10 +14,11 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from app.database import get_session
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
 from app.meals.article_recipe_parser import parse_article_recipe
+from app.meals.meal_type_classifier import infer_meal_type
 from app.meals.robots_checker import RobotsResult, block_private_target, normalize_source_url
 from app.meals.recipe_discovery import is_obvious_non_recipe_url, sitemap_is_likely_recipe_catalog
 from app.meals.recipe_dedupe import find_likely_duplicate_recipe, normalize_title, record_possible_duplicate_recipe
-from app.meals.importer import fetch_url
+from app.meals.importer import create_recipe_from_parsed, fetch_url
 from app.meals.sitemap_parser import parse_sitemap_xml
 from app.meals.seed import seed_default_meals_data
 from app.meals.normalization import format_grocery_quantity, parse_ingredient_line, round_grocery_quantity
@@ -68,6 +69,106 @@ def add_test_recipe(session: Session, title: str, *, source_url: str | None = No
     session.commit()
     session.refresh(recipe)
     return recipe
+
+
+@pytest.mark.parametrize(
+    ("title", "ingredients", "tags", "expected"),
+    [
+        ("Overnight Oats with Berries", ["1 cup oats"], set(), "breakfast"),
+        ("Banana Oatmeal", ["rolled oats"], set(), "breakfast"),
+        ("Blueberry Pancakes", ["flour"], set(), "breakfast"),
+        ("Whole Wheat Waffles", ["flour"], set(), "breakfast"),
+        ("Greek Yogurt Bowl", ["yogurt"], set(), "breakfast"),
+        ("Granola Parfait", ["granola"], set(), "breakfast"),
+        ("Green Smoothie", ["spinach"], set(), "breakfast"),
+        ("Spinach Omelette", ["eggs"], set(), "breakfast"),
+        ("Veggie Frittata", ["eggs"], set(), "breakfast"),
+        ("Everything Bagel", ["bagel"], set(), "breakfast"),
+        ("Chia Pudding", ["chia seeds"], set(), "breakfast"),
+        ("French Toast", ["bread"], set(), "breakfast"),
+        ("Breakfast Burrito", ["tortilla"], set(), "breakfast"),
+        ("Hash Brown Scramble", ["potatoes"], set(), "breakfast"),
+        ("Chocolate Chip Muffins", ["flour"], set(), "breakfast"),
+        ("Turkey Sandwich", ["turkey"], set(), "lunch"),
+        ("Chicken Caesar Wrap", ["tortilla"], set(), "lunch"),
+        ("Falafel Pita", ["chickpeas"], set(), "lunch"),
+        ("Mediterranean Grain Bowl", ["quinoa"], set(), "lunch"),
+        ("Tuna Pasta Salad", ["pasta"], set(), "lunch"),
+        ("Mason Jar Noodle Salad", ["noodles"], set(), "lunch"),
+        ("Protein Bar", ["dates"], set(), "snack"),
+        ("Energy Bites", ["peanut butter"], set(), "snack"),
+        ("White Bean Dip", ["beans"], set(), "snack"),
+        ("Trail Mix", ["nuts"], set(), "snack"),
+        ("Chicken Rice Bowl", ["chicken"], {"high protein"}, "dinner"),
+        ("Eggplant Parmesan", ["eggplant"], set(), "dinner"),
+        ("Breakfast Hummus Toast", ["hummus"], set(), "breakfast"),
+    ],
+)
+def test_infer_meal_type(title: str, ingredients: list[str], tags: set[str], expected: str) -> None:
+    assert infer_meal_type(title, ingredients, tags) == expected
+
+
+def test_imported_recipe_default_dinner_is_reclassified(db_session: Session) -> None:
+    recipe = create_recipe_from_parsed(
+        db_session,
+        {
+            "title": "Peanut Butter Overnight Oats",
+            "source_url": "https://example.com/oats",
+            "canonical_url": "https://example.com/oats",
+            "source_domain": "example.com",
+            "source_site_name": "Example",
+            "servings": 2,
+            "meal_type": "dinner",
+            "meal_type_source": "none",
+            "ingredients": ["1 cup rolled oats", "1 cup yogurt"],
+            "instructions": ["Stir together and chill."],
+            "nutrition": {},
+            "tags": [],
+        },
+        source_type="url_import",
+    )
+
+    assert recipe.meal_type == "breakfast"
+
+
+def test_imported_recipe_trusts_explicit_source_meal_type(db_session: Session) -> None:
+    recipe = create_recipe_from_parsed(
+        db_session,
+        {
+            "title": "Breakfast-for-Dinner Egg Bake",
+            "source_url": "https://example.com/egg-bake",
+            "canonical_url": "https://example.com/egg-bake",
+            "source_domain": "example.com",
+            "source_site_name": "Example",
+            "servings": 4,
+            "meal_type": "dinner",
+            "meal_type_source": "source",
+            "ingredients": ["6 eggs", "1 cup spinach"],
+            "instructions": ["Bake until set."],
+            "nutrition": {},
+            "tags": [],
+        },
+        source_type="url_import",
+    )
+
+    assert recipe.meal_type == "dinner"
+
+
+def test_recipe_reclassification_endpoint_is_flag_guarded(client: TestClient) -> None:
+    blocked = client.post("/meals/recipes/reclassify", json={"dry_run": True})
+    assert blocked.status_code == 403
+
+    flags = client.get("/core/feature-flags").json()
+    flag = next(item for item in flags if item["key"] == "recipe_meal_type_reclassification_enabled")
+    client.patch(f"/core/feature-flags/{flag['id']}", json={"enabled": True})
+    created = client.post("/meals/recipes", json={"title": "Demo Pancakes", "servings": 4, "meal_type": "dinner"}).json()
+
+    result = client.post("/meals/recipes/reclassify", json={"dry_run": False})
+
+    assert result.status_code == 200
+    assert any(change["recipe_id"] == created["id"] and change["new_meal_type"] == "breakfast" for change in result.json()["changes"])
+    recipe = client.get(f"/meals/recipes/{created['id']}").json()["recipe"]
+    assert recipe["meal_type"] == "breakfast"
 
 
 def test_recipe_title_normalization_strips_boilerplate_brand_and_entities() -> None:

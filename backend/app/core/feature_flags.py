@@ -20,6 +20,7 @@ DEFAULT_FEATURE_FLAGS: list[FeatureFlagCreate] = [
     FeatureFlagCreate(key="recipe_sitemap_discovery_enabled", enabled=True, description="Prefer robots.txt and sitemap recipe discovery over shallow link crawling."),
     FeatureFlagCreate(key="recipe_recommendations_enabled", enabled=True, description="Enable deterministic recipe recommendation scoring."),
     FeatureFlagCreate(key="recipe_feedback_enabled", enabled=True, description="Enable recipe feedback and make-again tracking."),
+    FeatureFlagCreate(key="recipe_meal_type_reclassification_enabled", enabled=False, description="Enable admin-triggered deterministic recipe meal-type reclassification."),
     FeatureFlagCreate(key="meal_plan_generation_enabled", enabled=True, description="Enable deterministic meal plan generation."),
     FeatureFlagCreate(key="housework_enabled", enabled=True, description="Enable the Housework module."),
     FeatureFlagCreate(key="housework_photo_upload_enabled", enabled=True, description="Enable local housework photo uploads."),

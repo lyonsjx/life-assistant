@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from ..core.audit_log import record_audit_log
+from ..core.feature_flags import is_feature_enabled
 from ..database import get_session
 from ..models import (
     CopyTextResult,
@@ -117,6 +118,7 @@ from .recipe_discovery import create_site_import_run, discover_recipe_candidates
 from .recipe_feedback import create_recipe_feedback, mark_meal_entry_made, mark_meal_entry_skipped, update_recipe_feedback
 from .recipe_recommendations import generate_recipe_recommendations
 from .recommended_sources import RECIPE_DOMAINS_TO_AVOID, RECIPE_IMPORT_SUGGESTION_ALLOWED_DOMAINS, RECIPE_SITE_KNOWN_WORKING
+from .reclassification import MealTypeReclassificationResult, reclassify_existing_recipes
 from .robots_checker import normalized_url
 from .scheduling_hooks import create_grocery_shopping_request, create_meal_prep_request
 from ..scheduling.planner_engine import schedule_request_if_possible
@@ -169,6 +171,10 @@ class AIRecipeImportSuggestionResponse(BaseModel):
     suggestions: list[AIRecipeImportSuggestion] = Field(default_factory=list)
     filtered_count: int = 0
     generated_at: datetime = Field(default_factory=utc_now)
+
+
+class RecipeReclassificationRequest(BaseModel):
+    dry_run: bool = False
 
 
 class NutritionWeeklyAutopilotRequest(BaseModel):
@@ -967,6 +973,14 @@ Use real public recipe URLs only. Do not include blocked domains, duplicate exis
         after={"suggested": len(suggestions), "filtered": filtered_count},
     )
     return AIRecipeImportSuggestionResponse(suggestions=suggestions, filtered_count=filtered_count, generated_at=now)
+
+
+@router.post("/recipes/reclassify", response_model=MealTypeReclassificationResult)
+def reclassify_recipes(request: RecipeReclassificationRequest | None = None, session: Session = Depends(get_session)) -> MealTypeReclassificationResult:
+    if not is_feature_enabled(session, "recipe_meal_type_reclassification_enabled", default=False):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Recipe meal-type reclassification is disabled.")
+    payload = request or RecipeReclassificationRequest()
+    return reclassify_existing_recipes(session, dry_run=payload.dry_run)
 
 
 @router.patch("/recipes/feedback/{feedback_id}", response_model=RecipeFeedbackRead)
