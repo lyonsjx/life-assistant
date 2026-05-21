@@ -846,6 +846,79 @@ def test_meal_prep_create_planner_block_places_time_block(client: TestClient) ->
     assert updated["planner_time_block_id"] == block.json()["id"]
 
 
+def test_nutrition_weekly_autopilot_creates_full_chain(client: TestClient) -> None:
+    start = date.today() - timedelta(days=date.today().weekday())
+
+    response = client.post(
+        "/meals/autopilot/setup-week",
+        json={"week_start_date": start.isoformat(), "dietary_focus": "balanced"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["meal_plan"]["id"] is not None
+    assert payload["grocery_list"]["meal_plan_id"] == payload["meal_plan"]["id"]
+    assert payload["shopping_trip"]["grocery_list_id"] == payload["grocery_list"]["id"]
+    assert payload["meal_prep_session"]["meal_plan_id"] == payload["meal_plan"]["id"]
+    assert payload["shopping_trip"]["schedule_request_id"] is not None
+    assert payload["meal_prep_session"]["schedule_request_id"] is not None
+    assert len(payload["scheduled_blocks"]) == 2
+
+    plan_detail = client.get(f"/meals/plans/{payload['meal_plan']['id']}").json()
+    grocery_detail = client.get(f"/meals/grocery-lists/{payload['grocery_list']['id']}").json()
+    schedule_week = client.get("/schedule/week", params={"week_start": start.isoformat()}).json()
+    planner_blocks = [block for day in schedule_week["days"] for block in day["time_blocks"]]
+
+    assert len(plan_detail["entries"]) >= 5
+    assert len(grocery_detail["items"]) > 0
+    assert any(block["source_type"] == "ShoppingTrip" for block in planner_blocks)
+    assert any(block["source_type"] == "MealPrepSession" for block in planner_blocks)
+
+
+def test_nutrition_weekly_autopilot_rerun_reuses_existing_chain(client: TestClient) -> None:
+    start = date.today() - timedelta(days=date.today().weekday()) + timedelta(days=7)
+
+    first = client.post("/meals/autopilot/setup-week", json={"week_start_date": start.isoformat()}).json()
+    second = client.post("/meals/autopilot/setup-week", json={"week_start_date": start.isoformat()})
+    plan_detail = client.get(f"/meals/plans/{first['meal_plan']['id']}").json()
+
+    assert second.status_code == 200
+    payload = second.json()
+    assert payload["meal_plan"]["id"] == first["meal_plan"]["id"]
+    assert payload["grocery_list"]["id"] == first["grocery_list"]["id"]
+    assert payload["shopping_trip"]["id"] == first["shopping_trip"]["id"]
+    assert payload["meal_prep_session"]["id"] == first["meal_prep_session"]["id"]
+    assert payload["setup_status"] == "already_setup"
+    assert any("already had a meal plan" in warning for warning in payload["warnings"])
+    assert len(plan_detail["entries"]) == 5
+
+
+def test_nutrition_weekly_autopilot_high_protein_focus_weights_selection(client: TestClient) -> None:
+    start = date.today() - timedelta(days=date.today().weekday()) + timedelta(days=14)
+
+    payload = client.post(
+        "/meals/autopilot/setup-week",
+        json={"week_start_date": start.isoformat(), "dietary_focus": "high_protein"},
+    ).json()
+    plan_detail = client.get(f"/meals/plans/{payload['meal_plan']['id']}").json()
+    recipes = {recipe["id"]: recipe for recipe in client.get("/meals/recipes").json()}
+
+    assert plan_detail["entries"]
+    assert all((recipes[entry["recipe_id"]]["protein_grams"] or 0) >= 25 for entry in plan_detail["entries"])
+
+
+def test_nutrition_weekly_autopilot_insufficient_recipes_warns(client: TestClient) -> None:
+    start = date.today() - timedelta(days=date.today().weekday()) + timedelta(days=21)
+
+    response = client.post(
+        "/meals/autopilot/setup-week",
+        json={"week_start_date": start.isoformat(), "dinners_only": True, "dietary_focus": "high_protein"},
+    )
+
+    assert response.status_code == 200
+    assert any("matching recipes are available" in warning for warning in response.json()["warnings"])
+
+
 def test_meals_dashboard_returns_active_week_data(client: TestClient) -> None:
     plan = client.post(
         "/meals/plans",

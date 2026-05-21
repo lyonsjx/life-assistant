@@ -2233,6 +2233,25 @@ export type MealPrepSession = {
 export type NewMealPrepSession = Omit<MealPrepSession, "id" | "created_at" | "updated_at">;
 export type MealPrepSessionUpdate = Partial<NewMealPrepSession>;
 
+export type NutritionWeeklyAutopilotRequest = {
+  week_start_date: string;
+  dinners_only?: boolean;
+  dietary_focus?: "high_protein" | "balanced" | "low_carb" | "general";
+  shopping_day_of_week?: number;
+  prep_day_of_week?: number;
+  mode?: "append" | "overwrite" | "cancel";
+};
+
+export type NutritionWeeklyAutopilotSummary = {
+  meal_plan: MealPlan;
+  grocery_list: GroceryList;
+  shopping_trip: ShoppingTrip;
+  meal_prep_session: MealPrepSession;
+  scheduled_blocks: TimeBlock[];
+  warnings: string[];
+  setup_status: string;
+};
+
 export type RecipeImportRun = {
   id: number;
   source_url: string;

@@ -101,7 +101,7 @@ from ..assistant.openai_client import ai_assistant_available, generate_ai_respon
 from .bulk_import_service import import_selected_recipes, parse_site_import_previews
 from .grocery import add_low_stock_staples_to_grocery_list, generate_grocery_list_from_meal_plan, grocery_list_as_text
 from .importer import approve_recipe_import, import_recipe_url, reject_recipe_import
-from .meal_planning import duplicate_meal_plan, generate_simple_meal_plan
+from .meal_planning import duplicate_meal_plan, filter_recipes, generate_simple_meal_plan, recipe_tag_lookup
 from .normalization import GROCERY_CATEGORIES, normalize_ingredient_name, parse_ingredient_line
 from .recipe_dedupe import find_recipe_duplicate_or_likely, record_possible_duplicate_recipe
 from .recipe_discovery import create_site_import_run, discover_recipe_candidates
@@ -160,6 +160,25 @@ class AIRecipeImportSuggestionResponse(BaseModel):
     suggestions: list[AIRecipeImportSuggestion] = Field(default_factory=list)
     filtered_count: int = 0
     generated_at: datetime = Field(default_factory=utc_now)
+
+
+class NutritionWeeklyAutopilotRequest(BaseModel):
+    week_start_date: date
+    dinners_only: bool = False
+    dietary_focus: str = Field(default="general", pattern="^(high_protein|balanced|low_carb|general)$")
+    shopping_day_of_week: int = Field(default=6, ge=0, le=6)
+    prep_day_of_week: int = Field(default=6, ge=0, le=6)
+    mode: str = Field(default="append", pattern="^(append|overwrite|cancel)$")
+
+
+class NutritionWeeklyAutopilotSummary(BaseModel):
+    meal_plan: MealPlanRead
+    grocery_list: GroceryListRead
+    shopping_trip: ShoppingTripRead
+    meal_prep_session: MealPrepSessionRead
+    scheduled_blocks: list[TimeBlockRead] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    setup_status: str = "created"
 
 
 def week_start_for(value: date) -> date:
@@ -287,6 +306,199 @@ def _filter_ai_recipe_suggestions(session: Session, raw_suggestions: list[AIReci
             )
         )
     return filtered, dropped
+
+
+def _date_for_weekday(week_start: date, day_of_week: int) -> date:
+    return week_start + timedelta(days=day_of_week)
+
+
+def _time_plus(start: time, minutes: int) -> time:
+    total = start.hour * 60 + start.minute + minutes
+    return time((total // 60) % 24, total % 60)
+
+
+def _existing_meal_plan_for_week(session: Session, week_start: date) -> MealPlan | None:
+    return session.exec(
+        select(MealPlan)
+        .where(MealPlan.week_start_date == week_start, MealPlan.status != "archived")
+        .order_by(MealPlan.created_at)
+    ).first()
+
+
+def _recipe_sort_key_for_focus(recipe: Recipe, dietary_focus: str, tags: set[str]) -> tuple[float, str]:
+    title = recipe.title.lower()
+    score = recipe.recommendation_score
+    if recipe.favorite:
+        score += 20
+    if dietary_focus == "high_protein":
+        score += float(recipe.protein_grams or 0)
+        if "high protein" in tags or "protein" in title:
+            score += 30
+    elif dietary_focus == "low_carb":
+        score -= float(recipe.carbs_grams or 0)
+        if "low carb" in tags or "keto" in tags or "low carb" in title:
+            score += 30
+    elif dietary_focus == "balanced":
+        if (recipe.protein_grams or 0) >= 20:
+            score += 10
+        if (recipe.fiber_grams or 0) >= 6:
+            score += 10
+        if (recipe.total_minutes or 999) <= 45:
+            score += 5
+    return (-score, title)
+
+
+def _candidate_recipes_for_autopilot(session: Session, dietary_focus: str) -> list[Recipe]:
+    request = MealPlanGenerateRequest(
+        week_start_date=date.today(),
+        breakfasts=0,
+        lunches=0,
+        dinners=1,
+        snacks=0,
+        high_protein=dietary_focus == "high_protein",
+        avoid_repeated_recipes=True,
+    )
+    recipes = filter_recipes(session, request)
+    tag_lookup = recipe_tag_lookup(session)
+    return sorted(recipes, key=lambda recipe: _recipe_sort_key_for_focus(recipe, dietary_focus, tag_lookup.get(recipe.id, set())))
+
+
+def _fill_missing_dinners(session: Session, plan: MealPlan, *, target_count: int, dietary_focus: str) -> tuple[int, list[str]]:
+    warnings: list[str] = []
+    existing_entries = list(session.exec(select(MealPlanEntry).where(MealPlanEntry.meal_plan_id == plan.id)).all())
+    existing_dinner_dates = {entry.date for entry in existing_entries if entry.meal_slot == "dinner"}
+    target_dates = [plan.week_start_date + timedelta(days=offset) for offset in range(target_count)]
+    missing_dates = [target_date for target_date in target_dates if target_date not in existing_dinner_dates]
+    if not missing_dates:
+        return 0, warnings
+
+    existing_recipe_ids = {entry.recipe_id for entry in existing_entries}
+    recipes = _candidate_recipes_for_autopilot(session, dietary_focus)
+    if len([recipe for recipe in recipes if recipe.id not in existing_recipe_ids]) < len(missing_dates):
+        warnings.append(
+            f"Only {len(recipes)} matching recipes are available for {target_count} dinner slots. The plan may repeat recipes or leave gaps until you import more."
+        )
+
+    created = 0
+    used_ids = set(existing_recipe_ids)
+    for target_date in missing_dates:
+        recipe = next((item for item in recipes if item.id not in used_ids), None)
+        if recipe is None and recipes:
+            recipe = recipes[created % len(recipes)]
+        if recipe is None or recipe.id is None:
+            continue
+        used_ids.add(recipe.id)
+        recipe.times_planned += 1
+        recipe.last_planned_at = utc_now()
+        recipe.user_status = "planned" if recipe.user_status in {"candidate", "imported"} else recipe.user_status
+        recipe.updated_at = utc_now()
+        session.add(recipe)
+        session.add(
+            MealPlanEntry(
+                meal_plan_id=plan.id,
+                recipe_id=recipe.id,
+                date=target_date,
+                meal_slot="dinner",
+                servings_planned=max(float(recipe.servings or 1), 1.0),
+                leftovers_expected=not target_count == 7,
+                notes="Added by weekly nutrition autopilot.",
+            )
+        )
+        created += 1
+    plan.status = "active"
+    plan.updated_at = utc_now()
+    session.add(plan)
+    session.commit()
+    session.refresh(plan)
+    return created, warnings
+
+
+def _get_or_create_autopilot_plan(session: Session, request: NutritionWeeklyAutopilotRequest, warnings: list[str]) -> tuple[MealPlan, str]:
+    target_count = 7 if request.dinners_only else 5
+    existing = _existing_meal_plan_for_week(session, request.week_start_date)
+    if existing is not None:
+        if request.mode == "cancel":
+            warnings.append("This week is already set up. Autopilot left it unchanged.")
+            return existing, "already_setup"
+        created, fill_warnings = _fill_missing_dinners(session, existing, target_count=target_count, dietary_focus=request.dietary_focus)
+        warnings.extend(fill_warnings)
+        warnings.append("This week already had a meal plan. Autopilot appended missing dinners and reused the existing plan.")
+        return existing, "already_setup" if created == 0 else "appended"
+
+    candidate_count = len(_candidate_recipes_for_autopilot(session, request.dietary_focus))
+    if candidate_count < target_count:
+        warnings.append(
+            f"Only {candidate_count} matching recipes are available for {target_count} dinner slots. Autopilot may repeat recipes until you import more."
+        )
+    plan = generate_simple_meal_plan(
+        session,
+        MealPlanGenerateRequest(
+            week_start_date=request.week_start_date,
+            breakfasts=0,
+            lunches=0,
+            dinners=target_count,
+            snacks=0,
+            high_protein=request.dietary_focus == "high_protein",
+            avoid_repeated_recipes=True,
+            exploration_ratio=0.15,
+        ),
+    )
+    plan.status = "active"
+    plan.notes = "Created by weekly nutrition autopilot."
+    plan.updated_at = utc_now()
+    session.add(plan)
+    session.commit()
+    session.refresh(plan)
+    entry_count = session.exec(select(MealPlanEntry).where(MealPlanEntry.meal_plan_id == plan.id)).all()
+    if len(entry_count) < target_count:
+        warnings.append(f"Autopilot planned {len(entry_count)} of {target_count} requested dinners. Import more recipes or loosen filters to fill the week.")
+    return plan, "created"
+
+
+def _get_or_create_shopping_trip(session: Session, grocery_list: GroceryList, planned_date: date) -> ShoppingTrip:
+    existing = session.exec(select(ShoppingTrip).where(ShoppingTrip.grocery_list_id == grocery_list.id).order_by(ShoppingTrip.created_at)).first()
+    if existing is not None:
+        return existing
+    trip = ShoppingTrip(
+        grocery_list_id=grocery_list.id,
+        planned_date=planned_date,
+        planned_start_time=time(14, 0),
+        planned_end_time=time(15, 0),
+        status="planned",
+        notes="Created by weekly nutrition autopilot.",
+    )
+    session.add(trip)
+    session.commit()
+    session.refresh(trip)
+    return trip
+
+
+def _get_or_create_meal_prep(session: Session, meal_plan: MealPlan, planned_date: date, *, same_day_as_shopping: bool) -> MealPrepSession:
+    existing = session.exec(select(MealPrepSession).where(MealPrepSession.meal_plan_id == meal_plan.id).order_by(MealPrepSession.created_at)).first()
+    if existing is not None:
+        return existing
+    start_time = time(16, 0) if same_day_as_shopping else time(14, 0)
+    prep = MealPrepSession(
+        meal_plan_id=meal_plan.id,
+        planned_date=planned_date,
+        planned_start_time=start_time,
+        planned_end_time=_time_plus(start_time, 90),
+        recipes_to_prep="[]",
+        status="planned",
+        notes="Created by weekly nutrition autopilot.",
+    )
+    session.add(prep)
+    session.commit()
+    session.refresh(prep)
+    return prep
+
+
+def _schedule_meals_request_with_warning(session: Session, request: ScheduleRequest, warnings: list[str]) -> TimeBlock | None:
+    try:
+        return schedule_meals_request_now(session, request)
+    except HTTPException as exc:
+        warnings.append(f"{request.title} could not be placed automatically: {exc.detail}")
+        return None
 
 
 def build_possible_duplicate_read(session: Session, possible: RecipePossibleDuplicate) -> RecipePossibleDuplicateRead:
@@ -1231,6 +1443,61 @@ def mark_plan_entry_skipped(entry_id: int, session: Session = Depends(get_sessio
 @router.post("/plans/generate", response_model=MealPlanRead, status_code=status.HTTP_201_CREATED)
 def generate_meal_plan(request: MealPlanGenerateRequest, session: Session = Depends(get_session)) -> MealPlan:
     return generate_simple_meal_plan(session, request)
+
+
+@router.post("/autopilot/setup-week", response_model=NutritionWeeklyAutopilotSummary)
+def setup_weekly_nutrition_autopilot(request: NutritionWeeklyAutopilotRequest, session: Session = Depends(get_session)) -> NutritionWeeklyAutopilotSummary:
+    warnings: list[str] = []
+    meal_plan, setup_status = _get_or_create_autopilot_plan(session, request, warnings)
+
+    grocery_list = generate_grocery_list_from_meal_plan(session, meal_plan.id or 0, remove_pantry_items=True)
+    shopping_date = _date_for_weekday(meal_plan.week_start_date, request.shopping_day_of_week)
+    prep_date = _date_for_weekday(meal_plan.week_start_date, request.prep_day_of_week)
+
+    shopping_trip = _get_or_create_shopping_trip(session, grocery_list, shopping_date)
+    meal_prep = _get_or_create_meal_prep(session, meal_plan, prep_date, same_day_as_shopping=prep_date == shopping_date)
+
+    scheduled_blocks: list[TimeBlock] = []
+    shopping_request = create_grocery_shopping_request(session, shopping_trip)
+    shopping_block = _schedule_meals_request_with_warning(session, shopping_request, warnings)
+    if shopping_block is not None:
+        scheduled_blocks.append(shopping_block)
+
+    prep_request = create_meal_prep_request(session, meal_prep)
+    prep_block = _schedule_meals_request_with_warning(session, prep_request, warnings)
+    if prep_block is not None:
+        scheduled_blocks.append(prep_block)
+
+    session.refresh(grocery_list)
+    session.refresh(shopping_trip)
+    session.refresh(meal_prep)
+    session.refresh(meal_plan)
+    record_audit_log(
+        session,
+        actor="user",
+        module="meals",
+        action="setup_weekly_nutrition_autopilot",
+        object_type="meal_plan",
+        object_id=meal_plan.id,
+        after={
+            "meal_plan_id": meal_plan.id,
+            "grocery_list_id": grocery_list.id,
+            "shopping_trip_id": shopping_trip.id,
+            "meal_prep_session_id": meal_prep.id,
+            "scheduled_blocks": [block.id for block in scheduled_blocks],
+            "warnings": warnings,
+            "setup_status": setup_status,
+        },
+    )
+    return NutritionWeeklyAutopilotSummary(
+        meal_plan=meal_plan,
+        grocery_list=grocery_list,
+        shopping_trip=shopping_trip,
+        meal_prep_session=meal_prep,
+        scheduled_blocks=scheduled_blocks,
+        warnings=warnings,
+        setup_status=setup_status,
+    )
 
 
 @router.post("/plans/{meal_plan_id}/duplicate", response_model=MealPlanRead, status_code=status.HTTP_201_CREATED)

@@ -175,6 +175,8 @@ import type {
   NewMealPlan,
   NewMealPlanEntry,
   NewMealPrepSession,
+  NutritionWeeklyAutopilotRequest,
+  NutritionWeeklyAutopilotSummary,
   NewPantryItem,
   NewRecipe,
   NewRecipeFeedback,
@@ -2181,6 +2183,15 @@ export function generateMealPlan(payload: MealPlanGenerateRequest): Promise<Meal
   return request<MealPlan>("/meals/plans/generate", {
     method: "POST",
     body: JSON.stringify(payload),
+  });
+}
+
+export function setupWeeklyNutritionAutopilot(payload: NutritionWeeklyAutopilotRequest): Promise<NutritionWeeklyAutopilotSummary> {
+  return request<NutritionWeeklyAutopilotSummary>("/meals/autopilot/setup-week", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 45_000,
+    timeoutMessage: "Weekly nutrition autopilot timed out. Refresh Meals once before trying again; some pieces may have been created.",
   });
 }
 

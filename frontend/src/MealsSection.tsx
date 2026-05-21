@@ -88,6 +88,7 @@ import {
   rejectRecipeImport,
   removeRecipeTag,
   suggestRecipeImportUrls,
+  setupWeeklyNutritionAutopilot,
   toggleRecipeFavorite,
   updateGroceryListItem,
   updateMealPlanEntry,
@@ -122,6 +123,8 @@ import type {
   NewRecipeInstruction,
   NewRecipeTag,
   NewShoppingTrip,
+  NutritionWeeklyAutopilotRequest,
+  NutritionWeeklyAutopilotSummary,
   PantryItem,
   AIRecipeImportSuggestion,
   BulkRecipeImportSummary,
@@ -514,6 +517,25 @@ const initialMealPrep: NewMealPrepSession = {
   notes: "",
 };
 
+const weekdayOptions = [
+  { value: 0, label: "Monday" },
+  { value: 1, label: "Tuesday" },
+  { value: 2, label: "Wednesday" },
+  { value: 3, label: "Thursday" },
+  { value: 4, label: "Friday" },
+  { value: 5, label: "Saturday" },
+  { value: 6, label: "Sunday" },
+];
+
+const initialNutritionAutopilotForm: NutritionWeeklyAutopilotRequest = {
+  week_start_date: weekStart(),
+  dinners_only: false,
+  dietary_focus: "balanced",
+  shopping_day_of_week: 6,
+  prep_day_of_week: 6,
+  mode: "append",
+};
+
 const initialTag: NewRecipeTag = {
   name: "",
   tag_type: "custom",
@@ -625,6 +647,9 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [storeForm, setStoreForm] = useState(initialStore);
   const [shoppingForm, setShoppingForm] = useState(initialShoppingTrip);
   const [mealPrepForm, setMealPrepForm] = useState(initialMealPrep);
+  const [showNutritionAutopilot, setShowNutritionAutopilot] = useState(false);
+  const [nutritionAutopilotForm, setNutritionAutopilotForm] = useState<NutritionWeeklyAutopilotRequest>(initialNutritionAutopilotForm);
+  const [nutritionAutopilotResult, setNutritionAutopilotResult] = useState<NutritionWeeklyAutopilotSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1594,6 +1619,31 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     }
   }
 
+  async function runNutritionAutopilot(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (dashboard?.active_meal_plan) {
+      const shouldContinue = await confirm({
+        title: "This week already has a meal plan",
+        description: "Autopilot will append missing dinners, regenerate the grocery list, and reuse existing shopping/prep items where possible.",
+        confirmLabel: "Append missing pieces",
+      });
+      if (!shouldContinue) return;
+    }
+    setIsSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await setupWeeklyNutritionAutopilot(nutritionAutopilotForm);
+      setNutritionAutopilotResult(result);
+      await loadMeals(result.meal_plan.id, result.grocery_list.id, selectedRecipeId, { showError: false });
+      setMessage("Nutrition week is set up.");
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to set up this nutrition week"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
   async function duplicateSelectedPlan() {
     if (!selectedPlanId) return;
     setIsSaving(true);
@@ -1986,6 +2036,110 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
               <Plus className="h-4 w-4" aria-hidden="true" />
               Add recipe
             </button>
+          </div>
+
+          <div className="rounded-lg border border-emerald-100 bg-emerald-50 p-4 text-sm text-emerald-950">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <div>
+                <h3 className="text-base font-semibold text-slate-950">Set up this week's nutrition</h3>
+                <p className="mt-1 text-emerald-900">One run creates the meal plan, grocery list, shopping trip, meal prep session, and Planner blocks.</p>
+              </div>
+              <button type="button" className={buttonClass} onClick={() => setShowNutritionAutopilot((current) => !current)}>
+                {showNutritionAutopilot ? "Hide setup" : "Set up this week's nutrition"}
+              </button>
+            </div>
+            {showNutritionAutopilot ? (
+              <form onSubmit={runNutritionAutopilot} className="mt-4 grid gap-3 rounded-lg border border-emerald-100 bg-white p-3">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <FormField id="nutrition-autopilot-week" label="Week start" helperText="The Monday of the week to plan.">
+                    <input
+                      id="nutrition-autopilot-week"
+                      className={inputClass}
+                      type="date"
+                      value={nutritionAutopilotForm.week_start_date}
+                      onChange={(event) => setNutritionAutopilotForm({ ...nutritionAutopilotForm, week_start_date: event.target.value })}
+                    />
+                  </FormField>
+                  <FormField id="nutrition-autopilot-focus" label="Dietary focus" helperText="Weights recipe choice without hiding everything else.">
+                    <select
+                      id="nutrition-autopilot-focus"
+                      className={inputClass}
+                      value={nutritionAutopilotForm.dietary_focus ?? "balanced"}
+                      onChange={(event) => setNutritionAutopilotForm({ ...nutritionAutopilotForm, dietary_focus: event.target.value as NutritionWeeklyAutopilotRequest["dietary_focus"] })}
+                    >
+                      <option value="balanced">Balanced</option>
+                      <option value="high_protein">High protein</option>
+                      <option value="low_carb">Low carb</option>
+                      <option value="general">General</option>
+                    </select>
+                  </FormField>
+                  <FormField id="nutrition-autopilot-shopping-day" label="Shopping day" helperText="Autopilot will request a Planner block for this day.">
+                    <select
+                      id="nutrition-autopilot-shopping-day"
+                      className={inputClass}
+                      value={nutritionAutopilotForm.shopping_day_of_week ?? 6}
+                      onChange={(event) => setNutritionAutopilotForm({ ...nutritionAutopilotForm, shopping_day_of_week: Number(event.target.value) })}
+                    >
+                      {weekdayOptions.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </FormField>
+                  <FormField id="nutrition-autopilot-prep-day" label="Meal prep day" helperText="Autopilot will request a Planner block for this day.">
+                    <select
+                      id="nutrition-autopilot-prep-day"
+                      className={inputClass}
+                      value={nutritionAutopilotForm.prep_day_of_week ?? 6}
+                      onChange={(event) => setNutritionAutopilotForm({ ...nutritionAutopilotForm, prep_day_of_week: Number(event.target.value) })}
+                    >
+                      {weekdayOptions.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </FormField>
+                </div>
+                <Checkbox label="Plan seven dinners instead of five dinners plus leftover nights" checked={Boolean(nutritionAutopilotForm.dinners_only)} onChange={(checked) => setNutritionAutopilotForm({ ...nutritionAutopilotForm, dinners_only: checked })} />
+                <button type="submit" className={buttonClass} disabled={isSaving}>
+                  {isSaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ShoppingBasket className="h-4 w-4" aria-hidden="true" />}
+                  Set up week
+                </button>
+              </form>
+            ) : null}
+            {nutritionAutopilotResult ? (
+              <div className="mt-4 rounded-lg border border-emerald-100 bg-white p-3">
+                <p className="font-semibold text-slate-950">
+                  {nutritionAutopilotResult.setup_status === "created" ? "Nutrition week created." : "Nutrition week updated."}
+                </p>
+                <p className="mt-1 text-emerald-900">
+                  Meal plan ready. Grocery list created. Shopping {compactDate(nutritionAutopilotResult.shopping_trip.planned_date)}. Prep {compactDate(nutritionAutopilotResult.meal_prep_session.planned_date)}. {nutritionAutopilotResult.scheduled_blocks.length} Planner block{nutritionAutopilotResult.scheduled_blocks.length === 1 ? "" : "s"} placed.
+                </p>
+                {nutritionAutopilotResult.warnings.length ? (
+                  <ul className="mt-2 grid gap-1 text-amber-900">
+                    {nutritionAutopilotResult.warnings.map((warning) => (
+                      <li key={warning}>- {warning}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button type="button" className={secondaryButtonClass} onClick={() => { setView("plan"); void selectPlan(nutritionAutopilotResult.meal_plan.id); }}>
+                    Open meal plan
+                  </button>
+                  <button type="button" className={secondaryButtonClass} onClick={() => { setView("grocery"); void selectGroceryList(nutritionAutopilotResult.grocery_list.id); }}>
+                    Open grocery list
+                  </button>
+                  <button type="button" className={secondaryButtonClass} onClick={() => setView("shopping")}>
+                    Open shopping
+                  </button>
+                  <button type="button" className={secondaryButtonClass} onClick={() => setView("prep")}>
+                    Open prep
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
