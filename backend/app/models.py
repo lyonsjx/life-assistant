@@ -2038,6 +2038,7 @@ class MealPlanEntryBase(SQLModel):
     was_skipped: bool = False
     made_at: datetime | None = None
     skipped_at: datetime | None = None
+    pantry_synced: bool = False
 
 
 class MealPlanEntry(MealPlanEntryBase, table=True):
@@ -2069,6 +2070,7 @@ class MealPlanEntryUpdate(SQLModel):
     was_skipped: bool | None = None
     made_at: datetime | None = None
     skipped_at: datetime | None = None
+    pantry_synced: bool | None = None
 
 
 class MealPlanDetail(SQLModel):
@@ -2156,6 +2158,7 @@ class GroceryListItemBase(SQLModel):
     source_recipe_ids: str = Field(default="[]", max_length=1000)
     already_in_pantry: bool = False
     checked: bool = False
+    pantry_synced: bool = False
     estimated_price: float | None = None
     store: str | None = Field(default=None, max_length=180)
     notes: str | None = Field(default=None, max_length=1000)
@@ -2186,6 +2189,7 @@ class GroceryListItemUpdate(SQLModel):
     source_recipe_ids: str | None = Field(default=None, max_length=1000)
     already_in_pantry: bool | None = None
     checked: bool | None = None
+    pantry_synced: bool | None = None
     estimated_price: float | None = None
     store: str | None = Field(default=None, max_length=180)
     notes: str | None = Field(default=None, max_length=1000)

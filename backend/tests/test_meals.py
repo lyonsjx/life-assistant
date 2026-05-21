@@ -703,6 +703,100 @@ def test_pantry_item_matching_uses_normalized_substrings_across_units(client: Te
     assert detail["items"][0]["already_in_pantry"] is True
 
 
+def test_checked_grocery_item_adds_to_pantry_and_unchecking_subtracts(client: TestClient) -> None:
+    recipe_id = create_recipe_with_ingredient(
+        client,
+        "Bought beans",
+        {"ingredient_name": "black beans", "normalized_ingredient_name": "black beans", "quantity": 2, "unit": "can", "grocery_category": "Pantry"},
+    )
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Bought beans week"}).json()
+    client.post(f"/meals/plans/{plan['id']}/entries", json={"meal_plan_id": plan["id"], "recipe_id": recipe_id, "date": date.today().isoformat(), "meal_slot": "dinner"})
+    grocery = client.post("/meals/grocery-lists/generate", json={"meal_plan_id": plan["id"]}).json()
+    item = client.get(f"/meals/grocery-lists/{grocery['id']}").json()["items"][0]
+
+    checked = client.patch(f"/meals/grocery-lists/items/{item['id']}", json={"checked": True})
+
+    assert checked.status_code == 200
+    assert checked.json()["pantry_synced"] is True
+    pantry = client.get("/meals/pantry").json()
+    beans = [item for item in pantry if item["normalized_name"] == "black bean"][0]
+    assert beans["quantity"] == 2
+    assert beans["unit"] == "can"
+
+    unchecked = client.patch(f"/meals/grocery-lists/items/{item['id']}", json={"checked": False})
+
+    assert unchecked.status_code == 200
+    assert unchecked.json()["pantry_synced"] is False
+    beans_after = [item for item in client.get("/meals/pantry").json() if item["normalized_name"] == "black bean"][0]
+    assert beans_after["quantity"] == 0
+
+
+def test_marking_meal_made_deducts_pantry_with_multiplier(client: TestClient) -> None:
+    recipe = client.post("/meals/recipes", json={"title": "Rice dinner", "servings": 4}).json()
+    client.post(
+        f"/meals/recipes/{recipe['id']}/ingredients",
+        json={"recipe_id": recipe["id"], "ingredient_name": "rice", "normalized_ingredient_name": "rice", "quantity": 2, "unit": "cup", "grocery_category": "Pantry"},
+    )
+    client.post("/meals/pantry", json={"name": "Rice", "quantity": 10, "unit": "cup", "grocery_category": "Pantry", "active": True})
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Rice dinner week"}).json()
+    entry = client.post(
+        f"/meals/plans/{plan['id']}/entries",
+        json={"meal_plan_id": plan["id"], "recipe_id": recipe["id"], "date": date.today().isoformat(), "meal_slot": "dinner", "servings_planned": 2},
+    ).json()
+
+    made = client.post(f"/meals/plans/entries/{entry['id']}/mark-made")
+
+    assert made.status_code == 200
+    assert made.json()["pantry_synced"] is True
+    rice = [item for item in client.get("/meals/pantry").json() if item["normalized_name"] == "rice"][0]
+    assert rice["quantity"] == 9
+
+    client.post(f"/meals/plans/entries/{entry['id']}/mark-made")
+    rice_after_repeat = [item for item in client.get("/meals/pantry").json() if item["normalized_name"] == "rice"][0]
+    assert rice_after_repeat["quantity"] == 9
+
+
+def test_meal_made_pantry_deduction_floors_at_zero_and_logs(client: TestClient) -> None:
+    recipe_id = create_recipe_with_ingredient(
+        client,
+        "Too much pasta",
+        {"ingredient_name": "pasta", "normalized_ingredient_name": "pasta", "quantity": 3, "unit": "cup", "grocery_category": "Pantry"},
+    )
+    client.post("/meals/pantry", json={"name": "Pasta", "quantity": 1, "unit": "cup", "grocery_category": "Pantry", "active": True})
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Pasta week"}).json()
+    entry = client.post(f"/meals/plans/{plan['id']}/entries", json={"meal_plan_id": plan["id"], "recipe_id": recipe_id, "date": date.today().isoformat(), "meal_slot": "dinner"}).json()
+
+    response = client.post(f"/meals/plans/entries/{entry['id']}/mark-made")
+
+    assert response.status_code == 200
+    pasta = [item for item in client.get("/meals/pantry").json() if item["normalized_name"] == "pasta"][0]
+    assert pasta["quantity"] == 0
+    logs = client.get("/core/system-log", params={"module": "meals"}).json()
+    assert any("Pantry under-deducted" in log["message"] for log in logs)
+
+
+def test_low_stock_detection_and_add_to_next_grocery_list_dedupes(client: TestClient) -> None:
+    client.post("/meals/pantry", json={"name": "Olive oil", "quantity": 0.5, "unit": "bottle", "grocery_category": "Pantry", "low_stock_threshold": 1, "active": True})
+    recipe_id = create_recipe_with_ingredient(
+        client,
+        "Simple dinner",
+        {"ingredient_name": "tomato", "normalized_ingredient_name": "tomato", "quantity": 2, "unit": None, "grocery_category": "Produce"},
+    )
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Low stock week"}).json()
+    client.post(f"/meals/plans/{plan['id']}/entries", json={"meal_plan_id": plan["id"], "recipe_id": recipe_id, "date": date.today().isoformat(), "meal_slot": "dinner"})
+    grocery = client.post("/meals/grocery-lists/generate", json={"meal_plan_id": plan["id"]}).json()
+
+    low_stock = client.get("/meals/pantry/low-stock").json()
+    first_add = client.post("/meals/pantry/low-stock/add-to-grocery-list").json()
+    second_add = client.post("/meals/pantry/low-stock/add-to-grocery-list").json()
+    detail = client.get(f"/meals/grocery-lists/{grocery['id']}").json()
+
+    assert [item["normalized_name"] for item in low_stock] == ["olive oil"]
+    assert len(first_add) == 1
+    assert second_add == []
+    assert len([item for item in detail["items"] if item["normalized_ingredient_name"] == "olive oil"]) == 1
+
+
 def test_grocery_text_export_includes_source_recipe_names(client: TestClient) -> None:
     chili = create_recipe_with_ingredient(
         client,

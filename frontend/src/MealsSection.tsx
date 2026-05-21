@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import {
+  addLowStockPantryToNextGroceryList,
   addPantryStaplesToGroceryList,
   addRecipeTag,
   approveRecipeImport,
@@ -86,6 +87,7 @@ import {
   parseRecipeSiteImportPreviews,
   planRecipeRecommendation,
   rejectRecipeImport,
+  resetPantry,
   removeRecipeTag,
   suggestRecipeImportUrls,
   setupWeeklyNutritionAutopilot,
@@ -457,6 +459,7 @@ const initialEntry: NewMealPlanEntry = {
   was_skipped: false,
   made_at: null,
   skipped_at: null,
+  pantry_synced: false,
 };
 
 const initialPantryItem: NewPantryItem = {
@@ -481,6 +484,7 @@ const initialGroceryItem: NewGroceryListItem = {
   source_recipe_ids: "[]",
   already_in_pantry: false,
   checked: false,
+  pantry_synced: false,
   estimated_price: null,
   store: "",
   notes: "",
@@ -1802,7 +1806,20 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await addPantryStaplesToGroceryList(selectedGroceryListId);
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
-      setError(friendlyErrorMessage(caught, "Unable to add pantry staples"));
+      setError(friendlyErrorMessage(caught, "Unable to add low-stock pantry items"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function addLowStockToNextList() {
+    setIsSaving(true);
+    try {
+      await addLowStockPantryToNextGroceryList();
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+      setView("grocery");
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to add low-stock pantry items"));
     } finally {
       setIsSaving(false);
     }
@@ -1838,6 +1855,27 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to remove pantry item"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function resetPantryItems() {
+    const confirmed = await confirm({
+      title: "Reset pantry?",
+      description: "This clears the tracked pantry list so you can start fresh. It does not delete recipes, meal plans, grocery lists, or shopping history.",
+      confirmLabel: "Reset pantry",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    setIsSaving(true);
+    try {
+      await resetPantry();
+      setPantryForm(initialPantryItem);
+      setEditingPantryId(null);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId);
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to reset pantry"));
     } finally {
       setIsSaving(false);
     }
@@ -2722,7 +2760,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 Generate From Meal Plan
               </button>
               <button type="button" className={secondaryButtonClass} onClick={addLowStockToSelectedList} disabled={!selectedGroceryListId || isSaving}>
-                Add Low-Stock Staples
+                Add Low-Stock Items
               </button>
               <button type="button" className={secondaryButtonClass} onClick={copySelectedGroceryList} disabled={!selectedGroceryListId}>
                 <Copy className="h-4 w-4" aria-hidden="true" />
@@ -2824,8 +2862,38 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
               <Checkbox label="Staple" checked={pantryForm.staple} onChange={(checked) => setPantryForm({ ...pantryForm, staple: checked })} />
               <SaveButton isSaving={isSaving} label={editingPantryId ? "Save pantry item" : "Add pantry item"} />
             </form>
+            <div className="mt-4 rounded-md border border-rose-100 bg-rose-50 p-3">
+              <p className="text-sm font-semibold text-rose-900">Pantry drifted?</p>
+              <p className="mt-1 text-xs text-rose-800">Reset tracking when reality and the app no longer match. Your recipes and grocery history stay intact.</p>
+              <button type="button" className="mt-3 rounded-md border border-rose-200 bg-white px-3 py-2 text-sm font-semibold text-rose-800" onClick={() => void resetPantryItems()}>
+                Reset pantry
+              </button>
+            </div>
           </Panel>
           <Panel title="Pantry">
+            {lowStock.length > 0 ? (
+              <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 p-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-amber-950">Running low</p>
+                    <p className="mt-1 text-xs text-amber-900">
+                      {lowStock.length} pantry item{lowStock.length === 1 ? "" : "s"} at or below threshold.
+                    </p>
+                  </div>
+                  <button type="button" className={buttonClass} disabled={isSaving} onClick={() => void addLowStockToNextList()}>
+                    Add to next grocery list
+                  </button>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {lowStock.slice(0, 5).map((item) => (
+                    <span key={item.id} className="rounded-full bg-white px-2 py-1 text-xs font-medium text-amber-900 ring-1 ring-amber-200">
+                      {item.name}: {maybePlural(item.quantity, item.unit)}
+                    </span>
+                  ))}
+                  {lowStock.length > 5 ? <span className="rounded-full bg-white px-2 py-1 text-xs font-medium text-amber-900 ring-1 ring-amber-200">+{lowStock.length - 5} more</span> : null}
+                </div>
+              </div>
+            ) : null}
             <div className="mb-4 flex flex-wrap gap-2">
               {["all", "staples", "low", "expiring"].map((filter) => (
                 <button key={filter} type="button" className={pantryFilter === filter ? buttonClass : secondaryButtonClass} onClick={() => setPantryFilter(filter)}>

@@ -224,6 +224,7 @@ import type {
   NewTransactionCategory,
   NewWeeklyReview,
   PantryItem,
+  PantryResetResult,
   PantryItemUpdate,
   ProductionHealthSummary,
   Recipe,
@@ -2287,6 +2288,18 @@ export function addPantryStaplesToGroceryList(listId: number): Promise<GroceryLi
   return request<GroceryListItem[]>("/meals/pantry/add-staples-to-grocery-list", {
     method: "POST",
     body: JSON.stringify({ grocery_list_id: listId }),
+  });
+}
+
+export function addLowStockPantryToNextGroceryList(): Promise<GroceryListItem[]> {
+  return request<GroceryListItem[]>("/meals/pantry/low-stock/add-to-grocery-list", {
+    method: "POST",
+  });
+}
+
+export function resetPantry(): Promise<PantryResetResult> {
+  return request<PantryResetResult>("/meals/pantry/reset", {
+    method: "POST",
   });
 }
 

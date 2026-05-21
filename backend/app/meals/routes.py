@@ -99,10 +99,18 @@ from ..models import (
 )
 from ..assistant.openai_client import ai_assistant_available, generate_ai_response
 from .bulk_import_service import import_selected_recipes, parse_site_import_previews
-from .grocery import add_low_stock_staples_to_grocery_list, generate_grocery_list_from_meal_plan, grocery_list_as_text
+from .grocery import generate_grocery_list_from_meal_plan, grocery_list_as_text
 from .importer import approve_recipe_import, import_recipe_url, reject_recipe_import
 from .meal_planning import duplicate_meal_plan, filter_recipes, generate_simple_meal_plan, recipe_tag_lookup
 from .normalization import GROCERY_CATEGORIES, normalize_ingredient_name, parse_ingredient_line
+from .pantry import (
+    add_low_stock_items_to_grocery_list,
+    apply_meal_to_pantry,
+    apply_purchase_to_pantry,
+    clear_pantry_items,
+    list_low_stock_items,
+    reverse_purchase_from_pantry,
+)
 from .recipe_dedupe import find_recipe_duplicate_or_likely, record_possible_duplicate_recipe
 from .recipe_discovery import create_site_import_run, discover_recipe_candidates
 from .recipe_feedback import create_recipe_feedback, mark_meal_entry_made, mark_meal_entry_skipped, update_recipe_feedback
@@ -179,6 +187,10 @@ class NutritionWeeklyAutopilotSummary(BaseModel):
     scheduled_blocks: list[TimeBlockRead] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     setup_status: str = "created"
+
+
+class PantryResetResult(BaseModel):
+    cleared: int
 
 
 def week_start_for(value: date) -> date:
@@ -1427,7 +1439,10 @@ def delete_meal_plan_entry(entry_id: int, session: Session = Depends(get_session
 @router.post("/plans/entries/{entry_id}/mark-made", response_model=MealPlanEntryRead)
 def mark_plan_entry_made(entry_id: int, request: MealPlanEntryFeedbackRequest | None = None, session: Session = Depends(get_session)) -> MealPlanEntry:
     try:
-        return mark_meal_entry_made(session, entry_id, feedback_payload=request.feedback if request else None)
+        entry = mark_meal_entry_made(session, entry_id, feedback_payload=request.feedback if request else None)
+        apply_meal_to_pantry(session, entry)
+        session.refresh(entry)
+        return entry
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
@@ -1451,6 +1466,8 @@ def setup_weekly_nutrition_autopilot(request: NutritionWeeklyAutopilotRequest, s
     meal_plan, setup_status = _get_or_create_autopilot_plan(session, request, warnings)
 
     grocery_list = generate_grocery_list_from_meal_plan(session, meal_plan.id or 0, remove_pantry_items=True)
+    add_low_stock_items_to_grocery_list(session, grocery_list.id)
+    session.refresh(grocery_list)
     shopping_date = _date_for_weekday(meal_plan.week_start_date, request.shopping_day_of_week)
     prep_date = _date_for_weekday(meal_plan.week_start_date, request.prep_day_of_week)
 
@@ -1612,7 +1629,12 @@ def update_grocery_list_item(item_id: int, item_update: GroceryListItemUpdate, s
         item.normalized_ingredient_name = normalize_ingredient_name(item.ingredient_name)
     item.updated_at = utc_now()
     session.add(item)
-    session.commit()
+    if update_data.get("checked") is True:
+        apply_purchase_to_pantry(session, item)
+    elif update_data.get("checked") is False:
+        reverse_purchase_from_pantry(session, item)
+    else:
+        session.commit()
     session.refresh(item)
     return item
 
@@ -1647,6 +1669,7 @@ def mark_grocery_list_completed(grocery_list_id: int, session: Session = Depends
         item.checked = True
         item.updated_at = completed_at
         session.add(item)
+        apply_purchase_to_pantry(session, item)
     cascaded_trips: list[tuple[ShoppingTrip, dict]] = []
     for trip in session.exec(select(ShoppingTrip).where(ShoppingTrip.grocery_list_id == grocery_list_id)).all():
         if trip.status == "completed":
@@ -1673,12 +1696,6 @@ def mark_grocery_list_completed(grocery_list_id: int, session: Session = Depends
             after=trip.model_dump(),
         )
     return grocery_list
-
-
-def list_low_stock_items(session: Session) -> list[PantryItem]:
-    items = session.exec(select(PantryItem).where(PantryItem.active == True, PantryItem.staple == True)).all()  # noqa: E712
-    return [item for item in items if item.low_stock_threshold is not None and (item.quantity or 0) <= item.low_stock_threshold]
-
 
 @router.get("/pantry/low-stock", response_model=list[PantryItemRead])
 def get_low_stock_pantry(session: Session = Depends(get_session)) -> list[PantryItem]:
@@ -1733,9 +1750,19 @@ def delete_pantry_item(pantry_item_id: int, session: Session = Depends(get_sessi
 @router.post("/pantry/add-staples-to-grocery-list", response_model=list[GroceryListItemRead])
 def add_pantry_staples_to_list(request: PantryStaplesToGroceryListRequest, session: Session = Depends(get_session)) -> list[GroceryListItem]:
     try:
-        return add_low_stock_staples_to_grocery_list(session, request.grocery_list_id)
+        return add_low_stock_items_to_grocery_list(session, request.grocery_list_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/pantry/low-stock/add-to-grocery-list", response_model=list[GroceryListItemRead])
+def add_low_stock_pantry_to_next_list(session: Session = Depends(get_session)) -> list[GroceryListItem]:
+    return add_low_stock_items_to_grocery_list(session)
+
+
+@router.post("/pantry/reset", response_model=PantryResetResult)
+def reset_pantry(session: Session = Depends(get_session)) -> PantryResetResult:
+    return PantryResetResult(cleared=clear_pantry_items(session))
 
 
 @router.get("/stores", response_model=list[GroceryStoreRead])

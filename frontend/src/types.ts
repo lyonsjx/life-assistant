@@ -2115,6 +2115,7 @@ export type MealPlanEntry = {
   was_skipped: boolean;
   made_at: string | null;
   skipped_at: string | null;
+  pantry_synced: boolean;
   created_at: string;
   updated_at: string | null;
 };
@@ -2145,6 +2146,10 @@ export type PantryItem = {
 export type NewPantryItem = Omit<PantryItem, "id" | "created_at" | "updated_at">;
 export type PantryItemUpdate = Partial<NewPantryItem>;
 
+export type PantryResetResult = {
+  cleared: number;
+};
+
 export type GroceryList = {
   id: number;
   meal_plan_id: number | null;
@@ -2169,6 +2174,7 @@ export type GroceryListItem = {
   source_recipe_ids: string;
   already_in_pantry: boolean;
   checked: boolean;
+  pantry_synced: boolean;
   estimated_price: number | null;
   store: string | null;
   notes: string | null;
