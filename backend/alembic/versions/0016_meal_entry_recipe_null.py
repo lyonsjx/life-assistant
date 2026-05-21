@@ -1,6 +1,6 @@
 """Allow meal plan gap entries without a recipe.
 
-Revision ID: 0016_nullable_meal_plan_entry_recipe
+Revision ID: 0016_meal_entry_recipe_null
 Revises: 0015_pantry_closed_loop
 Create Date: 2026-05-21
 """
@@ -11,7 +11,7 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "0016_nullable_meal_plan_entry_recipe"
+revision = "0016_meal_entry_recipe_null"
 down_revision = "0015_pantry_closed_loop"
 branch_labels = None
 depends_on = None
