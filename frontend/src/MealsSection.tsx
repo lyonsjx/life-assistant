@@ -75,6 +75,7 @@ import {
   getRecipes,
   getShoppingTrips,
   importRecipeUrl,
+  importRecipeUrls,
   importSelectedSiteRecipes,
   markMealPlanEntryMade,
   markMealPlanEntrySkipped,
@@ -86,6 +87,7 @@ import {
   planRecipeRecommendation,
   rejectRecipeImport,
   removeRecipeTag,
+  suggestRecipeImportUrls,
   toggleRecipeFavorite,
   updateGroceryListItem,
   updateMealPlanEntry,
@@ -121,6 +123,8 @@ import type {
   NewRecipeTag,
   NewShoppingTrip,
   PantryItem,
+  AIRecipeImportSuggestion,
+  BulkRecipeImportSummary,
   Recipe,
   RecipeBulkImportItem,
   RecipeDetail,
@@ -137,7 +141,7 @@ import type {
 } from "./types";
 
 type MealsView = "dashboard" | "recipes" | "plan" | "grocery" | "pantry" | "shopping" | "imports" | "prep";
-type ImportOperation = "single-url" | "site-discovery" | "site-previews" | "bulk-import";
+type ImportOperation = "single-url" | "bulk-url-import" | "site-discovery" | "site-previews" | "bulk-import" | "ai-suggestions";
 type ImportProgressState = "running" | "success" | "error";
 type ImportStep = {
   label: string;
@@ -241,6 +245,18 @@ function isBackendReachabilityMessage(message: string) {
 function isBlockedRecipeImportMessage(message: string | null | undefined) {
   const lower = (message ?? "").toLowerCase();
   return lower.includes("refused automated access") || lower.includes("restricted") || lower.includes("blocked") || lower.includes("http 401") || lower.includes("http 403") || lower.includes("http 451");
+}
+
+function isArticleOnlyImport(run: RecipeImportRun) {
+  const lower = `${run.parser_name ?? ""} ${run.error_message ?? ""}`.toLowerCase();
+  return lower.includes("article") || lower.includes("no schema.org recipe json-ld") || lower.includes("recognizable article recipe");
+}
+
+function splitUrlLines(value: string) {
+  return value
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
 }
 
 function siteStepProgress(active: "create" | "discover" | "load" | "done" | "failed"): ImportStep[] {
@@ -569,6 +585,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [recipeTagIds, setRecipeTagIds] = useState<number[]>([]);
   const [recipeNewTagNames, setRecipeNewTagNames] = useState("");
   const [importUrl, setImportUrl] = useState("");
+  const [showBulkUrlPanel, setShowBulkUrlPanel] = useState(false);
+  const [bulkUrlText, setBulkUrlText] = useState("");
+  const [bulkUrlSummary, setBulkUrlSummary] = useState<BulkRecipeImportSummary | null>(null);
+  const [aiImportSuggestions, setAiImportSuggestions] = useState<AIRecipeImportSuggestion[]>([]);
+  const [aiImportFilteredCount, setAiImportFilteredCount] = useState(0);
   const [recipeFilters, setRecipeFilters] = useState({
     search: "",
     mealType: "",
@@ -735,6 +756,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     siteCandidates.length > 0 &&
     siteCandidates.every((candidate) => candidate.status === "failed") &&
     siteCandidates.filter((candidate) => isBlockedRecipeImportMessage(candidate.error_message)).length >= Math.ceil(siteCandidates.length * 0.6);
+  const failedRecipeImports = imports.filter((run) => run.status === "failed");
+  const blockedRecipeImports = failedRecipeImports.filter((run) => isBlockedRecipeImportMessage(run.error_message));
+  const articleOnlyRecipeImports = failedRecipeImports.filter((run) => !isBlockedRecipeImportMessage(run.error_message) && isArticleOnlyImport(run));
+  const otherFailedRecipeImports = failedRecipeImports.filter((run) => !isBlockedRecipeImportMessage(run.error_message) && !isArticleOnlyImport(run));
+  const retryableFailedRecipeImports = failedRecipeImports.filter((run) => !isBlockedRecipeImportMessage(run.error_message));
 
   const filteredRecipes = useMemo(() => {
     return recipes.filter((recipe) => {
@@ -1123,6 +1149,99 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     } finally {
       setIsSaving(false);
     }
+  }
+
+  async function runBulkUrlImport(event?: FormEvent<HTMLFormElement>, urlsOverride?: string[]) {
+    event?.preventDefault();
+    const urls = urlsOverride ?? splitUrlLines(bulkUrlText);
+    if (!urls.length) return;
+    setIsSaving(true);
+    setError(null);
+    setView("imports");
+    setImportProgress({
+      operation: "bulk-url-import",
+      state: "running",
+      title: "Importing recipe URLs",
+      detail: `Checking ${urls.length} pasted URL${urls.length === 1 ? "" : "s"} with a small concurrency limit so this finishes quickly without hammering sites.`,
+    });
+    try {
+      const summary = await importRecipeUrls(urls);
+      setBulkUrlSummary(summary);
+      if (!urlsOverride) {
+        setBulkUrlText("");
+      }
+      await Promise.all([loadRecipeImportData({ showError: false }), loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId, { showError: false })]);
+      const totalImported = summary.imported.length;
+      const totalReview = summary.needs_review.length;
+      const totalFailed = summary.failed.length;
+      setImportProgress({
+        operation: "bulk-url-import",
+        state: totalFailed && !totalImported && !totalReview ? "error" : "success",
+        title: "Bulk URL import complete",
+        detail: `${totalImported} imported, ${totalReview} need review, ${totalFailed} failed.`,
+      });
+      setMessage(`${totalImported} recipe${totalImported === 1 ? "" : "s"} imported from pasted URLs.`);
+    } catch (caught) {
+      const message = readableError(caught, "Unable to bulk import recipe URLs");
+      setError(isBackendReachabilityMessage(message) ? null : message);
+      setImportProgress({
+        operation: "bulk-url-import",
+        state: "error",
+        title: "Bulk URL import paused",
+        detail: message,
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function retryImportRun(run: RecipeImportRun) {
+    setImportUrl(run.source_url);
+    await runBulkUrlImport(undefined, [run.source_url]);
+  }
+
+  async function requestAiImportSuggestions() {
+    setIsSaving(true);
+    setError(null);
+    setView("imports");
+    setImportProgress({
+      operation: "ai-suggestions",
+      state: "running",
+      title: "Finding recipe ideas",
+      detail: "The app is asking for importable recipe URLs that fit your favorites, then filtering out blocked domains and duplicates.",
+    });
+    try {
+      const response = await suggestRecipeImportUrls();
+      setAiImportSuggestions(response.suggestions);
+      setAiImportFilteredCount(response.filtered_count);
+      setImportProgress({
+        operation: "ai-suggestions",
+        state: "success",
+        title: "Recipe suggestions ready",
+        detail: `${response.suggestions.length} importable suggestion${response.suggestions.length === 1 ? "" : "s"} ready. ${response.filtered_count ? `${response.filtered_count} duplicate or blocked suggestion${response.filtered_count === 1 ? "" : "s"} filtered out.` : "Nothing noisy made it through."}`,
+      });
+    } catch (caught) {
+      const message = readableError(caught, "Unable to suggest recipe imports");
+      setError(isBackendReachabilityMessage(message) ? null : message);
+      setImportProgress({
+        operation: "ai-suggestions",
+        state: "error",
+        title: "Recipe suggestions paused",
+        detail: message,
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function importAiSuggestion(suggestion: AIRecipeImportSuggestion) {
+    await runBulkUrlImport(undefined, [suggestion.source_url]);
+    setAiImportSuggestions((current) => current.filter((item) => item.source_url !== suggestion.source_url));
+  }
+
+  function skipAiSuggestion(suggestion: AIRecipeImportSuggestion, stronger = false) {
+    setAiImportSuggestions((current) => current.filter((item) => item.source_url !== suggestion.source_url));
+    setMessage(stronger ? "Suggestion skipped. Similar ideas will stay out of this review list." : "Suggestion skipped.");
   }
 
   async function inspectImport(runId: number) {
@@ -1794,6 +1913,19 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
             <button type="submit" className={buttonClass} disabled={isSaving}>
               {isSaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
               {importProgress?.operation === "single-url" && importProgress.state === "running" ? "Importing" : "Import"}
+            </button>
+            <button
+              type="button"
+              className={secondaryButtonClass}
+              onClick={() => {
+                setShowBulkUrlPanel(true);
+                setView("imports");
+              }}
+            >
+              Bulk import URLs
+            </button>
+            <button type="button" className={secondaryButtonClass} onClick={() => void requestAiImportSuggestions()} disabled={isSaving}>
+              AI suggestions
             </button>
           </form>
         </div>
@@ -2667,6 +2799,107 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
             </div>
           </Panel>
 
+          <Panel title="Bulk Import URLs">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm leading-6 text-stone-600">Paste one recipe URL per line. The app imports each URL and parks low-confidence parses for review.</p>
+              <button type="button" className={secondaryButtonClass} onClick={() => setShowBulkUrlPanel((current) => !current)}>
+                {showBulkUrlPanel ? "Hide bulk paste" : "Bulk import URLs"}
+              </button>
+            </div>
+            {showBulkUrlPanel ? (
+              <form onSubmit={(event) => void runBulkUrlImport(event)} className="grid gap-3">
+                <FormField id="recipe-bulk-url-list" label="Recipe URLs" helperText="One URL per line. Duplicates in the same paste are skipped.">
+                  <textarea
+                    id="recipe-bulk-url-list"
+                    aria-describedby={fieldDescribedBy("recipe-bulk-url-list", "One URL per line. Duplicates in the same paste are skipped.")}
+                    className={`${inputClass} min-h-40`}
+                    placeholder={"https://www.bbcgoodfood.com/recipes/example\nhttps://smittenkitchen.com/example/"}
+                    value={bulkUrlText}
+                    onChange={(event) => setBulkUrlText(event.target.value)}
+                  />
+                </FormField>
+                <button type="submit" className={buttonClass} disabled={isSaving || splitUrlLines(bulkUrlText).length === 0}>
+                  {importProgress?.operation === "bulk-url-import" && importProgress.state === "running" ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      Importing URLs
+                    </>
+                  ) : (
+                    `Import ${splitUrlLines(bulkUrlText).length || ""} URL${splitUrlLines(bulkUrlText).length === 1 ? "" : "s"}`
+                  )}
+                </button>
+              </form>
+            ) : null}
+            {bulkUrlSummary ? (
+              <div className="mt-4 rounded-md border border-stone-200 bg-stone-50 p-3 text-sm text-stone-700">
+                <p className="font-semibold text-slate-900">
+                  Last bulk run: {bulkUrlSummary.imported.length} imported · {bulkUrlSummary.needs_review.length} review · {bulkUrlSummary.failed.length} failed
+                </p>
+                {bulkUrlSummary.failed.length ? (
+                  <ul className="mt-2 grid gap-1">
+                    {bulkUrlSummary.failed.slice(0, 4).map((item) => (
+                      <li key={item.url} className="break-all text-rose-800">
+                        {item.url}: {item.error}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            ) : null}
+          </Panel>
+
+          <Panel title="AI Recipe Suggestions">
+            <div className="grid gap-3">
+              <p className="text-sm leading-6 text-stone-600">Ask for importable recipe URLs based on favorites and feedback. Suggestions are filtered to known-working domains before you import anything.</p>
+              <button type="button" className={secondaryButtonClass} onClick={() => void requestAiImportSuggestions()} disabled={isSaving}>
+                {importProgress?.operation === "ai-suggestions" && importProgress.state === "running" ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    Finding suggestions
+                  </>
+                ) : (
+                  "Suggest recipe imports"
+                )}
+              </button>
+              {aiImportFilteredCount ? <p className="text-xs text-stone-500">{aiImportFilteredCount} duplicate or blocked suggestion{aiImportFilteredCount === 1 ? "" : "s"} filtered out.</p> : null}
+              {aiImportSuggestions.length ? (
+                <div className="grid gap-3">
+                  {aiImportSuggestions.map((suggestion) => (
+                    <article key={suggestion.source_url} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+                        <div className="min-w-0">
+                          <h3 className="font-semibold text-slate-900">{suggestion.title}</h3>
+                          <p className="mt-1 text-sm text-stone-600">{suggestion.rationale}</p>
+                          <p className="mt-1 break-all text-xs text-stone-500">{suggestion.source_url}</p>
+                          {suggestion.tags.length ? (
+                            <div className="mt-2 flex flex-wrap gap-1">
+                              {suggestion.tags.map((tag) => (
+                                <Pill key={`${suggestion.source_url}-${tag}`}>{tag}</Pill>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button type="button" className={buttonClass} onClick={() => void importAiSuggestion(suggestion)} disabled={isSaving}>
+                            Import
+                          </button>
+                          <button type="button" className={secondaryButtonClass} onClick={() => skipAiSuggestion(suggestion)}>
+                            Skip
+                          </button>
+                          <button type="button" className={secondaryButtonClass} onClick={() => skipAiSuggestion(suggestion, true)}>
+                            Skip similar
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-stone-500">No AI suggestions loaded yet.</p>
+              )}
+            </div>
+          </Panel>
+
           <Panel title="Recipe Site Import">
             <form onSubmit={runSiteImport} className="grid gap-3">
               <FormField id="recipe-site-url" label="Recipe site URL" required helperText="Paste a recipe site, category page, sitemap, or individual recipe URL.">
@@ -2733,6 +2966,55 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
           </Panel>
 
           <Panel title="Recipe Imports">
+            {failedRecipeImports.length ? (
+              <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+                <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
+                  <div>
+                    <h3 className="font-semibold text-slate-900">Failed imports need a quick decision</h3>
+                    <p className="mt-1">
+                      {failedRecipeImports.length} failed import{failedRecipeImports.length === 1 ? "" : "s"}: {blockedRecipeImports.length} blocked site{blockedRecipeImports.length === 1 ? "" : "s"}, {articleOnlyRecipeImports.length} article-only page{articleOnlyRecipeImports.length === 1 ? "" : "s"}, {otherFailedRecipeImports.length} other.
+                    </p>
+                  </div>
+                  {retryableFailedRecipeImports.length ? (
+                    <button type="button" className={`${secondaryButtonClass} bg-white`} onClick={() => void retryImportRun(retryableFailedRecipeImports[0])} disabled={isSaving}>
+                      Retry first recoverable
+                    </button>
+                  ) : null}
+                </div>
+                <div className="mt-3 grid gap-2">
+                  {[
+                    ["Blocked sites", blockedRecipeImports],
+                    ["Article-only pages", articleOnlyRecipeImports],
+                    ["Other failures", otherFailedRecipeImports],
+                  ].map(([label, runs]) => {
+                    const groupedRuns = runs as RecipeImportRun[];
+                    if (!groupedRuns.length) return null;
+                    return (
+                      <details key={String(label)} className="rounded-md border border-amber-200 bg-white p-3">
+                        <summary className="cursor-pointer font-semibold text-amber-950">
+                          {String(label)} ({groupedRuns.length})
+                        </summary>
+                        <div className="mt-3 grid gap-2">
+                          {groupedRuns.slice(0, 8).map((run) => (
+                            <div key={run.id} className="flex flex-col gap-2 rounded-md border border-stone-200 bg-stone-50 p-2 md:flex-row md:items-center md:justify-between">
+                              <div className="min-w-0">
+                                <p className="break-all text-xs font-semibold text-slate-800">{run.source_url}</p>
+                                <p className="mt-1 text-xs text-stone-600">{run.error_message ?? "Import failed."}</p>
+                              </div>
+                              {!isBlockedRecipeImportMessage(run.error_message) ? (
+                                <button type="button" className={secondaryButtonClass} onClick={() => void retryImportRun(run)} disabled={isSaving}>
+                                  Retry
+                                </button>
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
             <SimpleList
               empty="No recipe imports yet."
               rows={imports.map((run) => ({

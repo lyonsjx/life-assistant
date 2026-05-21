@@ -2269,6 +2269,25 @@ export type RecipeImportDetail = {
   raw: RecipeImportRaw | null;
 };
 
+export type BulkRecipeImportSummary = {
+  imported: { url: string; recipe_id: number; title: string }[];
+  needs_review: { url: string; run_id: number; reason: string }[];
+  failed: { url: string; error: string }[];
+};
+
+export type AIRecipeImportSuggestion = {
+  title: string;
+  source_url: string;
+  rationale: string;
+  tags: string[];
+};
+
+export type AIRecipeImportSuggestionResponse = {
+  suggestions: AIRecipeImportSuggestion[];
+  filtered_count: number;
+  generated_at: string;
+};
+
 export type RecipeSiteImportRun = {
   id: number;
   source_url: string;

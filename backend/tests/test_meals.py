@@ -21,7 +21,7 @@ from app.meals.importer import fetch_url
 from app.meals.sitemap_parser import parse_sitemap_xml
 from app.meals.seed import seed_default_meals_data
 from app.meals.normalization import format_grocery_quantity, parse_ingredient_line, round_grocery_quantity
-from app.models import Recipe, RecipePossibleDuplicate
+from app.models import Recipe, RecipeImportRun, RecipePossibleDuplicate
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -360,6 +360,140 @@ def test_failed_url_import_is_recorded(client: TestClient, monkeypatch: pytest.M
 
     review_items = client.get("/core/review", params={"source_module": "meals"}).json()
     assert any(item["source_object_id"] == run["id"] and "Recipe import failed" in item["title"] for item in review_items)
+
+
+def test_bulk_url_import_handles_partial_failures(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_import(session: Session, url: str) -> RecipeImportRun:
+        if "fail" in url:
+            run = RecipeImportRun(source_url=url, status="failed", error_message="blocked")
+        elif "review" in url:
+            run = RecipeImportRun(source_url=url, status="needs_review", extracted_title="Review me")
+        else:
+            recipe = Recipe(title="Bulk Good Soup", servings=4, source_type="url_import", source_url=url, canonical_url=url, active=True)
+            session.add(recipe)
+            session.commit()
+            session.refresh(recipe)
+            run = RecipeImportRun(source_url=url, status="imported", extracted_title=recipe.title, recipe_id=recipe.id)
+        session.add(run)
+        session.commit()
+        session.refresh(run)
+        return run
+
+    monkeypatch.setattr("app.meals.routes.import_recipe_url", fake_import)
+
+    response = client.post(
+        "/meals/imports/bulk-urls",
+        json={"urls": ["https://example.com/good", "https://example.com/review", "https://example.com/fail"]},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["imported"][0]["title"] == "Bulk Good Soup"
+    assert payload["needs_review"][0]["reason"]
+    assert payload["failed"][0]["error"] == "blocked"
+
+
+def test_bulk_url_import_dedupes_urls_within_batch(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def fake_import(session: Session, url: str) -> RecipeImportRun:
+        calls.append(url)
+        recipe = Recipe(title="One Batch Recipe", servings=4, source_type="url_import", source_url=url, canonical_url=url, active=True)
+        session.add(recipe)
+        session.commit()
+        session.refresh(recipe)
+        run = RecipeImportRun(source_url=url, status="imported", extracted_title=recipe.title, recipe_id=recipe.id)
+        session.add(run)
+        session.commit()
+        session.refresh(run)
+        return run
+
+    monkeypatch.setattr("app.meals.routes.import_recipe_url", fake_import)
+
+    response = client.post("/meals/imports/bulk-urls", json={"urls": ["https://example.com/recipe", "https://example.com/recipe/"]})
+
+    assert response.status_code == 200
+    assert len(calls) == 1
+    assert len(response.json()["imported"]) == 1
+
+
+def test_bulk_url_import_respects_existing_recipe_dedup(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = (FIXTURES / "recipe_jsonld_page.html").read_text()
+    monkeypatch.setattr("app.meals.importer.fetch_url", lambda url: (html, "https://example.com/test-quinoa-bowl"))
+
+    first = client.post("/meals/imports/url", json={"source_url": "https://example.com/test-quinoa-bowl"}).json()
+    response = client.post("/meals/imports/bulk-urls", json={"urls": ["https://example.com/test-quinoa-bowl"]})
+    recipes = client.get("/meals/recipes", params={"search": "Test Quinoa Bowl"}).json()
+
+    assert response.status_code == 200
+    assert response.json()["imported"][0]["recipe_id"] == first["recipe_id"]
+    assert [recipe["title"] for recipe in recipes].count("Test Quinoa Bowl") == 1
+
+
+def test_suggest_imports_requires_openai_key(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.meals.routes.ai_assistant_available", lambda: False)
+
+    response = client.post("/meals/recipes/suggest-imports")
+
+    assert response.status_code == 503
+    assert "OPENAI_API_KEY" in response.json()["detail"]
+
+
+def test_suggest_imports_filters_domains_and_existing_recipes(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.meals.routes.ai_assistant_available", lambda: True)
+    monkeypatch.setattr("app.meals.routes._LAST_RECIPE_IMPORT_SUGGESTION_AT", None)
+    existing = client.post(
+        "/meals/recipes",
+        json={
+            "title": "Already Saved Cake",
+            "servings": 4,
+            "source_type": "manual",
+            "source_url": "https://www.bbcgoodfood.com/recipes/already-saved-cake",
+            "canonical_url": "https://www.bbcgoodfood.com/recipes/already-saved-cake",
+            "source_domain": "www.bbcgoodfood.com",
+            "meal_type": "dessert",
+        },
+    )
+    assert existing.status_code == 201
+
+    def fake_generate_ai_response(**kwargs):  # type: ignore[no-untyped-def]
+        return {
+            "suggestions": [
+                {
+                    "title": "New Good Curry",
+                    "source_url": "https://www.bbcgoodfood.com/recipes/new-good-curry",
+                    "rationale": "Matches dinner favorites.",
+                    "tags": ["dinner", "quick"],
+                },
+                {
+                    "title": "Blocked Salad",
+                    "source_url": "https://www.eatingwell.com/blocked-salad",
+                    "rationale": "Should be filtered.",
+                    "tags": ["salad"],
+                },
+                {
+                    "title": "Already Saved Cake",
+                    "source_url": "https://www.bbcgoodfood.com/recipes/already-saved-cake",
+                    "rationale": "Duplicate.",
+                    "tags": ["dessert"],
+                },
+                {
+                    "title": "Unknown Host Dish",
+                    "source_url": "https://example.com/unknown-host-dish",
+                    "rationale": "Wrong domain.",
+                    "tags": [],
+                },
+            ]
+        }
+
+    monkeypatch.setattr("app.meals.routes.generate_ai_response", fake_generate_ai_response)
+
+    response = client.post("/meals/recipes/suggest-imports")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [item["title"] for item in payload["suggestions"]] == ["New Good Curry"]
+    assert payload["filtered_count"] == 3
 
 
 def test_fetch_url_reports_blocked_sites_honestly(monkeypatch: pytest.MonkeyPatch) -> None:

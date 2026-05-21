@@ -18,6 +18,7 @@ import type {
   AuthTokenResponse,
   AuthUser,
   AuditLog,
+  AIRecipeImportSuggestionResponse,
   BackupCleanupResult,
   BackupRestoreRequest,
   BackupRun,
@@ -27,6 +28,7 @@ import type {
   BackupValidationRequest,
   Bill,
   BillUpdate,
+  BulkRecipeImportSummary,
   Budget,
   BudgetUpdate,
   BulkActionSummary,
@@ -1962,6 +1964,23 @@ export function importRecipeUrl(sourceUrl: string): Promise<RecipeImportRun> {
     body: JSON.stringify({ source_url: sourceUrl }),
     timeoutMs: 25_000,
     timeoutMessage: "Recipe URL import timed out after 25 seconds. The source site may be slow or blocking the backend fetch. Try opening the import list in a moment to see whether a run was saved.",
+  });
+}
+
+export function importRecipeUrls(urls: string[]): Promise<BulkRecipeImportSummary> {
+  return request<BulkRecipeImportSummary>("/meals/imports/bulk-urls", {
+    method: "POST",
+    body: JSON.stringify({ urls }),
+    timeoutMs: 60_000,
+    timeoutMessage: "Bulk recipe import timed out after 60 seconds. Some URLs may still have saved import runs; refresh the import list before retrying.",
+  });
+}
+
+export function suggestRecipeImportUrls(): Promise<AIRecipeImportSuggestionResponse> {
+  return request<AIRecipeImportSuggestionResponse>("/meals/recipes/suggest-imports", {
+    method: "POST",
+    timeoutMs: 45_000,
+    timeoutMessage: "Recipe import suggestions timed out. Try again in a minute, or paste known recipe URLs directly.",
   });
 }
 

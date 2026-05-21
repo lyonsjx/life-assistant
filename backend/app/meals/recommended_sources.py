@@ -9,3 +9,19 @@ RECIPE_SITE_KNOWN_WORKING = [
     {"name": "Bon Appétit", "url": "https://www.bonappetit.com/recipes"},
     {"name": "Allrecipes", "url": "https://www.allrecipes.com/recipes/"},
 ]
+
+RECIPE_IMPORT_SUGGESTION_ALLOWED_DOMAINS = [
+    "bbcgoodfood.com",
+    "kingarthurbaking.com",
+    "smittenkitchen.com",
+    "halfbakedharvest.com",
+    "bonappetit.com",
+    "cooking.nytimes.com",
+    "nytimes.com",
+    "seriouseats.com",
+]
+
+RECIPE_DOMAINS_TO_AVOID = [
+    "eatingwell.com",
+    "allrecipes.com",
+]

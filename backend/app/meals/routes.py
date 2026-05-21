@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-from datetime import date, time, timedelta
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date, datetime, time, timedelta, timezone
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from ..core.audit_log import record_audit_log
@@ -94,6 +97,7 @@ from ..models import (
     TimeBlockRead,
     utc_now,
 )
+from ..assistant.openai_client import ai_assistant_available, generate_ai_response
 from .bulk_import_service import import_selected_recipes, parse_site_import_previews
 from .grocery import add_low_stock_staples_to_grocery_list, generate_grocery_list_from_meal_plan, grocery_list_as_text
 from .importer import approve_recipe_import, import_recipe_url, reject_recipe_import
@@ -103,12 +107,59 @@ from .recipe_dedupe import find_recipe_duplicate_or_likely, record_possible_dupl
 from .recipe_discovery import create_site_import_run, discover_recipe_candidates
 from .recipe_feedback import create_recipe_feedback, mark_meal_entry_made, mark_meal_entry_skipped, update_recipe_feedback
 from .recipe_recommendations import generate_recipe_recommendations
-from .recommended_sources import RECIPE_SITE_KNOWN_WORKING
+from .recommended_sources import RECIPE_DOMAINS_TO_AVOID, RECIPE_IMPORT_SUGGESTION_ALLOWED_DOMAINS, RECIPE_SITE_KNOWN_WORKING
+from .robots_checker import normalized_url
 from .scheduling_hooks import create_grocery_shopping_request, create_meal_prep_request
 from ..scheduling.planner_engine import schedule_request_if_possible
 
 
 router = APIRouter(prefix="/meals", tags=["meals"])
+_LAST_RECIPE_IMPORT_SUGGESTION_AT: datetime | None = None
+RECIPE_IMPORT_SUGGESTION_THROTTLE = timedelta(hours=1)
+
+
+class BulkRecipeUrlImportRequest(BaseModel):
+    urls: list[str] = Field(min_length=1, max_length=100)
+
+
+class BulkRecipeImportSuccess(BaseModel):
+    url: str
+    recipe_id: int
+    title: str
+
+
+class BulkRecipeImportNeedsReview(BaseModel):
+    url: str
+    run_id: int
+    reason: str
+
+
+class BulkRecipeImportFailure(BaseModel):
+    url: str
+    error: str
+
+
+class BulkRecipeUrlImportResponse(BaseModel):
+    imported: list[BulkRecipeImportSuccess] = Field(default_factory=list)
+    needs_review: list[BulkRecipeImportNeedsReview] = Field(default_factory=list)
+    failed: list[BulkRecipeImportFailure] = Field(default_factory=list)
+
+
+class AIRecipeImportSuggestion(BaseModel):
+    title: str = Field(min_length=1, max_length=220)
+    source_url: str = Field(min_length=1, max_length=1000)
+    rationale: str = Field(default="", max_length=500)
+    tags: list[str] = Field(default_factory=list, max_length=12)
+
+
+class AIRecipeImportSuggestionPayload(BaseModel):
+    suggestions: list[AIRecipeImportSuggestion] = Field(default_factory=list, max_length=25)
+
+
+class AIRecipeImportSuggestionResponse(BaseModel):
+    suggestions: list[AIRecipeImportSuggestion] = Field(default_factory=list)
+    filtered_count: int = 0
+    generated_at: datetime = Field(default_factory=utc_now)
 
 
 def week_start_for(value: date) -> date:
@@ -120,6 +171,122 @@ def get_recipe_or_404(session: Session, recipe_id: int) -> Recipe:
     if recipe is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe not found")
     return recipe
+
+
+def _domain_matches(host: str, domains: list[str]) -> bool:
+    normalized_host = host.lower().removeprefix("www.")
+    return any(normalized_host == domain or normalized_host.endswith(f".{domain}") for domain in domains)
+
+
+def _dedupe_urls(urls: list[str]) -> list[str]:
+    seen: set[str] = set()
+    deduped: list[str] = []
+    for url in urls:
+        cleaned = url.strip()
+        if not cleaned:
+            continue
+        try:
+            key = normalized_url(cleaned)
+        except ValueError:
+            key = cleaned
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(cleaned)
+    return deduped
+
+
+def _bulk_result_for_run(run: RecipeImportRun) -> BulkRecipeUrlImportResponse:
+    response = BulkRecipeUrlImportResponse()
+    if run.status == "imported" and run.recipe_id is not None:
+        response.imported.append(BulkRecipeImportSuccess(url=run.source_url, recipe_id=run.recipe_id, title=run.extracted_title or "Imported recipe"))
+    elif run.status == "needs_review":
+        response.needs_review.append(
+            BulkRecipeImportNeedsReview(
+                url=run.source_url,
+                run_id=run.id or 0,
+                reason=run.error_message or f"{run.extracted_title or 'Recipe'} needs a quick review before saving.",
+            )
+        )
+    else:
+        response.failed.append(BulkRecipeImportFailure(url=run.source_url, error=run.error_message or "Recipe import failed."))
+    return response
+
+
+def _merge_bulk_results(left: BulkRecipeUrlImportResponse, right: BulkRecipeUrlImportResponse) -> None:
+    left.imported.extend(right.imported)
+    left.needs_review.extend(right.needs_review)
+    left.failed.extend(right.failed)
+
+
+def _recipe_titles(session: Session, *, favorite: bool | None = None, limit: int = 80) -> list[str]:
+    statement = select(Recipe).where(Recipe.active == True).order_by(Recipe.title)  # noqa: E712
+    if favorite is not None:
+        statement = statement.where(Recipe.favorite == favorite)
+    statement = statement.limit(limit)
+    return [recipe.title for recipe in session.exec(statement).all()]
+
+
+def _recipe_suggestion_context(session: Session) -> dict:
+    favorites = list(session.exec(select(Recipe).where(Recipe.active == True, Recipe.favorite == True).order_by(Recipe.title).limit(20)).all())  # noqa: E712
+    feedback_items = list(session.exec(select(RecipeFeedback).order_by(RecipeFeedback.created_at.desc()).limit(50)).all())
+    feedback_recipe_ids = {item.recipe_id for item in feedback_items}
+    feedback_recipes = {recipe.id: recipe for recipe in session.exec(select(Recipe).where(Recipe.id.in_(feedback_recipe_ids))).all()} if feedback_recipe_ids else {}
+    diet_tags = list(session.exec(select(RecipeTag).where(RecipeTag.tag_type == "diet").order_by(RecipeTag.name).limit(20)).all())
+    liked: list[str] = []
+    avoided: list[str] = []
+    for feedback in feedback_items:
+        recipe = feedback_recipes.get(feedback.recipe_id)
+        if recipe is None:
+            continue
+        if (feedback.overall_rating or 0) >= 4 or feedback.would_make_again == "yes":
+            liked.append(recipe.title)
+        if feedback.too_much_effort or feedback.would_make_again == "no" or recipe.do_not_suggest:
+            avoided.append(recipe.title)
+    return {
+        "existing_recipe_titles": _recipe_titles(session, limit=120),
+        "favorite_recipe_titles": [recipe.title for recipe in favorites],
+        "well_rated_recipe_titles": liked[:20],
+        "do_not_suggest_or_avoid": sorted(set(avoided))[:20],
+        "dietary_tags": [tag.name for tag in diet_tags],
+        "allowed_domains": RECIPE_IMPORT_SUGGESTION_ALLOWED_DOMAINS,
+        "domains_to_avoid": RECIPE_DOMAINS_TO_AVOID,
+    }
+
+
+def _filter_ai_recipe_suggestions(session: Session, raw_suggestions: list[AIRecipeImportSuggestion]) -> tuple[list[AIRecipeImportSuggestion], int]:
+    filtered: list[AIRecipeImportSuggestion] = []
+    seen_urls: set[str] = set()
+    dropped = 0
+    for suggestion in raw_suggestions:
+        try:
+            canonical = normalized_url(suggestion.source_url)
+        except ValueError:
+            dropped += 1
+            continue
+        parsed = urlparse(canonical)
+        host = parsed.netloc.lower()
+        if not _domain_matches(host, RECIPE_IMPORT_SUGGESTION_ALLOWED_DOMAINS) or _domain_matches(host, RECIPE_DOMAINS_TO_AVOID):
+            dropped += 1
+            continue
+        if canonical in seen_urls:
+            dropped += 1
+            continue
+        source_domain = host.removeprefix("www.")
+        duplicate = find_recipe_duplicate_or_likely(session, source_url=canonical, canonical_url=canonical, title=suggestion.title, source_domain=source_domain)
+        if duplicate is not None:
+            dropped += 1
+            continue
+        seen_urls.add(canonical)
+        filtered.append(
+            AIRecipeImportSuggestion(
+                title=suggestion.title.strip(),
+                source_url=canonical,
+                rationale=suggestion.rationale.strip(),
+                tags=[tag.strip().lower() for tag in suggestion.tags if tag.strip()][:8],
+            )
+        )
+    return filtered, dropped
 
 
 def build_possible_duplicate_read(session: Session, possible: RecipePossibleDuplicate) -> RecipePossibleDuplicateRead:
@@ -535,6 +702,48 @@ def create_recipe(recipe: RecipeCreate, session: Session = Depends(get_session))
     return db_recipe
 
 
+@router.post("/recipes/suggest-imports", response_model=AIRecipeImportSuggestionResponse)
+def suggest_recipe_imports(session: Session = Depends(get_session)) -> AIRecipeImportSuggestionResponse:
+    global _LAST_RECIPE_IMPORT_SUGGESTION_AT
+    if not ai_assistant_available():
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Recipe import suggestions require OPENAI_API_KEY.")
+    now = utc_now()
+    if _LAST_RECIPE_IMPORT_SUGGESTION_AT and now - _LAST_RECIPE_IMPORT_SUGGESTION_AT < RECIPE_IMPORT_SUGGESTION_THROTTLE:
+        next_at = _LAST_RECIPE_IMPORT_SUGGESTION_AT + RECIPE_IMPORT_SUGGESTION_THROTTLE
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=f"Recipe import suggestions can run again at {next_at.isoformat()}.")
+
+    system_prompt = """You are helping the user expand their recipe library.
+Based on their favorites and feedback patterns, suggest 15 new recipe URLs from well-known recipe sites:
+BBC Good Food, King Arthur Baking, Smitten Kitchen, Half Baked Harvest, Bon Appétit, NYT Cooking, and Serious Eats.
+For each, return title, source_url, rationale, and tags.
+Return only JSON shaped like {"suggestions":[{"title":"...","source_url":"https://...","rationale":"...","tags":["..."]}]}.
+Use real public recipe URLs only. Do not include blocked domains, duplicate existing recipes, paywalled guesses, or made-up URLs."""
+    try:
+        raw = generate_ai_response(
+            user_text="Suggest importable recipe URLs for my recipe library.",
+            context=_recipe_suggestion_context(session),
+            system_prompt=system_prompt,
+        )
+        parsed = AIRecipeImportSuggestionPayload.model_validate(raw)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Recipe suggestion response was not usable: {exc}") from exc
+
+    suggestions, filtered_count = _filter_ai_recipe_suggestions(session, parsed.suggestions)
+    _LAST_RECIPE_IMPORT_SUGGESTION_AT = now
+    record_audit_log(
+        session,
+        actor="system",
+        module="meals",
+        action="suggest_recipe_import_urls",
+        object_type="recipe",
+        object_id=None,
+        after={"suggested": len(suggestions), "filtered": filtered_count},
+    )
+    return AIRecipeImportSuggestionResponse(suggestions=suggestions, filtered_count=filtered_count, generated_at=now)
+
+
 @router.patch("/recipes/feedback/{feedback_id}", response_model=RecipeFeedbackRead)
 def patch_recipe_feedback(feedback_id: int, feedback_update: RecipeFeedbackUpdate, session: Session = Depends(get_session)) -> RecipeFeedback:
     try:
@@ -745,6 +954,47 @@ def remove_recipe_tag(recipe_id: int, tag_id: int, session: Session = Depends(ge
 @router.post("/imports/url", response_model=RecipeImportRunRead, status_code=status.HTTP_201_CREATED)
 def import_recipe_from_url(request: RecipeImportUrlRequest, session: Session = Depends(get_session)) -> RecipeImportRun:
     return import_recipe_url(session, request.source_url)
+
+
+@router.post("/imports/bulk-urls", response_model=BulkRecipeUrlImportResponse)
+def import_recipe_bulk_urls(request: BulkRecipeUrlImportRequest, session: Session = Depends(get_session)) -> BulkRecipeUrlImportResponse:
+    urls = _dedupe_urls(request.urls)
+    if not urls:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Paste at least one recipe URL.")
+
+    bind = session.get_bind()
+    response = BulkRecipeUrlImportResponse()
+
+    def import_one(url: str) -> BulkRecipeUrlImportResponse:
+        try:
+            with Session(bind) as worker_session:
+                run = import_recipe_url(worker_session, url)
+                return _bulk_result_for_run(run)
+        except Exception as exc:
+            failed = BulkRecipeUrlImportResponse()
+            failed.failed.append(BulkRecipeImportFailure(url=url, error=str(exc)))
+            return failed
+
+    if getattr(bind.dialect, "name", "") == "sqlite" or len(urls) == 1:
+        for url in urls:
+            run = import_recipe_url(session, url)
+            _merge_bulk_results(response, _bulk_result_for_run(run))
+    else:
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            future_to_url = {executor.submit(import_one, url): url for url in urls}
+            for future in as_completed(future_to_url):
+                _merge_bulk_results(response, future.result())
+
+    record_audit_log(
+        session,
+        actor="user",
+        module="meals",
+        action="bulk_import_recipe_urls",
+        object_type="recipe_import_run",
+        object_id=None,
+        after={"urls": len(urls), "imported": len(response.imported), "needs_review": len(response.needs_review), "failed": len(response.failed)},
+    )
+    return response
 
 
 @router.get("/imports", response_model=list[RecipeImportRunRead])
