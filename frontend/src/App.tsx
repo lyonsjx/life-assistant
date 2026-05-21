@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState, type ReactNode } from "react";
 import { friendlyErrorMessage } from "./errorHandling";
-import { AlertTriangle, Bell, Bot, CalendarCheck, CalendarDays, CheckCircle2, Circle, Command, DollarSign, Dumbbell, FileText, Flame, Home, Inbox, Lightbulb, ListTodo, Loader2, LockKeyhole, Plus, Search, Send, Settings, ShieldCheck, Utensils, X } from "lucide-react";
+import { AlertTriangle, Bell, Bot, CalendarCheck, CalendarDays, CheckCircle2, Circle, Command, DollarSign, Dumbbell, FileText, Flame, Home, Inbox, Lightbulb, ListTodo, Loader2, LockKeyhole, MoreVertical, Plus, Search, Send, Settings, ShieldCheck, Utensils, X } from "lucide-react";
 
 import {
   completeCoreAction,
@@ -290,6 +290,15 @@ function shouldShowPhoneHeaderMetric(value: string | number) {
   if (trimmed === "0") return false;
   const ratio = trimmed.match(/^0\s*\/\s*\d+$/);
   return !ratio;
+}
+
+const structuralTodayBlockCategories = new Set(["sleep", "rest", "routine"]);
+const structuralTodayBlockTitles = new Set(["sleep", "am routine", "pm routine", "morning routine", "wind down", "wake up"]);
+
+function isStructuralTodayBlock(block: TimeBlock) {
+  const category = block.category.trim().toLowerCase();
+  const title = block.title.trim().toLowerCase().replace(/\s+/g, " ");
+  return structuralTodayBlockCategories.has(category) || structuralTodayBlockTitles.has(title);
 }
 
 function moneyValue(value: unknown) {
@@ -1650,11 +1659,43 @@ function AppContent() {
             <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
               <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                 <div>
-                  <p className="text-sm font-semibold uppercase tracking-wide text-cyan-700">Set-and-forget mode</p>
-                  <h2 className="mt-1 text-2xl font-semibold">Today’s plan</h2>
-                  <p className="mt-1 max-w-2xl text-sm leading-6 text-stone-600">Follow the next block. Capture loose thoughts when they appear; the Planner and review tools can sort the rest later.</p>
+                  <p className="hidden text-sm font-semibold uppercase tracking-wide text-cyan-700 md:block">Set-and-forget mode</p>
+                  <h2 className="text-2xl font-semibold md:mt-1">
+                    <span className="md:hidden">Your day</span>
+                    <span className="hidden md:inline">Today’s plan</span>
+                  </h2>
+                  <p className="mt-1 hidden max-w-2xl text-sm leading-6 text-stone-600 md:block">Follow the next block. Capture loose thoughts when they appear; the Planner and review tools can sort the rest later.</p>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2 md:hidden">
+                  <button type="button" className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white hover:bg-cyan-900" onClick={() => void handleGenerateDay()} disabled={isGeneratingDay}>
+                    {isGeneratingDay ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CalendarCheck className="h-4 w-4" aria-hidden="true" />}
+                    Plan today
+                  </button>
+                  {todayLiftToStart ? (
+                    <button type="button" className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-md bg-slate-950 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-800" onClick={() => openWorkoutLogger(todayLiftToStart.id)}>
+                      <Dumbbell className="h-4 w-4" aria-hidden="true" />
+                      Start workout
+                    </button>
+                  ) : null}
+                  <details className="relative">
+                    <summary className="inline-flex min-h-[44px] cursor-pointer list-none items-center justify-center gap-1 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700">
+                      <MoreVertical className="h-4 w-4" aria-hidden="true" />
+                      More
+                    </summary>
+                    <div className="absolute right-0 z-20 mt-2 grid w-56 gap-1 rounded-lg border border-stone-200 bg-white p-2 shadow-lg">
+                      {todayDashboard?.setup_status && todayDashboard.setup_status.onboarding_status !== "completed" ? (
+                        <button type="button" className="min-h-[44px] rounded-md px-3 py-2 text-left text-sm font-semibold text-amber-950 hover:bg-amber-50" onClick={() => navigate("settings")}>
+                          Finish setup later ({String(todayDashboard.setup_status.completion_percentage ?? 0)}%)
+                        </button>
+                      ) : null}
+                      <button type="button" className="inline-flex min-h-[44px] items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-semibold text-slate-700 hover:bg-stone-50" onClick={() => navigate("insights")}>
+                        <Lightbulb className="h-4 w-4" aria-hidden="true" />
+                        Insights
+                      </button>
+                    </div>
+                  </details>
+                </div>
+                <div className="hidden flex-wrap gap-2 md:flex">
                   {todayDashboard?.setup_status && todayDashboard.setup_status.onboarding_status !== "completed" ? (
                     <button type="button" className="inline-flex min-h-10 items-center rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950 hover:border-amber-300" onClick={() => navigate("settings")}>
                       Finish setup later ({String(todayDashboard.setup_status.completion_percentage ?? 0)}%)
@@ -1676,7 +1717,25 @@ function AppContent() {
                   </button>
                 </div>
               </div>
-              <div className="mt-4 grid gap-3 md:grid-cols-4">
+              <div className="mt-4 divide-y divide-stone-200 rounded-lg border border-stone-200 bg-stone-50 md:hidden">
+                <div className="flex items-center justify-between gap-3 px-3 py-2">
+                  <p className="text-xs font-semibold uppercase text-stone-500">Next up</p>
+                  <p className="min-w-0 truncate text-right text-sm font-semibold text-slate-950">{nextTodayBlock?.title ?? "Open space"}</p>
+                </div>
+                <div className="flex items-center justify-between gap-3 px-3 py-2">
+                  <p className="text-xs font-semibold uppercase text-stone-500">Autopilot</p>
+                  <p className="min-w-0 truncate text-right text-sm font-semibold text-slate-950">{activeTodayConflictCount ? `${activeTodayConflictCount} note${activeTodayConflictCount === 1 ? "" : "s"}` : "Running quietly"}</p>
+                </div>
+                <div className="flex items-center justify-between gap-3 px-3 py-2">
+                  <p className="text-xs font-semibold uppercase text-stone-500">Nudges</p>
+                  <p className="min-w-0 truncate text-right text-sm font-semibold text-slate-950">{visibleReminderNudges.length ? `${visibleReminderNudges.length} next` : "Quiet for now"}</p>
+                </div>
+                <div className="flex items-center justify-between gap-3 px-3 py-2">
+                  <p className="text-xs font-semibold uppercase text-stone-500">Body</p>
+                  <p className="min-w-0 truncate text-right text-sm font-semibold text-slate-950">{nextFitnessText}</p>
+                </div>
+              </div>
+              <div className="mt-4 hidden gap-3 md:grid md:grid-cols-4">
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
                   <p className="text-xs font-semibold uppercase text-stone-500">Next up</p>
                   <p className="mt-1 font-semibold text-slate-950">{nextTodayBlock?.title ?? "Open space"}</p>
@@ -1723,7 +1782,7 @@ function AppContent() {
             <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
                 <div className="mb-4 flex items-center justify-between">
                   <div>
-                    <h2 className="text-xl font-bold sm:font-semibold">Today schedule</h2>
+                    <h2 className="text-lg font-semibold sm:text-xl">Today schedule</h2>
                     <p className="mt-1 text-sm text-stone-500">The day is meant to run from here, not from a pile of settings.</p>
                   </div>
                   <span className="rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-sm text-stone-600">{activeTodayConflictCount ? `${activeTodayConflictCount} note${activeTodayConflictCount === 1 ? "" : "s"}` : todayScheduleSummary}</span>
@@ -1740,6 +1799,7 @@ function AppContent() {
                   <div className="grid gap-3">
                     {activeTodayBlocks.map((block) => {
                       const isGoogleCalendarBlock = block.source_type === "google_calendar";
+                      const isStructuralBlock = isStructuralTodayBlock(block);
                       return (
                       <article key={block.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
                         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1749,22 +1809,22 @@ function AppContent() {
                               {formatTime(block.start_time)}-{formatTime(block.end_time)} · {isGoogleCalendarBlock ? "Google Calendar" : block.category} · {block.status}
                             </p>
                           </div>
-                          <div className="flex flex-wrap gap-2">
-                            {isGoogleCalendarBlock ? (
+                          {isGoogleCalendarBlock ? (
+                            <div className="hidden flex-wrap gap-2 md:flex">
                               <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void handleBlockStatus(block, "cancelled")}>
                                 Hide from Today
                               </button>
-                            ) : (
-                              <>
-                                <button type="button" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800" onClick={() => void handleBlockStatus(block, "completed")}>
-                                  Done
-                                </button>
-                                <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void handleBlockStatus(block, "skipped")}>
-                                  Not today
-                                </button>
-                              </>
-                            )}
-                          </div>
+                            </div>
+                          ) : (
+                            <div className={`${isStructuralBlock ? "hidden md:flex" : "flex"} flex-wrap gap-3 md:gap-2`}>
+                              <button type="button" className="text-xs font-semibold text-cyan-800 underline decoration-cyan-300 underline-offset-4 md:rounded-md md:border md:border-emerald-200 md:bg-emerald-50 md:px-3 md:py-2 md:text-sm md:text-emerald-800 md:no-underline" onClick={() => void handleBlockStatus(block, "completed")}>
+                                Done
+                              </button>
+                              <button type="button" className="text-xs font-semibold text-cyan-800 underline decoration-cyan-300 underline-offset-4 md:rounded-md md:border md:border-stone-300 md:bg-white md:px-3 md:py-2 md:text-sm md:text-slate-700 md:no-underline" onClick={() => void handleBlockStatus(block, "skipped")}>
+                                Not today
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </article>
                     );
