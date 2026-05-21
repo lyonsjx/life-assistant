@@ -25,6 +25,7 @@ import {
   getGarminSyncRuns,
   getGarminVo2Max,
   getLiftingLogs,
+  getLiftingProgress,
   getLiftingTemplate,
   getLiftingTemplates,
   getLiftingWorkouts,
@@ -57,6 +58,7 @@ import type {
   GarminSyncRun,
   GarminVO2MaxMetric,
   LiftingExerciseTemplate,
+  LiftingProgressExercise,
   LiftingSetLog,
   LiftingWorkout,
   LiftingWorkoutTemplate,
@@ -193,6 +195,7 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
   const [templateDetails, setTemplateDetails] = useState<Record<number, LiftingWorkoutTemplateDetail>>({});
   const [runLogs, setRunLogs] = useState<RunLog[]>([]);
   const [liftingLogs, setLiftingLogs] = useState<LiftingSetLog[]>([]);
+  const [liftingProgress, setLiftingProgress] = useState<LiftingProgressExercise[]>([]);
   const [garminStatus, setGarminStatus] = useState<GarminStatus | null>(null);
   const [garminSummary, setGarminSummary] = useState<GarminSummary | null>(null);
   const [garminSyncRuns, setGarminSyncRuns] = useState<GarminSyncRun[]>([]);
@@ -252,7 +255,7 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
       setRunLogs(runLogData);
       setLiftingLogs(liftLogData);
 
-      const [garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData, placementData] = await Promise.allSettled([
+      const [garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData, placementData, liftingProgressData] = await Promise.allSettled([
         getGarminStatus(),
         getGarminSummary(),
         getGarminSyncRuns(),
@@ -261,6 +264,7 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
         getGarminVo2Max(),
         getGarminSleep(),
         getFitnessPlacementSmoke(),
+        getLiftingProgress(),
       ]);
       setGarminStatus(settledValue(garminStatusData, null));
       setGarminSummary(settledValue(garminSummaryData, null));
@@ -270,8 +274,9 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
       setGarminVo2(settledValue(vo2Data, []));
       setGarminSleep(settledValue(sleepData, []));
       setPlacementSmoke(settledValue(placementData, null));
+      setLiftingProgress(settledValue(liftingProgressData, []));
 
-      if ([garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData, placementData].some((result) => result.status === "rejected")) {
+      if ([garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData, placementData, liftingProgressData].some((result) => result.status === "rejected")) {
         setWarning("Some optional Garmin or placement panels could not load. Workouts, logs, and saved data that did load are still usable.");
       }
     } catch (caught) {
@@ -648,6 +653,7 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
           </div>
           {planImportResult ? <WorkoutPlanImportResult result={planImportResult} /> : null}
         </section>
+        <RecentLiftingProgress progress={liftingProgress} />
         <section className="grid gap-6 lg:grid-cols-[22rem_1fr]">
           <form onSubmit={submitLift} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 text-lg font-semibold">Add Lift</h2>
@@ -1059,6 +1065,66 @@ function ListPanel<T>({ title, items, empty, render }: { title: string; items: T
       )}
     </section>
   );
+}
+
+function RecentLiftingProgress({ progress }: { progress: LiftingProgressExercise[] }) {
+  return (
+    <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+      <div className="mb-4">
+        <h2 className="text-lg font-semibold text-slate-950">Recent progress</h2>
+        <p className="mt-1 text-sm text-stone-600">Top sets for your main lifts over the last 4 weeks.</p>
+      </div>
+      {!progress.length ? (
+        <EmptyState title="No recent main-lift history yet." description="Finish a few lifting workouts and your squat, deadlift, and bench trends will show up here." className="py-5" />
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-3">
+          {progress.map((exercise) => (
+            <ProgressCard key={exercise.exercise_name} progress={exercise} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ProgressCard({ progress }: { progress: LiftingProgressExercise }) {
+  const maxWeight = Math.max(...progress.weekly.map((week) => week.top_weight ?? 0), 1);
+  const chartWidth = 280;
+  const chartHeight = 120;
+  const barGap = 12;
+  const barWidth = (chartWidth - barGap * (progress.weekly.length - 1)) / Math.max(progress.weekly.length, 1);
+  return (
+    <article className="rounded-lg border border-stone-200 bg-stone-50 p-4">
+      <h3 className="font-semibold text-slate-950">{progress.exercise_name}</h3>
+      <svg className="mt-4 h-32 w-full overflow-visible" viewBox={`0 0 ${chartWidth} ${chartHeight}`} role="img" aria-label={`${progress.exercise_name} top sets over the last four weeks`}>
+        {progress.weekly.map((week, index) => {
+          const weight = week.top_weight ?? 0;
+          const height = weight ? Math.max(10, (weight / maxWeight) * 86) : 4;
+          const x = index * (barWidth + barGap);
+          const y = 92 - height;
+          return (
+            <g key={week.week_start}>
+              <rect x={x} y={y} width={barWidth} height={height} rx="6" className={weight ? "fill-cyan-700" : "fill-stone-300"} />
+              <text x={x + barWidth / 2} y={y - 6} textAnchor="middle" className="fill-slate-700 text-[11px] font-semibold">
+                {weight ? `${formatWhole(weight)}x${week.top_reps ?? "?"}` : ""}
+              </text>
+              <text x={x + barWidth / 2} y={112} textAnchor="middle" className="fill-stone-500 text-[10px] font-semibold">
+                {formatWeekLabel(week.week_start)}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </article>
+  );
+}
+
+function formatWeekLabel(value: string) {
+  return new Intl.DateTimeFormat(undefined, { month: "numeric", day: "numeric" }).format(new Date(`${value}T00:00:00`));
+}
+
+function formatWhole(value: number) {
+  return Number.isInteger(value) ? String(value) : String(Math.round(value * 10) / 10);
 }
 
 function WorkoutRow({ workout, type }: { workout: RunningWorkout | LiftingWorkout; type: "run" | "lift" }) {

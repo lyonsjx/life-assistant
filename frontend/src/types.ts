@@ -2825,6 +2825,33 @@ export type LiftingSetLog = {
 export type NewLiftingSetLog = Omit<LiftingSetLog, "id" | "created_at" | "updated_at">;
 export type LiftingSetLogUpdate = Partial<NewLiftingSetLog>;
 
+export type LiftingTopSet = {
+  exercise_name: string;
+  reps: number | null;
+  weight: number | null;
+  weight_unit: string;
+};
+
+export type LiftingWorkoutSummary = {
+  total_volume: number;
+  top_sets: LiftingTopSet[];
+  elapsed_seconds: number;
+  set_count: number;
+  exercise_count: number;
+  pr_hits: string[];
+};
+
+export type LiftingProgressWeek = {
+  week_start: string;
+  top_weight: number | null;
+  top_reps: number | null;
+};
+
+export type LiftingProgressExercise = {
+  exercise_name: string;
+  weekly: LiftingProgressWeek[];
+};
+
 export type FitnessMetricSnapshot = {
   id: number;
   week_start_date: string;

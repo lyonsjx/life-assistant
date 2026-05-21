@@ -9,13 +9,14 @@ import {
   getLiftingLogs,
   getLiftingTemplate,
   getLiftingWorkout,
+  getLiftingWorkoutSummary,
   getLiftingWorkouts,
   skipLiftingWorkout,
   updateLiftingLog,
 } from "./api";
 import { friendlyErrorMessage } from "./errorHandling";
 import { EmptyState, ErrorState, LoadingState, StatusBadge } from "./components/ui";
-import type { FitnessSettings, LiftingExerciseTemplate, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplateDetail, NewLiftingSetLog } from "./types";
+import type { FitnessSettings, LiftingExerciseTemplate, LiftingSetLog, LiftingWorkout, LiftingWorkoutSummary, LiftingWorkoutTemplateDetail, NewLiftingSetLog } from "./types";
 
 type SetInput = {
   reps: string;
@@ -117,6 +118,14 @@ function formatRestTime(seconds: number) {
   return `${minutes}:${String(remainder).padStart(2, "0")}`;
 }
 
+function formatElapsed(seconds: number) {
+  const safeSeconds = Math.max(0, Math.round(seconds));
+  const hours = Math.floor(safeSeconds / 3600);
+  const minutes = Math.floor((safeSeconds % 3600) / 60);
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${minutes}m`;
+}
+
 function defaultRestForExercise(exercise: LiftingExerciseTemplate) {
   if (exercise.default_rest_seconds !== null && exercise.default_rest_seconds !== undefined) return exercise.default_rest_seconds;
   const category = exercise.category.toLowerCase();
@@ -173,6 +182,7 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
   const [isLoading, setIsLoading] = useState(true);
   const [savingSetKey, setSavingSetKey] = useState<string | null>(null);
   const [isFinishing, setIsFinishing] = useState(false);
+  const [finishSummary, setFinishSummary] = useState<LiftingWorkoutSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const restFinishCueRef = useRef<number | null>(null);
@@ -216,6 +226,7 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
       setAllWorkouts(loadedWorkouts);
       setTemplateDetail(loadedTemplate);
       setFitnessSettings(loadedSettings);
+      setFinishSummary(null);
       setCurrentExerciseIndex(0);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to load this workout."));
@@ -434,8 +445,11 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
     setIsFinishing(true);
     setError(null);
     try {
-      await completeLiftingWorkout(workoutId);
-      onBackToPlanner();
+      const completed = await completeLiftingWorkout(workoutId);
+      const summary = await getLiftingWorkoutSummary(workoutId);
+      setWorkout(completed);
+      setRestTimer(null);
+      setFinishSummary(summary);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to finish this workout."));
     } finally {
@@ -494,6 +508,17 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
       <section className="mx-auto w-full max-w-2xl">
         <ErrorState title="Workout not found." message="This workout may have been removed or lives in another environment." />
       </section>
+    );
+  }
+
+  if (finishSummary) {
+    return (
+      <WorkoutFinishSummary
+        workout={workout}
+        summary={finishSummary}
+        onBackToPlanner={onBackToPlanner}
+        onStay={() => setFinishSummary(null)}
+      />
     );
   }
 
@@ -762,6 +787,71 @@ function RestTimerBanner({ timer, onAddThirty, onSkip }: { timer: NonNullable<Re
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function WorkoutFinishSummary({
+  workout,
+  summary,
+  onBackToPlanner,
+  onStay,
+}: {
+  workout: LiftingWorkout;
+  summary: LiftingWorkoutSummary;
+  onBackToPlanner: () => void;
+  onStay: () => void;
+}) {
+  const topSetText = summary.top_sets.length
+    ? summary.top_sets.map((set) => `${set.exercise_name}: ${formatNumber(set.weight)} ${set.weight_unit} x ${set.reps ?? "?"}`).join(" · ")
+    : "No main-lift top sets logged.";
+  const celebration =
+    summary.pr_hits.length === 1
+      ? `New ${summary.pr_hits[0]} PR. That one counts.`
+      : summary.pr_hits.length > 1
+        ? `New PRs: ${summary.pr_hits.slice(0, 3).join(", ")}. Strong work.`
+        : "Workout logged. Nice job showing up and closing the loop.";
+
+  return (
+    <section className="mx-auto grid min-h-[70vh] w-full max-w-2xl place-items-center px-0 py-4">
+      <article className="w-full rounded-2xl border border-emerald-200 bg-white p-5 shadow-lg sm:p-7">
+        <p className="text-sm font-semibold uppercase tracking-wide text-emerald-700">Workout complete</p>
+        <h2 className="mt-2 text-3xl font-bold text-slate-950">{workout.title}</h2>
+        <p className="mt-1 text-sm text-stone-600">{formatDate(workout.planned_date)}</p>
+
+        <p className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-base font-semibold leading-7 text-emerald-950">
+          {celebration}
+        </p>
+
+        <div className="mt-5 grid gap-3 sm:grid-cols-3">
+          <SummaryMetric label="Volume" value={`${Math.round(summary.total_volume).toLocaleString()} lb`} />
+          <SummaryMetric label="Sets" value={`${summary.set_count} across ${summary.exercise_count}`} />
+          <SummaryMetric label="Elapsed" value={formatElapsed(summary.elapsed_seconds)} />
+        </div>
+
+        <section className="mt-5 rounded-xl border border-stone-200 bg-stone-50 p-4">
+          <h3 className="text-sm font-semibold uppercase tracking-wide text-stone-500">Top sets</h3>
+          <p className="mt-2 text-base font-semibold text-slate-950">{topSetText}</p>
+        </section>
+
+        <div className="mt-6 grid gap-3 sm:grid-cols-2">
+          <button type="button" className={`${buttonClass} bg-cyan-800 text-white hover:bg-cyan-900`} onClick={onBackToPlanner}>
+            Back to Planner
+          </button>
+          <button type="button" className={`${buttonClass} border border-stone-300 bg-white text-slate-700 hover:border-cyan-800 hover:text-cyan-900`} onClick={onStay}>
+            Stay here
+          </button>
+        </div>
+      </article>
+    </section>
+  );
+}
+
+function SummaryMetric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-stone-200 bg-white px-4 py-3">
+      <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">{label}</p>
+      <p className="mt-1 text-xl font-bold text-slate-950">{value}</p>
     </div>
   );
 }

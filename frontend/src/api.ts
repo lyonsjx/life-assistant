@@ -194,7 +194,9 @@ import type {
   LiftingExerciseTemplateUpdate,
   LiftingSetLog,
   LiftingSetLogUpdate,
+  LiftingProgressExercise,
   LiftingWorkout,
+  LiftingWorkoutSummary,
   LiftingWorkoutTemplate,
   LiftingWorkoutTemplateDetail,
   LiftingWorkoutTemplateUpdate,
@@ -2992,6 +2994,15 @@ export function getLiftingWorkouts(): Promise<LiftingWorkout[]> {
 
 export function getLiftingWorkout(workoutId: number): Promise<LiftingWorkout> {
   return request<LiftingWorkout>(`/fitness/lifting/workouts/${workoutId}`);
+}
+
+export function getLiftingWorkoutSummary(workoutId: number): Promise<LiftingWorkoutSummary> {
+  return request<LiftingWorkoutSummary>(`/fitness/lifting/workouts/${workoutId}/summary`);
+}
+
+export function getLiftingProgress(weeks = 4, exercises = ["Back Squat", "Deadlift", "Bench Press"]): Promise<LiftingProgressExercise[]> {
+  const params = new URLSearchParams({ weeks: String(weeks), exercises: exercises.join(",") });
+  return request<LiftingProgressExercise[]>(`/fitness/lifting/progress?${params.toString()}`);
 }
 
 export function createLiftingWorkout(workout: NewLiftingWorkout): Promise<LiftingWorkout> {

@@ -360,6 +360,64 @@ def test_logging_lift_sets_and_completing_workout(client: TestClient) -> None:
     assert completed.json()["status"] == "completed"
 
 
+def test_lifting_workout_summary_volume_top_sets_and_pr_detection(client: TestClient) -> None:
+    previous = client.post(
+        "/fitness/lifting/workouts",
+        json={"title": "Previous Lower", "planned_date": (date.today() - timedelta(days=7)).isoformat(), "planned_duration_minutes": 60, "focus": "lower", "status": "completed"},
+    ).json()
+    client.post("/fitness/lifting/logs", json={"lifting_workout_id": previous["id"], "exercise_name": "Back Squat", "set_number": 1, "reps": 5, "weight": 225, "weight_unit": "lb", "completed": True})
+    client.post("/fitness/lifting/logs", json={"lifting_workout_id": previous["id"], "exercise_name": "RDL", "set_number": 1, "reps": 6, "weight": 185, "weight_unit": "lb", "completed": True})
+
+    template = client.get("/fitness/lifting/templates").json()[0]
+    current = client.post(
+        "/fitness/lifting/workouts",
+        json={"title": "Current Lower", "workout_template_id": template["id"], "planned_date": date.today().isoformat(), "planned_duration_minutes": 60, "focus": "lower", "status": "planned"},
+    ).json()
+    client.post("/fitness/lifting/logs", json={"lifting_workout_id": current["id"], "exercise_name": "Back Squat", "set_number": 1, "reps": 3, "weight": 235, "weight_unit": "lb", "completed": True})
+    client.post("/fitness/lifting/logs", json={"lifting_workout_id": current["id"], "exercise_name": "Back Squat", "set_number": 2, "reps": 3, "weight": 245, "weight_unit": "lb", "completed": True})
+    client.post("/fitness/lifting/logs", json={"lifting_workout_id": current["id"], "exercise_name": "Romanian Deadlift", "set_number": 1, "reps": 8, "weight": 155, "weight_unit": "lb", "completed": True})
+    client.post(f"/fitness/lifting/workouts/{current['id']}/complete")
+
+    response = client.get(f"/fitness/lifting/workouts/{current['id']}/summary")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["total_volume"] == 235 * 3 + 245 * 3 + 155 * 8
+    assert payload["set_count"] == 3
+    assert payload["exercise_count"] == 2
+    assert payload["top_sets"][0] == {"exercise_name": "Back Squat", "reps": 3, "weight": 245.0, "weight_unit": "lb"}
+    assert "Back Squat" in payload["pr_hits"]
+    assert payload["elapsed_seconds"] >= 0
+
+
+def test_lifting_progress_groups_top_sets_by_week(client: TestClient) -> None:
+    start = week_start_for(date.today())
+    older = start - timedelta(days=14)
+    latest = start - timedelta(days=7)
+    old_workout = client.post(
+        "/fitness/lifting/workouts",
+        json={"title": "Old Squat", "planned_date": older.isoformat(), "planned_duration_minutes": 60, "focus": "lower", "status": "completed"},
+    ).json()
+    new_workout = client.post(
+        "/fitness/lifting/workouts",
+        json={"title": "New Squat", "planned_date": latest.isoformat(), "planned_duration_minutes": 60, "focus": "lower", "status": "completed"},
+    ).json()
+    client.post("/fitness/lifting/logs", json={"lifting_workout_id": old_workout["id"], "exercise_name": "Back Squat", "set_number": 1, "reps": 5, "weight": 225, "weight_unit": "lb", "completed": True})
+    client.post("/fitness/lifting/logs", json={"lifting_workout_id": old_workout["id"], "exercise_name": "Back Squat", "set_number": 2, "reps": 3, "weight": 235, "weight_unit": "lb", "completed": True})
+    client.post("/fitness/lifting/logs", json={"lifting_workout_id": new_workout["id"], "exercise_name": "Back Squat", "set_number": 1, "reps": 4, "weight": 245, "weight_unit": "lb", "completed": True})
+
+    response = client.get("/fitness/lifting/progress?weeks=4&exercises=Back%20Squat")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload[0]["exercise_name"] == "Back Squat"
+    weekly = {item["week_start"]: item for item in payload[0]["weekly"]}
+    assert weekly[older.isoformat()]["top_weight"] == 235.0
+    assert weekly[older.isoformat()]["top_reps"] == 3
+    assert weekly[latest.isoformat()]["top_weight"] == 245.0
+    assert weekly[latest.isoformat()]["top_reps"] == 4
+
+
 def test_calculating_weekly_mileage(client: TestClient) -> None:
     client.post("/fitness/running/logs", json={"date": date.today().isoformat(), "distance": 5, "distance_unit": "mi", "duration_minutes": 45, "source": "manual"})
     client.post("/fitness/running/logs", json={"date": date.today().isoformat(), "distance": 5, "distance_unit": "km", "duration_minutes": 30, "source": "manual"})

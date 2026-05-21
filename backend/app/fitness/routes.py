@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from ..core.audit_log import record_audit_log
@@ -74,6 +75,33 @@ router.include_router(garmin_router)
 PLAN_IMPORT_DIR = Path(__file__).resolve().parent / "plan-imports"
 
 
+class LiftingTopSetRead(BaseModel):
+    exercise_name: str
+    reps: int | None = None
+    weight: float | None = None
+    weight_unit: str = "lb"
+
+
+class LiftingWorkoutSummaryRead(BaseModel):
+    total_volume: float = 0
+    top_sets: list[LiftingTopSetRead] = Field(default_factory=list)
+    elapsed_seconds: int = 0
+    set_count: int = 0
+    exercise_count: int = 0
+    pr_hits: list[str] = Field(default_factory=list)
+
+
+class LiftingProgressWeekRead(BaseModel):
+    week_start: date
+    top_weight: float | None = None
+    top_reps: int | None = None
+
+
+class LiftingProgressExerciseRead(BaseModel):
+    exercise_name: str
+    weekly: list[LiftingProgressWeekRead] = Field(default_factory=list)
+
+
 def apply_update(instance, update_model) -> None:
     for field, value in update_model.model_dump(exclude_unset=True).items():
         setattr(instance, field, value)
@@ -134,6 +162,21 @@ def get_settings(session: Session) -> FitnessSettings:
         session.commit()
         session.refresh(settings)
     return settings
+
+
+def as_utc(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
+def volume_for_lifting_logs(logs: list[LiftingSetLog]) -> float:
+    return sum((log.reps or 0) * (log.weight or 0) for log in logs if log.completed)
+
+
+def best_top_set(logs: list[LiftingSetLog]) -> LiftingSetLog | None:
+    valid = [log for log in logs if log.completed and log.weight is not None]
+    if not valid:
+        return None
+    return sorted(valid, key=lambda log: (log.weight or 0, log.reps or 0, log.created_at), reverse=True)[0]
 
 
 def sync_linked_time_block(session: Session, block_id: int | None, status_value: str) -> None:
@@ -771,6 +814,113 @@ def skip_lifting_workout(workout_id: int, session: Session = Depends(get_session
     maybe_create_skipped_review(session, source_object_type="LiftingWorkout", source_object_id=workout.id, title=workout.title)
     record_audit_log(session, actor="user", module="fitness", action="skip_lifting_workout", object_type="lifting_workout", object_id=workout.id, before=before, after=workout.model_dump())
     return workout
+
+
+@router.get("/lifting/workouts/{workout_id}/summary", response_model=LiftingWorkoutSummaryRead)
+def lifting_workout_summary(workout_id: int, session: Session = Depends(get_session)) -> LiftingWorkoutSummaryRead:
+    workout = get_lift_workout_or_404(session, workout_id)
+    current_logs = list(session.exec(select(LiftingSetLog).where(LiftingSetLog.lifting_workout_id == workout.id, LiftingSetLog.completed == True)).all())  # noqa: E712
+    total_volume = volume_for_lifting_logs(current_logs)
+    set_count = len(current_logs)
+    exercise_count = len({log.exercise_name for log in current_logs})
+    oldest_log = min((log.created_at for log in current_logs), default=None)
+    elapsed_seconds = int((utc_now() - as_utc(oldest_log)).total_seconds()) if oldest_log else 0
+
+    if workout.workout_template_id:
+        template_exercises = list(
+            session.exec(
+                select(LiftingExerciseTemplate)
+                .where(LiftingExerciseTemplate.workout_template_id == workout.workout_template_id)
+                .order_by(LiftingExerciseTemplate.sequence_order)
+            ).all()
+        )
+        primary_exercises = [exercise.exercise_name for exercise in template_exercises[:2]]
+    else:
+        primary_exercises = list(dict.fromkeys(log.exercise_name for log in sorted(current_logs, key=lambda log: log.created_at)))[:2]
+
+    top_sets: list[LiftingTopSetRead] = []
+    for exercise_name in primary_exercises:
+        top = best_top_set([log for log in current_logs if log.exercise_name == exercise_name])
+        if top is not None:
+            top_sets.append(LiftingTopSetRead(exercise_name=exercise_name, reps=top.reps, weight=top.weight, weight_unit=top.weight_unit))
+
+    completed_workouts = {
+        completed.id: completed
+        for completed in session.exec(select(LiftingWorkout).where(LiftingWorkout.status == "completed")).all()
+        if completed.id is not None and completed.id != workout.id
+    }
+    previous_logs = [
+        log
+        for log in session.exec(select(LiftingSetLog).where(LiftingSetLog.completed == True)).all()  # noqa: E712
+        if log.lifting_workout_id in completed_workouts and (log.reps or 0) >= 3 and log.weight is not None
+    ]
+    current_best_by_exercise: dict[str, float] = {}
+    for log in current_logs:
+        if (log.reps or 0) < 3 or log.weight is None:
+            continue
+        current_best_by_exercise[log.exercise_name] = max(current_best_by_exercise.get(log.exercise_name, 0), log.weight)
+    previous_best_by_exercise: dict[str, float] = {}
+    for log in previous_logs:
+        previous_best_by_exercise[log.exercise_name] = max(previous_best_by_exercise.get(log.exercise_name, 0), log.weight or 0)
+    pr_hits = [
+        exercise_name
+        for exercise_name, current_best in sorted(current_best_by_exercise.items())
+        if exercise_name in previous_best_by_exercise and current_best > previous_best_by_exercise[exercise_name]
+    ][:3]
+
+    return LiftingWorkoutSummaryRead(
+        total_volume=total_volume,
+        top_sets=top_sets,
+        elapsed_seconds=max(0, elapsed_seconds),
+        set_count=set_count,
+        exercise_count=exercise_count,
+        pr_hits=pr_hits,
+    )
+
+
+@router.get("/lifting/progress", response_model=list[LiftingProgressExerciseRead])
+def lifting_progress(
+    weeks: int = Query(default=4, ge=1, le=12),
+    exercises: str = Query(default="Back Squat,Deadlift,Bench Press"),
+    session: Session = Depends(get_session),
+) -> list[LiftingProgressExerciseRead]:
+    requested = [item.strip() for item in exercises.split(",") if item.strip()]
+    if not requested:
+        return []
+    this_week = week_start_for(date.today())
+    start = this_week - timedelta(days=7 * (weeks - 1))
+    completed_workouts = {
+        workout.id: workout
+        for workout in session.exec(select(LiftingWorkout).where(LiftingWorkout.status == "completed", LiftingWorkout.planned_date >= start)).all()
+        if workout.id is not None
+    }
+    logs = [
+        log
+        for log in session.exec(select(LiftingSetLog).where(LiftingSetLog.completed == True)).all()  # noqa: E712
+        if log.lifting_workout_id in completed_workouts and log.weight is not None
+    ]
+    series: list[LiftingProgressExerciseRead] = []
+    week_starts = [start + timedelta(days=7 * index) for index in range(weeks)]
+    for exercise_query in requested:
+        weekly: list[LiftingProgressWeekRead] = []
+        matched_any = False
+        query = exercise_query.lower()
+        for week_start in week_starts:
+            week_logs = [
+                log
+                for log in logs
+                if query in log.exercise_name.lower()
+                and week_start_for(completed_workouts[log.lifting_workout_id].planned_date) == week_start  # type: ignore[index]
+            ]
+            top = best_top_set(week_logs)
+            if top is not None:
+                matched_any = True
+                weekly.append(LiftingProgressWeekRead(week_start=week_start, top_weight=top.weight, top_reps=top.reps))
+            else:
+                weekly.append(LiftingProgressWeekRead(week_start=week_start, top_weight=None, top_reps=None))
+        if matched_any:
+            series.append(LiftingProgressExerciseRead(exercise_name=exercise_query, weekly=weekly))
+    return series
 
 
 @router.get("/lifting/logs", response_model=list[LiftingSetLogRead])
