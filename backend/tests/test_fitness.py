@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from datetime import date, time, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,6 +11,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
 from app.fitness.metrics import recalculate_weekly_metrics
+from app.fitness.plan_import import import_parsed_plan, parse_workout_plan_xlsx
 from app.fitness.seed import seed_default_fitness_data
 from app.fitness.smoke import run_fitness_placement_smoke
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
@@ -19,6 +21,8 @@ from app.models import FitnessSettings, LiftingExerciseTemplate, LiftingPlanPres
 from app.scheduling.conflict_detection import detect_schedule_conflicts
 from app.scheduling.seed import seed_default_scheduling_data
 from app.scheduling.time_utils import week_start_for
+
+REFERENCE_XLSX = Path(__file__).resolve().parents[1] / "scripts" / "powerlifting_v2.0.xlsx"
 
 
 @pytest.fixture
@@ -60,6 +64,34 @@ def create_plan(client: TestClient) -> dict:
     return response.json()
 
 
+def first_lifting_template(client: TestClient, *, skip_id: int | None = None) -> dict:
+    templates = client.get("/fitness/lifting/templates").json()
+    for template in templates:
+        if template["id"] != skip_id:
+            return template
+    raise AssertionError("No lifting template available")
+
+
+def create_adhoc_lift(client: TestClient, *, template_id: int, planned_date: date, start: str = "10:00", end: str = "11:00") -> dict:
+    response = client.post(
+        "/fitness/lifting/workouts/from-template",
+        json={
+            "workout_template_id": template_id,
+            "planned_date": planned_date.isoformat(),
+            "start_time": start,
+            "end_time": end,
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def blocks_for_date(client: TestClient, target_date: date) -> list[dict]:
+    start = week_start_for(target_date)
+    week = client.get(f"/schedule/week?week_start={start.isoformat()}").json()
+    return [block for day in week["days"] for block in day["time_blocks"] if block["date"] == target_date.isoformat()]
+
+
 def test_creating_fitness_plan(client: TestClient) -> None:
     plan = create_plan(client)
 
@@ -93,6 +125,108 @@ def test_default_lifting_template_seed_sets_rest_defaults(client: TestClient) ->
     accessory = next(exercise for exercise in detail["exercises"] if exercise["exercise_name"] == "Calf Raise")
     assert squat["default_rest_seconds"] == 180
     assert accessory["default_rest_seconds"] == 90
+
+
+def test_reschedule_lifting_workout_updates_triplet(client: TestClient) -> None:
+    template = first_lifting_template(client)
+    original_date = date.today() + timedelta(days=40)
+    new_date = original_date + timedelta(days=1)
+    workout = create_adhoc_lift(client, template_id=template["id"], planned_date=original_date)
+
+    response = client.post(
+        f"/fitness/lifting/workouts/{workout['id']}/reschedule",
+        json={
+            "planned_date": new_date.isoformat(),
+            "start_time": "12:00",
+            "end_time": "13:00",
+            "notes_for_change": "Moved in test.",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    moved = response.json()
+    assert moved["planned_date"] == new_date.isoformat()
+    assert moved["status"] == "scheduled"
+    request = client.get(f"/scheduling/requests/{moved['schedule_request_id']}").json()
+    assert request["earliest_date"] == new_date.isoformat()
+    assert request["latest_date"] == new_date.isoformat()
+    blocks = blocks_for_date(client, new_date)
+    moved_block = next(block for block in blocks if block["id"] == moved["planner_time_block_id"])
+    assert moved_block["date"] == new_date.isoformat()
+    assert moved_block["start_time"] == "12:00:00"
+    assert moved_block["end_time"] == "13:00:00"
+
+
+def test_reschedule_lifting_workout_overlap_returns_409(client: TestClient) -> None:
+    first_template = first_lifting_template(client)
+    second_template = first_lifting_template(client, skip_id=first_template["id"])
+    target_date = date.today() + timedelta(days=45)
+    create_adhoc_lift(client, template_id=first_template["id"], planned_date=target_date, start="10:00", end="11:00")
+    workout = create_adhoc_lift(client, template_id=second_template["id"], planned_date=target_date + timedelta(days=1), start="12:00", end="13:00")
+
+    response = client.post(
+        f"/fitness/lifting/workouts/{workout['id']}/reschedule",
+        json={"planned_date": target_date.isoformat(), "start_time": "10:30", "end_time": "11:30"},
+    )
+
+    assert response.status_code == 409
+    assert "Time block overlaps" in response.json()["detail"]
+
+
+def test_reschedule_completed_lifting_workout_rejected(client: TestClient) -> None:
+    template = first_lifting_template(client)
+    workout = create_adhoc_lift(client, template_id=template["id"], planned_date=date.today() + timedelta(days=50))
+    completed = client.post(f"/fitness/lifting/workouts/{workout['id']}/complete")
+    assert completed.status_code == 200
+
+    response = client.post(
+        f"/fitness/lifting/workouts/{workout['id']}/reschedule",
+        json={"planned_date": (date.today() + timedelta(days=51)).isoformat(), "start_time": "10:00", "end_time": "11:00"},
+    )
+
+    assert response.status_code == 400
+    assert "Completed workouts cannot be moved" in response.json()["detail"]
+
+
+def test_adhoc_lifting_workout_from_template_creates_triplet_and_is_idempotent(client: TestClient) -> None:
+    template = first_lifting_template(client)
+    planned_date = date.today() + timedelta(days=55)
+
+    first = create_adhoc_lift(client, template_id=template["id"], planned_date=planned_date, start="09:00", end="10:00")
+    second = create_adhoc_lift(client, template_id=template["id"], planned_date=planned_date, start="09:00", end="10:00")
+
+    assert second["id"] == first["id"]
+    assert first["schedule_request_id"] is not None
+    assert first["planner_time_block_id"] is not None
+    request = client.get(f"/scheduling/requests/{first['schedule_request_id']}").json()
+    blocks = blocks_for_date(client, planned_date)
+    block = next(item for item in blocks if item["id"] == first["planner_time_block_id"])
+    assert request["source_object_type"] == "LiftingWorkout"
+    assert block["source_type"] == "LiftingWorkout"
+    assert block["source_id"] == first["id"]
+
+
+def test_importer_does_not_recreate_moved_workout_in_same_iso_week() -> None:
+    test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(test_engine)
+    parsed = parse_workout_plan_xlsx(REFERENCE_XLSX)
+    with Session(test_engine) as session:
+        seed_default_schedule_data(session)
+        first = import_parsed_plan(session, parsed)
+        assert first.upcoming_workouts_scheduled == 16
+        workout = session.exec(
+            select(LiftingWorkout)
+            .where(LiftingWorkout.status.in_(["planned", "scheduled"]))
+            .order_by(LiftingWorkout.planned_date)
+        ).first()
+        assert workout is not None
+        workout.planned_date = workout.planned_date + timedelta(days=1)
+        session.add(workout)
+        session.commit()
+
+        second = import_parsed_plan(session, parsed)
+
+        assert second.upcoming_workouts_scheduled == 0
 
 
 def test_lifting_workout_detail_applies_prescription_by_program_anchor_and_curve_end() -> None:

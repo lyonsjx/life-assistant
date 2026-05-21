@@ -13,6 +13,7 @@ from sqlmodel import Session, select
 
 from ..models import LiftingExerciseTemplate, LiftingPlanPrescription, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate, utc_now
 from ..scheduling.planner_engine import process_pending_requests
+from ..scheduling.time_utils import week_start_for
 from .scheduling_hooks import create_lifting_schedule_request
 
 
@@ -588,9 +589,12 @@ def schedule_upcoming_workouts(
         target = start
         while target <= end:
             if target.weekday() == parsed_template.weekday:
+                target_week_start = week_start_for(target)
+                target_week_end = target_week_start + timedelta(days=6)
                 existing = session.exec(
                     select(LiftingWorkout).where(
-                        LiftingWorkout.planned_date == target,
+                        LiftingWorkout.planned_date >= target_week_start,
+                        LiftingWorkout.planned_date <= target_week_end,
                         LiftingWorkout.workout_template_id == template.id,
                         LiftingWorkout.status.in_(["planned", "scheduled", "completed"]),
                     )

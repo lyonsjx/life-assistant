@@ -15,6 +15,7 @@ import {
   getScheduleRequests,
   getScheduleWeek,
   processPendingScheduleRequests,
+  rescheduleLiftingWorkout,
   resolveScheduleConflict,
   updateTimeBlock,
 } from "./api";
@@ -444,14 +445,26 @@ export default function PlannerCalendarPage({
     try {
       setCalendarMessage(null);
       setCalendarConstraint(null);
-      await updateTimeBlock(block.id, {
-        date: formatDateKey(arg.event.start),
-        start_time: dateToTime(arg.event.start),
-        end_time: dateToTime(end),
-      });
+      const targetDate = formatDateKey(arg.event.start);
+      const startTime = dateToTime(arg.event.start);
+      const endTime = dateToTime(end);
+      if (block.source_type === "LiftingWorkout" && block.source_id) {
+        await rescheduleLiftingWorkout(block.source_id, {
+          planned_date: targetDate,
+          start_time: startTime,
+          end_time: endTime,
+          notes_for_change: "Moved from Planner drag-and-drop.",
+        });
+      } else {
+        await updateTimeBlock(block.id, {
+          date: targetDate,
+          start_time: startTime,
+          end_time: endTime,
+        });
+      }
       await loadVisibleRange(undefined, undefined, "interaction");
       await onRefreshSchedule();
-      setCalendarMessage(`Moved "${block.title}" to ${formatDateKey(arg.event.start)} at ${dateToTime(arg.event.start)}.`);
+      setCalendarMessage(`Moved "${block.title}" to ${targetDate} at ${startTime}.`);
     } catch (caught) {
       const message = friendlyErrorMessage(caught, "Unable to move time block.");
       setCalendarError(message);

@@ -196,6 +196,8 @@ import type {
   LiftingSetLogUpdate,
   LiftingProgressExercise,
   LiftingWorkout,
+  LiftingWorkoutFromTemplateRequest,
+  LiftingWorkoutRescheduleRequest,
   LiftingWorkoutSummary,
   LiftingWorkoutTemplate,
   LiftingWorkoutTemplateDetail,
@@ -3009,8 +3011,16 @@ export function createLiftingWorkout(workout: NewLiftingWorkout): Promise<Liftin
   return request<LiftingWorkout>("/fitness/lifting/workouts", { method: "POST", body: JSON.stringify(workout) });
 }
 
+export function createLiftingWorkoutFromTemplate(workout: LiftingWorkoutFromTemplateRequest): Promise<LiftingWorkout> {
+  return request<LiftingWorkout>("/fitness/lifting/workouts/from-template", { method: "POST", body: JSON.stringify(workout) });
+}
+
 export function updateLiftingWorkout(workoutId: number, workout: LiftingWorkoutUpdate): Promise<LiftingWorkout> {
   return request<LiftingWorkout>(`/fitness/lifting/workouts/${workoutId}`, { method: "PATCH", body: JSON.stringify(workout) });
+}
+
+export function rescheduleLiftingWorkout(workoutId: number, workout: LiftingWorkoutRescheduleRequest): Promise<LiftingWorkout> {
+  return request<LiftingWorkout>(`/fitness/lifting/workouts/${workoutId}/reschedule`, { method: "POST", body: JSON.stringify(workout) });
 }
 
 export function requestLiftingWorkoutSchedule(workoutId: number): Promise<ScheduleRequest> {

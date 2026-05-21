@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
@@ -61,12 +61,14 @@ from ..scheduling.planner_engine import process_pending_requests
 from .garmin.routes import router as garmin_router
 from .garmin.sync import garmin_summary
 from .metrics import recalculate_weekly_metrics, week_start_for
-from .plan_import import ImportSummary, import_parsed_plan, parse_workout_plan_xlsx
+from .plan_import import ImportSummary, estimate_template_duration, import_parsed_plan, parse_workout_plan_xlsx
 from .scheduling_hooks import (
     create_lifting_schedule_request,
     create_next_week_fitness_requests,
     create_running_schedule_request,
 )
+from ..scheduling.schedule_requests import convert_request_to_time_block, day_blocks, get_or_create_daily_plan, get_or_create_weekly_plan
+from ..scheduling.time_utils import minutes_from_time, overlaps
 from .seed import seed_default_fitness_data, seed_demo_workout
 from .smoke import FitnessPlacementSmokeResult, run_fitness_placement_smoke
 
@@ -101,6 +103,20 @@ class LiftingProgressWeekRead(BaseModel):
 class LiftingProgressExerciseRead(BaseModel):
     exercise_name: str
     weekly: list[LiftingProgressWeekRead] = Field(default_factory=list)
+
+
+class LiftingWorkoutRescheduleRequest(BaseModel):
+    planned_date: date
+    start_time: time | None = None
+    end_time: time | None = None
+    notes_for_change: str | None = Field(default=None, max_length=500)
+
+
+class LiftingWorkoutFromTemplateRequest(BaseModel):
+    workout_template_id: int
+    planned_date: date
+    start_time: time | None = None
+    end_time: time | None = None
 
 
 def apply_update(instance, update_model) -> None:
@@ -165,6 +181,54 @@ def get_settings(session: Session) -> FitnessSettings:
     return settings
 
 
+def format_overlap_detail(block: TimeBlock) -> str:
+    return f"Time block overlaps with {block.title} ({block.start_time.strftime('%H:%M')}-{block.end_time.strftime('%H:%M')})"
+
+
+def linked_lifting_time_block(session: Session, workout: LiftingWorkout) -> TimeBlock | None:
+    if workout.planner_time_block_id is not None:
+        block = session.get(TimeBlock, workout.planner_time_block_id)
+        if block is not None:
+            return block
+    if workout.schedule_request_id is not None:
+        block = session.exec(
+            select(TimeBlock).where(
+                TimeBlock.source_schedule_request_id == workout.schedule_request_id,
+                TimeBlock.source_type == "LiftingWorkout",
+                TimeBlock.source_id == workout.id,
+            )
+        ).first()
+        if block is not None:
+            return block
+    return session.exec(
+        select(TimeBlock).where(
+            TimeBlock.source_type == "LiftingWorkout",
+            TimeBlock.source_id == workout.id,
+        )
+    ).first()
+
+
+def overlap_for_lifting_move(session: Session, *, target_date: date, start_time: time, end_time: time, current_block_id: int | None) -> TimeBlock | None:
+    for block in day_blocks(session, target_date):
+        if current_block_id is not None and block.id == current_block_id:
+            continue
+        if overlaps(start_time, end_time, block.start_time, block.end_time):
+            return block
+    return None
+
+
+def append_change_note(existing: str | None, note: str | None) -> str | None:
+    if not note:
+        return existing
+    stamped = f"Schedule change: {note.strip()}"
+    return f"{existing.rstrip()}\n\n{stamped}" if existing else stamped
+
+
+def end_time_from_duration(start: time, minutes: int) -> time:
+    anchor = datetime.combine(date.today(), start)
+    return (anchor + timedelta(minutes=minutes)).time()
+
+
 def as_utc(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
 
@@ -181,7 +245,7 @@ def best_top_set(logs: list[LiftingSetLog]) -> LiftingSetLog | None:
 
 
 def lifting_workout_read(session: Session, workout: LiftingWorkout) -> dict:
-    payload = workout.model_dump()
+    payload = LiftingWorkoutRead.model_validate(workout).model_dump()
     prescribed_weights, prescription_week, warnings = prescribed_weights_for_workout(session, workout)
     payload["prescribed_weights"] = prescribed_weights
     payload["prescription_week"] = prescription_week
@@ -815,9 +879,170 @@ def create_lifting_workout(workout: LiftingWorkoutCreate, session: Session = Dep
     return db_workout
 
 
+@router.post("/lifting/workouts/from-template", response_model=LiftingWorkoutRead, status_code=status.HTTP_201_CREATED)
+def create_lifting_workout_from_template(payload: LiftingWorkoutFromTemplateRequest, session: Session = Depends(get_session)) -> dict:
+    template = get_template_or_404(session, payload.workout_template_id)
+    existing = session.exec(
+        select(LiftingWorkout)
+        .where(
+            LiftingWorkout.workout_template_id == template.id,
+            LiftingWorkout.planned_date == payload.planned_date,
+        )
+        .order_by(LiftingWorkout.created_at)
+    ).first()
+    if existing is not None:
+        return lifting_workout_read(session, existing)
+
+    start_time = payload.start_time
+    end_time = payload.end_time
+    if bool(start_time) != bool(end_time):
+        if start_time is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="start_time is required when end_time is provided")
+        end_time = end_time_from_duration(start_time, estimate_template_duration(template))
+    if start_time is not None and end_time is not None:
+        if minutes_from_time(end_time) <= minutes_from_time(start_time):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Workout end_time must be after start_time")
+        overlapping = overlap_for_lifting_move(session, target_date=payload.planned_date, start_time=start_time, end_time=end_time, current_block_id=None)
+        if overlapping is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=format_overlap_detail(overlapping))
+
+    workout = LiftingWorkout(
+        workout_template_id=template.id,
+        title=template.name,
+        planned_date=payload.planned_date,
+        planned_duration_minutes=estimate_template_duration(template),
+        focus=template.focus,
+        status="scheduled",
+        notes="Ad-hoc workout created from template.",
+    )
+    session.add(workout)
+    session.commit()
+    session.refresh(workout)
+    request = create_lifting_schedule_request(session, workout)
+    if start_time is not None and end_time is not None:
+        request.earliest_date = payload.planned_date
+        request.latest_date = payload.planned_date
+        request.preferred_days = str(payload.planned_date.weekday())
+        request.status = "pending"
+        request.updated_at = utc_now()
+        session.add(request)
+        session.commit()
+        try:
+            convert_request_to_time_block(session, request, target_date=payload.planned_date, start_time=start_time, end_time=end_time)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    else:
+        place_fitness_requests_for_range(session, start=payload.planned_date, end=payload.planned_date, context="create_lifting_workout_from_template")
+    session.refresh(workout)
+    record_audit_log(
+        session,
+        actor="user",
+        module="fitness",
+        action="create_lifting_workout_from_template",
+        object_type="lifting_workout",
+        object_id=workout.id,
+        after=workout.model_dump(),
+    )
+    return lifting_workout_read(session, workout)
+
+
 @router.get("/lifting/workouts/{workout_id}", response_model=LiftingWorkoutRead)
 def get_lifting_workout(workout_id: int, session: Session = Depends(get_session)) -> dict:
     return lifting_workout_read(session, get_lift_workout_or_404(session, workout_id))
+
+
+@router.post("/lifting/workouts/{workout_id}/reschedule", response_model=LiftingWorkoutRead)
+def reschedule_lifting_workout(workout_id: int, payload: LiftingWorkoutRescheduleRequest, session: Session = Depends(get_session)) -> dict:
+    workout = get_lift_workout_or_404(session, workout_id)
+    if workout.status == "completed":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Completed workouts cannot be moved.")
+
+    request = session.get(ScheduleRequest, workout.schedule_request_id) if workout.schedule_request_id is not None else None
+    if request is None:
+        request = create_lifting_schedule_request(session, workout)
+        session.refresh(workout)
+
+    block = linked_lifting_time_block(session, workout)
+    start_time = payload.start_time or (block.start_time if block is not None else None)
+    end_time = payload.end_time or (block.end_time if block is not None else None)
+    if start_time is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This workout has no linked Planner time to move. Add a start_time and end_time to create one.")
+    if end_time is None:
+        end_time = end_time_from_duration(start_time, workout.planned_duration_minutes or request.estimated_minutes or 60)
+    if minutes_from_time(end_time) <= minutes_from_time(start_time):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Workout end_time must be after start_time")
+
+    overlapping = overlap_for_lifting_move(session, target_date=payload.planned_date, start_time=start_time, end_time=end_time, current_block_id=block.id if block else None)
+    if overlapping is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=format_overlap_detail(overlapping))
+
+    before = {
+        "workout": workout.model_dump(),
+        "schedule_request": request.model_dump() if request else None,
+        "time_block": block.model_dump() if block else None,
+    }
+    old_date = workout.planned_date
+    request.earliest_date = payload.planned_date
+    request.latest_date = payload.planned_date
+    request.preferred_days = str(payload.planned_date.weekday())
+    request.status = "scheduled"
+    request.updated_at = utc_now()
+
+    workout.planned_date = payload.planned_date
+    workout.status = "scheduled"
+    workout.schedule_request_id = request.id
+    workout.notes = append_change_note(workout.notes, payload.notes_for_change)
+    workout.updated_at = utc_now()
+
+    if block is None:
+        request.status = "pending"
+        session.add(request)
+        session.add(workout)
+        session.commit()
+        try:
+            block = convert_request_to_time_block(session, request, target_date=payload.planned_date, start_time=start_time, end_time=end_time)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    else:
+        weekly_plan = get_or_create_weekly_plan(session, payload.planned_date)
+        daily_plan = get_or_create_daily_plan(session, weekly_plan, payload.planned_date)
+        block.weekly_plan_id = weekly_plan.id
+        block.daily_plan_id = daily_plan.id
+        block.date = payload.planned_date
+        block.day_of_week = payload.planned_date.weekday()
+        block.start_time = start_time
+        block.end_time = end_time
+        block.status = "scheduled"
+        block.updated_at = utc_now()
+        if block.sync_to_google_calendar:
+            block.google_sync_status = "not_synced"
+            block.google_sync_error = None
+        request.generated_time_block_id = block.id
+        workout.planner_time_block_id = block.id
+        session.add(block)
+
+    session.add(request)
+    session.add(workout)
+    session.commit()
+    session.refresh(workout)
+    record_audit_log(
+        session,
+        actor="user",
+        module="fitness",
+        action="reschedule_lifting_workout",
+        object_type="lifting_workout",
+        object_id=workout.id,
+        before=before,
+        after={
+            "workout": workout.model_dump(),
+            "old_date": old_date.isoformat(),
+            "new_date": payload.planned_date.isoformat(),
+            "start_time": start_time.isoformat(),
+            "end_time": end_time.isoformat(),
+            "notes_for_change": payload.notes_for_change,
+        },
+    )
+    return lifting_workout_read(session, workout)
 
 
 @router.patch("/lifting/workouts/{workout_id}", response_model=LiftingWorkoutRead)

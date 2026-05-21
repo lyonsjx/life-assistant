@@ -10,6 +10,7 @@ import {
   connectGarmin,
   createLiftingLog,
   createLiftingWorkout,
+  createLiftingWorkoutFromTemplate,
   createRunLog,
   createRunningWorkout,
   disconnectGarmin,
@@ -32,6 +33,7 @@ import {
   getRunLogs,
   getRunningWorkouts,
   recalculateFitnessMetrics,
+  rescheduleLiftingWorkout,
   requestLiftingWorkoutSchedule,
   requestRunningWorkoutSchedule,
   runFitnessPlacementSmoke,
@@ -58,6 +60,8 @@ import type {
   GarminSyncRun,
   GarminVO2MaxMetric,
   LiftingExerciseTemplate,
+  LiftingWorkoutFromTemplateRequest,
+  LiftingWorkoutRescheduleRequest,
   LiftingProgressExercise,
   LiftingSetLog,
   LiftingWorkout,
@@ -76,6 +80,9 @@ type FitnessView = "dashboard" | "running" | "lifting" | "templates" | "activity
 
 const today = new Date();
 const localToday = new Date(today.getTime() - today.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+const tomorrow = new Date(today);
+tomorrow.setDate(today.getDate() + 1);
+const localTomorrow = new Date(tomorrow.getTime() - tomorrow.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 
 const initialRun: NewRunningWorkout = {
   fitness_plan_id: null,
@@ -104,6 +111,13 @@ const initialLift: NewLiftingWorkout = {
   schedule_request_id: null,
   planner_time_block_id: null,
   notes: null,
+};
+
+const initialAdhocLift: LiftingWorkoutFromTemplateRequest = {
+  workout_template_id: 0,
+  planned_date: localTomorrow,
+  start_time: null,
+  end_time: null,
 };
 
 const initialRunLog: NewRunLog = {
@@ -166,6 +180,10 @@ function numberOrNull(value: string): number | null {
   return value === "" ? null : Number(value);
 }
 
+function optionalTime(value: string | null | undefined) {
+  return value ? value : null;
+}
+
 function formatDate(value: string | null | undefined) {
   if (!value) return "No date";
   return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(`${value}T00:00:00`));
@@ -212,6 +230,10 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
   const [garminSyncStatusFilter, setGarminSyncStatusFilter] = useState("");
   const [runForm, setRunForm] = useState<NewRunningWorkout>(initialRun);
   const [liftForm, setLiftForm] = useState<NewLiftingWorkout>(initialLift);
+  const [showAdhocLiftForm, setShowAdhocLiftForm] = useState(false);
+  const [adhocLiftForm, setAdhocLiftForm] = useState<LiftingWorkoutFromTemplateRequest>(initialAdhocLift);
+  const [movingLiftId, setMovingLiftId] = useState<number | null>(null);
+  const [moveLiftForm, setMoveLiftForm] = useState<LiftingWorkoutRescheduleRequest>({ planned_date: localTomorrow, start_time: null, end_time: null, notes_for_change: null });
   const [runLogForm, setRunLogForm] = useState<NewRunLog>(initialRunLog);
   const [liftLogForm, setLiftLogForm] = useState<NewLiftingSetLog>(initialLiftLog);
   const [planImportMode, setPlanImportMode] = useState<"merge" | "replace">("merge");
@@ -347,6 +369,54 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
       await createLiftingWorkout(liftForm);
       setLiftForm(initialLift);
     }, "Lift added to the plan.");
+  }
+
+  async function submitAdhocLift(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!adhocLiftForm.workout_template_id) {
+      setError("Pick a workout template first.");
+      return;
+    }
+    await runAction(async () => {
+      const workout = await createLiftingWorkoutFromTemplate({
+        ...adhocLiftForm,
+        start_time: optionalTime(adhocLiftForm.start_time),
+        end_time: optionalTime(adhocLiftForm.end_time),
+      });
+      setAdhocLiftForm(initialAdhocLift);
+      setShowAdhocLiftForm(false);
+      if (onStartLiftingWorkout) {
+        const openLogger = await confirm({
+          title: "Open logger now?",
+          description: `${workout.title} is on the Planner for ${formatDate(workout.planned_date)}.`,
+          confirmLabel: "Open logger",
+        });
+        if (openLogger) onStartLiftingWorkout(workout.id);
+      }
+    }, "Workout added to Planner.");
+  }
+
+  function beginMoveLift(workout: LiftingWorkout) {
+    setMovingLiftId(workout.id);
+    setMoveLiftForm({
+      planned_date: workout.planned_date,
+      start_time: null,
+      end_time: null,
+      notes_for_change: "Moved from Fitness.",
+    });
+  }
+
+  async function submitMoveLift(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (movingLiftId === null) return;
+    await runAction(async () => {
+      await rescheduleLiftingWorkout(movingLiftId, {
+        ...moveLiftForm,
+        start_time: optionalTime(moveLiftForm.start_time),
+        end_time: optionalTime(moveLiftForm.end_time),
+      });
+      setMovingLiftId(null);
+    }, "Workout moved.");
   }
 
   async function submitRunLog(event: FormEvent<HTMLFormElement>) {
@@ -654,6 +724,41 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
           {planImportResult ? <WorkoutPlanImportResult result={planImportResult} /> : null}
         </section>
         <RecentLiftingProgress progress={liftingProgress} />
+        <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-lg font-semibold">Add workout from template</h2>
+              <p className="mt-1 text-sm text-stone-600">Add one extra lift without changing the regular weekly pattern.</p>
+            </div>
+            <button type="button" className={buttonClass} onClick={() => setShowAdhocLiftForm((current) => !current)}>
+              <CalendarPlus className="h-4 w-4" aria-hidden="true" />
+              Add workout
+            </button>
+          </div>
+          {showAdhocLiftForm ? (
+            <form onSubmit={submitAdhocLift} className="mt-4 grid gap-3 md:grid-cols-4">
+              <FormField id="fitness-adhoc-template" label="Workout template" required>
+                <select id="fitness-adhoc-template" className={inputClass} value={adhocLiftForm.workout_template_id || ""} onChange={(event) => setAdhocLiftForm({ ...adhocLiftForm, workout_template_id: Number(event.target.value) })}>
+                  <option value="">Choose template</option>
+                  {templates.filter((template) => template.active).map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
+                </select>
+              </FormField>
+              <FormField id="fitness-adhoc-date" label="Planned date" required>
+                <input id="fitness-adhoc-date" className={inputClass} type="date" value={adhocLiftForm.planned_date} onChange={(event) => setAdhocLiftForm({ ...adhocLiftForm, planned_date: event.target.value })} />
+              </FormField>
+              <FormField id="fitness-adhoc-start" label="Start time" optional>
+                <input id="fitness-adhoc-start" className={inputClass} type="time" value={adhocLiftForm.start_time ?? ""} onChange={(event) => setAdhocLiftForm({ ...adhocLiftForm, start_time: event.target.value })} />
+              </FormField>
+              <FormField id="fitness-adhoc-end" label="End time" optional>
+                <input id="fitness-adhoc-end" className={inputClass} type="time" value={adhocLiftForm.end_time ?? ""} onChange={(event) => setAdhocLiftForm({ ...adhocLiftForm, end_time: event.target.value })} />
+              </FormField>
+              <div className="flex flex-wrap gap-2 md:col-span-4">
+                <button className={buttonClass} disabled={isSaving}>Create workout</button>
+                <button type="button" className={secondaryButtonClass} onClick={() => setShowAdhocLiftForm(false)}>Cancel</button>
+              </div>
+            </form>
+          ) : null}
+        </section>
         <section className="grid gap-6 lg:grid-cols-[22rem_1fr]">
           <form onSubmit={submitLift} className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 text-lg font-semibold">Add Lift</h2>
@@ -691,6 +796,12 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
             onComplete={(id) => runAction(() => completeLiftingWorkout(id), "Lift marked complete.")}
             onSkip={(id) => runAction(() => skipLiftingWorkout(id), "Lift skipped.")}
             onStart={onStartLiftingWorkout}
+            onMove={(workout) => beginMoveLift(workout)}
+            movingWorkoutId={movingLiftId}
+            moveForm={moveLiftForm}
+            onMoveFormChange={setMoveLiftForm}
+            onMoveSubmit={submitMoveLift}
+            onCancelMove={() => setMovingLiftId(null)}
           />
         </section>
         </>
@@ -1149,6 +1260,12 @@ function WorkoutList({
   onComplete,
   onSkip,
   onStart,
+  onMove,
+  movingWorkoutId,
+  moveForm,
+  onMoveFormChange,
+  onMoveSubmit,
+  onCancelMove,
 }: {
   title: string;
   workouts: (RunningWorkout | LiftingWorkout)[];
@@ -1157,6 +1274,12 @@ function WorkoutList({
   onComplete: (id: number) => Promise<unknown>;
   onSkip: (id: number) => Promise<unknown>;
   onStart?: (id: number) => void;
+  onMove?: (workout: LiftingWorkout) => void;
+  movingWorkoutId?: number | null;
+  moveForm?: LiftingWorkoutRescheduleRequest;
+  onMoveFormChange?: (form: LiftingWorkoutRescheduleRequest) => void;
+  onMoveSubmit?: (event: FormEvent<HTMLFormElement>) => void | Promise<void>;
+  onCancelMove?: () => void;
 }) {
   return (
     <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
@@ -1176,6 +1299,11 @@ function WorkoutList({
                       Start
                     </button>
                   ) : null}
+                  {type === "lift" && onMove ? (
+                    <button type="button" className={secondaryButtonClass} onClick={() => onMove(workout as LiftingWorkout)}>
+                      Move...
+                    </button>
+                  ) : null}
                   <button type="button" className={secondaryButtonClass} onClick={() => void onSchedule(workout.id)}>
                     <CalendarPlus className="h-4 w-4" aria-hidden="true" />
                     Request Planner Time
@@ -1190,6 +1318,23 @@ function WorkoutList({
                   </button>
                 </div>
               </div>
+              {type === "lift" && movingWorkoutId === workout.id && moveForm && onMoveFormChange && onMoveSubmit ? (
+                <form onSubmit={onMoveSubmit} className="mt-4 grid gap-3 border-t border-stone-200 pt-4 sm:grid-cols-3">
+                  <FormField id={`fitness-move-date-${workout.id}`} label="Move to date" required>
+                    <input id={`fitness-move-date-${workout.id}`} className={inputClass} type="date" value={moveForm.planned_date} onChange={(event) => onMoveFormChange({ ...moveForm, planned_date: event.target.value })} />
+                  </FormField>
+                  <FormField id={`fitness-move-start-${workout.id}`} label="Start time" optional helperText="Leave blank to keep its current Planner time.">
+                    <input id={`fitness-move-start-${workout.id}`} className={inputClass} type="time" value={moveForm.start_time ?? ""} onChange={(event) => onMoveFormChange({ ...moveForm, start_time: event.target.value })} />
+                  </FormField>
+                  <FormField id={`fitness-move-end-${workout.id}`} label="End time" optional helperText="Leave blank to keep its current Planner time.">
+                    <input id={`fitness-move-end-${workout.id}`} className={inputClass} type="time" value={moveForm.end_time ?? ""} onChange={(event) => onMoveFormChange({ ...moveForm, end_time: event.target.value })} />
+                  </FormField>
+                  <div className="flex flex-wrap gap-2 sm:col-span-3">
+                    <button className={buttonClass}>Move workout</button>
+                    {onCancelMove ? <button type="button" className={secondaryButtonClass} onClick={onCancelMove}>Cancel</button> : null}
+                  </div>
+                </form>
+              ) : null}
             </article>
           ))}
         </div>

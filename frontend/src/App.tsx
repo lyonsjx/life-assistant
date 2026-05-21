@@ -36,8 +36,10 @@ import {
   logHabitCompletion,
   placeScheduleSlot,
   resolveCoreReviewItem,
+  rescheduleLiftingWorkout,
   searchGlobal,
   setupNextWeek,
+  skipLiftingWorkout,
   skipCoreAction,
   syncGoogleCalendar,
   syncGoogleTimeBlock,
@@ -152,6 +154,14 @@ const initialBlockEdit = {
 
 type SlotRecoveryContext = ScheduleSlotSearchRequest & {
   existingBlockId?: number | null;
+};
+
+type LiftingMoveFollowup = {
+  workoutId: number;
+  title: string;
+  baseDate: string;
+  start_time: string;
+  end_time: string;
 };
 
 function minutesFromTimeValue(value?: string | null) {
@@ -497,6 +507,7 @@ function AppContent() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [slotRecoveryContext, setSlotRecoveryContext] = useState<SlotRecoveryContext | null>(null);
+  const [liftingMoveFollowup, setLiftingMoveFollowup] = useState<LiftingMoveFollowup | null>(null);
 
   const todayKey = formatDateKey();
   const weekDays = useMemo(() => getWeekDays(), []);
@@ -1365,10 +1376,61 @@ function AppContent() {
     }
   }
 
+  function dateKeyOffset(baseDate: string, days: number) {
+    const next = new Date(`${baseDate}T00:00:00`);
+    next.setDate(next.getDate() + days);
+    return formatDateKey(next);
+  }
+
+  function dateKeyForWeekdayOnOrAfter(baseDate: string, weekday: number) {
+    const base = new Date(`${baseDate}T00:00:00`);
+    const delta = (weekday - base.getDay() + 7) % 7;
+    return dateKeyOffset(baseDate, delta);
+  }
+
+  async function moveSkippedLift(targetDate: string) {
+    if (!liftingMoveFollowup) return;
+    try {
+      await rescheduleLiftingWorkout(liftingMoveFollowup.workoutId, {
+        planned_date: targetDate,
+        start_time: liftingMoveFollowup.start_time,
+        end_time: liftingMoveFollowup.end_time,
+        notes_for_change: "Moved after marking Not today.",
+      });
+      setLiftingMoveFollowup(null);
+      await loadData();
+      showNotice("Workout moved.");
+    } catch (caught) {
+      setNotice(null);
+      setError(friendlyErrorMessage(caught, "Unable to move workout."));
+    }
+  }
+
+  async function pickSkippedLiftDate() {
+    if (!liftingMoveFollowup) return;
+    const pickedDate = window.prompt("Move workout to date (YYYY-MM-DD)", dateKeyOffset(liftingMoveFollowup.baseDate, 1));
+    if (pickedDate) {
+      await moveSkippedLift(pickedDate);
+    }
+  }
+
   async function handleBlockStatus(block: TimeBlock, nextStatus: string) {
     setError(null);
 
     try {
+      if (block.source_type === "LiftingWorkout" && block.source_id && nextStatus === "skipped") {
+        await skipLiftingWorkout(block.source_id);
+        await loadData();
+        setLiftingMoveFollowup({
+          workoutId: block.source_id,
+          title: block.title,
+          baseDate: block.date,
+          start_time: block.start_time,
+          end_time: block.end_time,
+        });
+        showNotice("Workout marked not today.");
+        return;
+      }
       const updated = await updateTimeBlock(block.id, { status: nextStatus });
       updateScheduleBlock(updated);
       setTodayDashboard((current) =>
@@ -1792,6 +1854,56 @@ function AppContent() {
 	                onCreateFlexibleRequest={slotRecoveryContext && isOverlapRecoveryMessage(error) ? handleCreateFlexibleRecoveryRequest : undefined}
 	              />
 	            ) : null}
+
+            {liftingMoveFollowup ? (
+              <section className="rounded-lg border border-cyan-200 bg-cyan-50 p-4 text-sm text-cyan-950 shadow-sm">
+                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                  <div>
+                    <p className="font-semibold">Move this lift instead?</p>
+                    <p className="mt-1 text-cyan-900">
+                      {liftingMoveFollowup.title} is marked not today. Move it to another day this week, or leave it skipped.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="inline-flex min-h-11 items-center rounded-md bg-cyan-800 px-3 py-2 font-semibold text-white hover:bg-cyan-900"
+                      onClick={() => void moveSkippedLift(dateKeyOffset(liftingMoveFollowup.baseDate, 1))}
+                    >
+                      Tomorrow
+                    </button>
+                    <button
+                      type="button"
+                      className="inline-flex min-h-11 items-center rounded-md border border-cyan-300 bg-white px-3 py-2 font-semibold text-cyan-900 hover:border-cyan-500"
+                      onClick={() => void moveSkippedLift(dateKeyForWeekdayOnOrAfter(liftingMoveFollowup.baseDate, 6))}
+                    >
+                      Sat
+                    </button>
+                    <button
+                      type="button"
+                      className="inline-flex min-h-11 items-center rounded-md border border-cyan-300 bg-white px-3 py-2 font-semibold text-cyan-900 hover:border-cyan-500"
+                      onClick={() => void moveSkippedLift(dateKeyForWeekdayOnOrAfter(liftingMoveFollowup.baseDate, 0))}
+                    >
+                      Sun
+                    </button>
+                    <button
+                      type="button"
+                      className="inline-flex min-h-11 items-center rounded-md border border-cyan-300 bg-white px-3 py-2 font-semibold text-cyan-900 hover:border-cyan-500"
+                      onClick={() => void pickSkippedLiftDate()}
+                    >
+                      Pick a date
+                    </button>
+                    <button
+                      type="button"
+                      className="inline-flex min-h-11 items-center rounded-md px-3 py-2 font-semibold text-cyan-900 underline decoration-cyan-300 underline-offset-4"
+                      onClick={() => setLiftingMoveFollowup(null)}
+                    >
+                      Just skip
+                    </button>
+                  </div>
+                </div>
+              </section>
+            ) : null}
 
 
             <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">

@@ -2810,6 +2810,18 @@ export type LiftingWorkout = {
 
 export type NewLiftingWorkout = Omit<LiftingWorkout, "id" | "created_at" | "updated_at" | "prescribed_weights" | "prescription_week" | "prescription_warnings">;
 export type LiftingWorkoutUpdate = Partial<NewLiftingWorkout>;
+export type LiftingWorkoutRescheduleRequest = {
+  planned_date: string;
+  start_time?: string | null;
+  end_time?: string | null;
+  notes_for_change?: string | null;
+};
+export type LiftingWorkoutFromTemplateRequest = {
+  workout_template_id: number;
+  planned_date: string;
+  start_time?: string | null;
+  end_time?: string | null;
+};
 
 export type LiftingSetLog = {
   id: number;
