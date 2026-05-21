@@ -50,6 +50,7 @@ class ParsedExerciseTemplate(BaseModel):
     default_reps: int | None = None
     default_weight: float | None = None
     default_weight_unit: str = "lb"
+    default_rest_seconds: int | None = None
     equipment_type: str | None = None
     notes: str | None = None
     sequence_order: int = 1
@@ -212,6 +213,7 @@ def import_parsed_plan(session: Session, parsed: ParsedWorkoutPlan, *, mode: Lit
                 "default_reps": parsed_exercise.default_reps,
                 "default_weight": parsed_exercise.default_weight,
                 "default_weight_unit": parsed_exercise.default_weight_unit,
+                "default_rest_seconds": parsed_exercise.default_rest_seconds,
                 "notes": parsed_exercise.notes,
                 "sequence_order": parsed_exercise.sequence_order,
             }
@@ -311,14 +313,16 @@ def parse_template_sheet(sheet: Any, header: tuple[int, dict[str, int]], warning
         if is_suspicious_weight(exercise_name, default_weight):
             warnings.append(f"{sheet.title}: {exercise_name} has a suspicious default weight of {default_weight:g} lb.")
         exercise_notes = join_notes(equipment, notes, carry_time=equipment == "Carry-time")
+        category = derive_exercise_category(exercise_name, equipment)
         exercises.append(
             ParsedExerciseTemplate(
                 exercise_name=exercise_name,
-                category=derive_exercise_category(exercise_name, equipment),
+                category=category,
                 default_sets=len(rows),
                 default_reps=default_reps,
                 default_weight=default_weight,
                 equipment_type=equipment,
+                default_rest_seconds=default_rest_seconds_for_exercise(exercise_name, category, equipment),
                 notes=exercise_notes,
                 sequence_order=index,
             )
@@ -543,11 +547,21 @@ def derive_exercise_category(name: str, equipment_type: str | None) -> str:
     lowered = name.lower()
     if equipment_type == "Carry-time" or "carry" in lowered:
         return "conditioning"
+    if any(term in lowered for term in ["pallof", "chop", "halo", "windmill", "anti-rotation", "core"]):
+        return "core"
     if any(term in lowered for term in ["squat", "deadlift", "bench", "press", "row", "pull-up", "pulldown"]):
         return "compound"
-    if any(term in lowered for term in ["pallof", "chop", "halo", "windmill", "anti-rotation"]):
-        return "core"
     return "accessory"
+
+
+def default_rest_seconds_for_exercise(name: str, category: str | None, equipment_type: str | None = None) -> int:
+    lowered = name.lower()
+    normalized_category = (category or "").lower()
+    if equipment_type == "Carry-time" or "conditioning" in normalized_category or "carry" in lowered:
+        return 60
+    if "compound" in normalized_category or any(term in lowered for term in ["squat", "deadlift", "bench press", "overhead press", "barbell press", "row", "pull-up", "pulldown"]):
+        return 180
+    return 90
 
 
 def template_description(name: str, day_name: str | None) -> str:

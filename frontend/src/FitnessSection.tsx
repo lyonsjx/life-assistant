@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { friendlyErrorMessage } from "./errorHandling";
 import type { ReactNode } from "react";
-import { Activity, AlertTriangle, CalendarPlus, CheckCircle2, RefreshCw, SkipForward } from "lucide-react";
+import { Activity, AlertTriangle, CalendarPlus, CheckCircle2, Loader2, RefreshCw, SkipForward } from "lucide-react";
 
 import {
   clearGarminSession,
@@ -25,6 +25,7 @@ import {
   getGarminSyncRuns,
   getGarminVo2Max,
   getLiftingLogs,
+  getLiftingTemplate,
   getLiftingTemplates,
   getLiftingWorkouts,
   getRunLogs,
@@ -37,6 +38,7 @@ import {
   skipLiftingWorkout,
   skipRunningWorkout,
   syncGarminAll,
+  updateLiftingExerciseTemplate,
   uploadWorkoutPlanImport,
 } from "./api";
 import { DataCardList, DataToolbar } from "./components/data";
@@ -54,9 +56,11 @@ import type {
   GarminSummary,
   GarminSyncRun,
   GarminVO2MaxMetric,
+  LiftingExerciseTemplate,
   LiftingSetLog,
   LiftingWorkout,
   LiftingWorkoutTemplate,
+  LiftingWorkoutTemplateDetail,
   NewLiftingSetLog,
   NewLiftingWorkout,
   NewRunLog,
@@ -186,6 +190,7 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
   const [runs, setRuns] = useState<RunningWorkout[]>([]);
   const [lifts, setLifts] = useState<LiftingWorkout[]>([]);
   const [templates, setTemplates] = useState<LiftingWorkoutTemplate[]>([]);
+  const [templateDetails, setTemplateDetails] = useState<Record<number, LiftingWorkoutTemplateDetail>>({});
   const [runLogs, setRunLogs] = useState<RunLog[]>([]);
   const [liftingLogs, setLiftingLogs] = useState<LiftingSetLog[]>([]);
   const [garminStatus, setGarminStatus] = useState<GarminStatus | null>(null);
@@ -209,6 +214,7 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
   const [planImportMode, setPlanImportMode] = useState<"merge" | "replace">("merge");
   const [planImportFile, setPlanImportFile] = useState<File | null>(null);
   const [planImportResult, setPlanImportResult] = useState<WorkoutPlanImportSummary | null>(null);
+  const [loadingTemplateId, setLoadingTemplateId] = useState<number | null>(null);
   const planImportInputRef = useRef<HTMLInputElement | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -236,6 +242,13 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
       setRuns(runData);
       setLifts(liftData);
       setTemplates(templateData);
+      setTemplateDetails((current) => {
+        const next: Record<number, LiftingWorkoutTemplateDetail> = {};
+        for (const template of templateData) {
+          if (current[template.id]) next[template.id] = current[template.id];
+        }
+        return next;
+      });
       setRunLogs(runLogData);
       setLiftingLogs(liftLogData);
 
@@ -370,6 +383,37 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
         planImportInputRef.current.value = "";
       }
     }, "Workout plan imported. Planner and lifting templates were refreshed.");
+  }
+
+  async function loadTemplateDetail(templateId: number) {
+    if (templateDetails[templateId]) return;
+    setLoadingTemplateId(templateId);
+    setError(null);
+    try {
+      const detail = await getLiftingTemplate(templateId);
+      setTemplateDetails((current) => ({ ...current, [templateId]: detail }));
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to load template exercises."));
+    } finally {
+      setLoadingTemplateId(null);
+    }
+  }
+
+  async function updateExerciseRest(exercise: LiftingExerciseTemplate, restSeconds: number | null) {
+    await runAction(async () => {
+      const updated = await updateLiftingExerciseTemplate(exercise.id, { default_rest_seconds: restSeconds });
+      setTemplateDetails((current) => {
+        const detail = current[exercise.workout_template_id];
+        if (!detail) return current;
+        return {
+          ...current,
+          [exercise.workout_template_id]: {
+            ...detail,
+            exercises: detail.exercises.map((item) => (item.id === updated.id ? updated : item)),
+          },
+        };
+      });
+    }, "Rest default saved.");
   }
 
   const mileagePercent = dashboard?.weekly_mileage_target ? Math.min(100, Math.round((dashboard.weekly_mileage_completed / dashboard.weekly_mileage_target) * 100)) : 0;
@@ -655,8 +699,23 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
           <div className="grid gap-3 md:grid-cols-2">
             {templates.map((template) => (
               <article key={template.id} className="rounded-lg border border-stone-200 bg-stone-50 p-4">
-                <p className="font-semibold text-slate-950">{template.name}</p>
-                <p className="mt-1 text-sm text-stone-600">{template.focus}</p>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="font-semibold text-slate-950">{template.name}</p>
+                    <p className="mt-1 text-sm text-stone-600">{template.focus}</p>
+                  </div>
+                  <button type="button" className={secondaryButtonClass} disabled={loadingTemplateId === template.id || isSaving} onClick={() => void loadTemplateDetail(template.id)}>
+                    {loadingTemplateId === template.id ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
+                    {templateDetails[template.id] ? "Rest defaults" : "Edit rest"}
+                  </button>
+                </div>
+                {templateDetails[template.id] ? (
+                  <div className="mt-4 grid gap-2">
+                    {templateDetails[template.id].exercises.map((exercise) => (
+                      <RestDefaultRow key={exercise.id} exercise={exercise} isSaving={isSaving} onChange={(seconds) => updateExerciseRest(exercise, seconds)} />
+                    ))}
+                  </div>
+                ) : null}
               </article>
             ))}
           </div>
@@ -924,6 +983,63 @@ function WorkoutPlanImportResult({ result }: { result: WorkoutPlanImportSummary 
           ))}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function restLabel(seconds: number | null | undefined) {
+  if (seconds === null || seconds === undefined) return "No timer";
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return remainder ? `${minutes}:${String(remainder).padStart(2, "0")}` : `${minutes}:00`;
+}
+
+function RestDefaultRow({ exercise, isSaving, onChange }: { exercise: LiftingExerciseTemplate; isSaving: boolean; onChange: (seconds: number | null) => Promise<unknown> }) {
+  const fieldId = `fitness-rest-default-${exercise.id}`;
+  const customValue = exercise.default_rest_seconds && ![60, 90, 120, 180, 300].includes(exercise.default_rest_seconds) ? String(exercise.default_rest_seconds) : "";
+  return (
+    <div className="grid gap-2 rounded-lg border border-stone-200 bg-white p-3">
+      <div>
+        <p className="font-semibold text-slate-950">{exercise.exercise_name}</p>
+        <p className="mt-1 text-xs text-stone-500">{exercise.category} · current rest {restLabel(exercise.default_rest_seconds)}</p>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-[1fr_7rem]">
+        <FormField id={fieldId} label={`Rest timer for ${exercise.exercise_name}`} helperText="Used by the workout logger after you tap Done on a set.">
+          <select
+            id={fieldId}
+            className={inputClass}
+            value={customValue ? "custom" : exercise.default_rest_seconds ?? ""}
+            disabled={isSaving}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (value === "") void onChange(null);
+              else if (value !== "custom") void onChange(Number(value));
+            }}
+          >
+            <option value="">No timer</option>
+            <option value="60">1:00</option>
+            <option value="90">1:30</option>
+            <option value="120">2:00</option>
+            <option value="180">3:00</option>
+            <option value="300">5:00</option>
+            <option value="custom">Custom</option>
+          </select>
+        </FormField>
+        <FormField id={`${fieldId}-custom`} label="Custom seconds" optional helperText="Only needed for unusual rest periods.">
+          <input
+            id={`${fieldId}-custom`}
+            className={inputClass}
+            type="number"
+            min="0"
+            max="1800"
+            step="15"
+            disabled={isSaving}
+            value={customValue}
+            onChange={(event) => void onChange(event.target.value ? Number(event.target.value) : null)}
+            placeholder="180"
+          />
+        </FormField>
+      </div>
     </div>
   );
 }

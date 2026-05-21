@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, ChevronLeft, ChevronRight, Loader2, MoreVertical, Plus, XCircle } from "lucide-react";
 
 import {
   completeLiftingWorkout,
   createLiftingLog,
   deleteLiftingLog,
+  getFitnessSettings,
   getLiftingLogs,
   getLiftingTemplate,
   getLiftingWorkout,
@@ -14,7 +15,7 @@ import {
 } from "./api";
 import { friendlyErrorMessage } from "./errorHandling";
 import { EmptyState, ErrorState, LoadingState, StatusBadge } from "./components/ui";
-import type { LiftingExerciseTemplate, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplateDetail, NewLiftingSetLog } from "./types";
+import type { FitnessSettings, LiftingExerciseTemplate, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplateDetail, NewLiftingSetLog } from "./types";
 
 type SetInput = {
   reps: string;
@@ -22,6 +23,14 @@ type SetInput = {
   perceivedEffort: string;
   logId: number | null;
 };
+
+type RestTimerState = {
+  exerciseName: string;
+  durationSeconds: number;
+  remainingSeconds: number;
+  paused: boolean;
+  finishedAt: number | null;
+} | null;
 
 type Props = {
   workoutId: number | null;
@@ -33,6 +42,41 @@ const inputClass =
   "min-h-12 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-base font-semibold text-slate-950 outline-none transition focus:border-cyan-800 focus:ring-2 focus:ring-cyan-100";
 const buttonClass =
   "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60";
+const restOptions = [90, 120, 180, 300];
+
+function makeBeepDataUrl() {
+  const sampleRate = 8000;
+  const seconds = 0.18;
+  const sampleCount = Math.floor(sampleRate * seconds);
+  const headerSize = 44;
+  const buffer = new ArrayBuffer(headerSize + sampleCount * 2);
+  const view = new DataView(buffer);
+  const writeString = (offset: number, value: string) => {
+    for (let index = 0; index < value.length; index += 1) view.setUint8(offset + index, value.charCodeAt(index));
+  };
+  writeString(0, "RIFF");
+  view.setUint32(4, 36 + sampleCount * 2, true);
+  writeString(8, "WAVE");
+  writeString(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeString(36, "data");
+  view.setUint32(40, sampleCount * 2, true);
+  for (let index = 0; index < sampleCount; index += 1) {
+    const envelope = 1 - index / sampleCount;
+    const sample = Math.sin((2 * Math.PI * 880 * index) / sampleRate) * envelope;
+    view.setInt16(headerSize + index * 2, sample * 0x7fff, true);
+  }
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return `data:audio/wav;base64,${btoa(binary)}`;
+}
 
 function formatDate(value?: string | null) {
   if (!value) return "No date";
@@ -64,6 +108,22 @@ function prescription(exercise: LiftingExerciseTemplate) {
   const reps = exercise.default_reps ? String(exercise.default_reps) : "?";
   const weight = exercise.default_weight !== null && exercise.default_weight !== undefined ? ` @ ${formatNumber(exercise.default_weight)} ${exercise.default_weight_unit || "lb"}` : "";
   return `${sets} x ${reps}${weight}`;
+}
+
+function formatRestTime(seconds: number) {
+  const safeSeconds = Math.max(0, Math.round(seconds));
+  const minutes = Math.floor(safeSeconds / 60);
+  const remainder = safeSeconds % 60;
+  return `${minutes}:${String(remainder).padStart(2, "0")}`;
+}
+
+function defaultRestForExercise(exercise: LiftingExerciseTemplate) {
+  if (exercise.default_rest_seconds !== null && exercise.default_rest_seconds !== undefined) return exercise.default_rest_seconds;
+  const category = exercise.category.toLowerCase();
+  const name = exercise.exercise_name.toLowerCase();
+  if (category.includes("conditioning") || name.includes("carry")) return 60;
+  if (category.includes("compound") || ["squat", "deadlift", "bench", "press", "row", "pull-up", "pulldown"].some((term) => name.includes(term))) return 180;
+  return 90;
 }
 
 function logSummary(logs: LiftingSetLog[]) {
@@ -100,17 +160,22 @@ function currentWorkoutLogs(workoutId: number | null, logs: LiftingSetLog[]) {
 export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackToFitness }: Props) {
   const [workout, setWorkout] = useState<LiftingWorkout | null>(null);
   const [templateDetail, setTemplateDetail] = useState<LiftingWorkoutTemplateDetail | null>(null);
+  const [fitnessSettings, setFitnessSettings] = useState<FitnessSettings | null>(null);
   const [allWorkouts, setAllWorkouts] = useState<LiftingWorkout[]>([]);
   const [logs, setLogs] = useState<LiftingSetLog[]>([]);
   const [setInputs, setSetInputs] = useState<Record<string, SetInput>>({});
   const [extraSets, setExtraSets] = useState<Record<number, number>>({});
+  const [restOverrides, setRestOverrides] = useState<Record<string, number>>({});
+  const [openRestPicker, setOpenRestPicker] = useState<string | null>(null);
   const [expandedRpe, setExpandedRpe] = useState<Record<string, boolean>>({});
+  const [restTimer, setRestTimer] = useState<RestTimerState>(null);
   const [currentExerciseIndex, setCurrentExerciseIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [savingSetKey, setSavingSetKey] = useState<string | null>(null);
   const [isFinishing, setIsFinishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const restFinishCueRef = useRef<number | null>(null);
 
   const exercises = templateDetail?.exercises ?? [];
   const activeExercise = exercises[currentExerciseIndex] ?? null;
@@ -129,6 +194,7 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
     if (!workoutId) {
       setWorkout(null);
       setTemplateDetail(null);
+      setFitnessSettings(null);
       setAllWorkouts([]);
       setLogs([]);
       setIsLoading(false);
@@ -139,15 +205,17 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
     setError(null);
     try {
       const loadedWorkout = await getLiftingWorkout(workoutId);
-      const [loadedLogs, loadedWorkouts, loadedTemplate] = await Promise.all([
+      const [loadedLogs, loadedWorkouts, loadedTemplate, loadedSettings] = await Promise.all([
         getLiftingLogs(),
         getLiftingWorkouts(),
         loadedWorkout.workout_template_id ? getLiftingTemplate(loadedWorkout.workout_template_id) : Promise.resolve(null),
+        getFitnessSettings().catch(() => null),
       ]);
       setWorkout(loadedWorkout);
       setLogs(loadedLogs);
       setAllWorkouts(loadedWorkouts);
       setTemplateDetail(loadedTemplate);
+      setFitnessSettings(loadedSettings);
       setCurrentExerciseIndex(0);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to load this workout."));
@@ -159,6 +227,43 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
   useEffect(() => {
     void loadWorkoutLogger();
   }, [workoutId]);
+
+  useEffect(() => {
+    function handleVisibilityChange() {
+      setRestTimer((current) => {
+        if (!current || current.remainingSeconds <= 0) return current;
+        return { ...current, paused: document.hidden };
+      });
+    }
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, []);
+
+  useEffect(() => {
+    if (!restTimer || restTimer.paused || restTimer.remainingSeconds <= 0) return;
+    const timerId = window.setInterval(() => {
+      setRestTimer((current) => {
+        if (!current || current.paused) return current;
+        const nextRemaining = Math.max(0, current.remainingSeconds - 1);
+        return { ...current, remainingSeconds: nextRemaining, finishedAt: nextRemaining === 0 ? Date.now() : null };
+      });
+    }, 1000);
+    return () => window.clearInterval(timerId);
+  }, [restTimer?.paused, restTimer?.remainingSeconds]);
+
+  useEffect(() => {
+    if (!restTimer || restTimer.remainingSeconds !== 0 || !restTimer.finishedAt || restFinishCueRef.current === restTimer.finishedAt) return;
+    restFinishCueRef.current = restTimer.finishedAt;
+    navigator.vibrate?.(200);
+    if (fitnessSettings?.rest_timer_audio_enabled ?? true) {
+      const audio = new Audio(makeBeepDataUrl());
+      audio.play().catch(() => undefined);
+    }
+    const timeoutId = window.setTimeout(() => {
+      setRestTimer((current) => (current?.finishedAt === restTimer.finishedAt ? null : current));
+    }, 5000);
+    return () => window.clearTimeout(timeoutId);
+  }, [restTimer?.finishedAt, restTimer?.remainingSeconds, fitnessSettings?.rest_timer_audio_enabled]);
 
   useEffect(() => {
     if (!templateDetail || !workoutId) return;
@@ -205,6 +310,42 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
         logId: null,
       },
     }));
+  }
+
+  function restSecondsForSet(exercise: LiftingExerciseTemplate, key: string) {
+    return restOverrides[key] ?? defaultRestForExercise(exercise);
+  }
+
+  function setRestOverride(key: string, seconds: number) {
+    setRestOverrides((current) => ({ ...current, [key]: seconds }));
+    setOpenRestPicker(null);
+  }
+
+  function startRestTimer(exercise: LiftingExerciseTemplate, key: string) {
+    if (!(fitnessSettings?.rest_timer_enabled ?? true)) return;
+    const duration = restSecondsForSet(exercise, key);
+    if (!duration || duration <= 0) return;
+    restFinishCueRef.current = null;
+    setRestTimer({
+      exerciseName: exercise.exercise_name,
+      durationSeconds: duration,
+      remainingSeconds: duration,
+      paused: document.hidden,
+      finishedAt: null,
+    });
+  }
+
+  function addRestSeconds(seconds: number) {
+    setRestTimer((current) =>
+      current
+        ? {
+            ...current,
+            remainingSeconds: current.remainingSeconds + seconds,
+            durationSeconds: current.durationSeconds + seconds,
+            finishedAt: null,
+          }
+        : current,
+    );
   }
 
   function isSetDirty(row: SetInput | undefined, log: LiftingSetLog | undefined) {
@@ -258,12 +399,14 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
         const updated = await updateLiftingLog(existing.id, payloadForSet(exercise, setNumber, row));
         setLogs((current) => current.map((log) => (log.id === updated.id ? updated : log)));
         setNotice(`Set ${setNumber} updated.`);
+        startRestTimer(exercise, key);
         return;
       }
       const created = await createLiftingLog(payloadForSet(exercise, setNumber, row));
       setLogs((current) => [created, ...current]);
       setSetInputs((current) => ({ ...current, [key]: { ...row, logId: created.id } }));
       setNotice(`Set ${setNumber} logged.`);
+      startRestTimer(exercise, key);
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to save this set."));
     } finally {
@@ -398,6 +541,13 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
       {error ? (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-900">{error}</div>
       ) : null}
+      {restTimer && (fitnessSettings?.rest_timer_enabled ?? true) ? (
+        <RestTimerBanner
+          timer={restTimer}
+          onAddThirty={() => addRestSeconds(30)}
+          onSkip={() => setRestTimer(null)}
+        />
+      ) : null}
 
       {exercises.length ? (
         <nav className="overflow-x-auto rounded-xl border border-stone-200 bg-white p-2 shadow-sm" aria-label="Workout exercise progress">
@@ -440,10 +590,20 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
               const existing = logsByKey.get(key);
               const done = Boolean(existing);
               const dirty = isSetDirty(row, existing);
+              const restSeconds = restSecondsForSet(activeExercise, key);
               return (
                 <section key={key} className={`rounded-xl border p-3 ${done ? "border-emerald-200 bg-emerald-50/70" : "border-stone-200 bg-stone-50"}`}>
                   <div className="grid grid-cols-[4rem_1fr_1fr] gap-2">
-                    <div className="flex min-h-12 items-center text-sm font-bold text-slate-800">Set {setNumber}</div>
+                    <div className="flex min-h-12 flex-col justify-center gap-1 text-sm font-bold text-slate-800">
+                      Set {setNumber}
+                      <button
+                        type="button"
+                        className="w-fit rounded-full border border-stone-300 bg-white px-2 py-1 text-[11px] font-semibold text-cyan-800"
+                        onClick={() => setOpenRestPicker((current) => (current === key ? null : key))}
+                      >
+                        Rest: {formatRestTime(restSeconds)}
+                      </button>
+                    </div>
                     <label className="grid gap-1 text-xs font-semibold uppercase tracking-wide text-stone-500">
                       Reps
                       <input
@@ -471,6 +631,31 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
                       />
                     </label>
                   </div>
+                  {openRestPicker === key ? (
+                    <div className="mt-3 flex flex-wrap gap-2 rounded-lg border border-stone-200 bg-white p-2" aria-label={`Rest timer picker for set ${setNumber}`}>
+                      {restOptions.map((seconds) => (
+                        <button
+                          key={seconds}
+                          type="button"
+                          className={`min-h-11 rounded-lg px-3 py-2 text-sm font-semibold ${restSeconds === seconds ? "bg-cyan-800 text-white" : "border border-stone-300 bg-white text-slate-700"}`}
+                          onClick={() => setRestOverride(key, seconds)}
+                        >
+                          {formatRestTime(seconds)}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className="min-h-11 rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700"
+                        onClick={() => {
+                          const raw = window.prompt("Rest seconds for this set", String(restSeconds));
+                          const parsed = raw === null ? null : Number(raw);
+                          if (parsed !== null && Number.isFinite(parsed) && parsed >= 0) setRestOverride(key, Math.round(parsed));
+                        }}
+                      >
+                        Custom
+                      </button>
+                    </div>
+                  ) : null}
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button
                       type="button"
@@ -548,5 +733,35 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
         </div>
       ) : null}
     </section>
+  );
+}
+
+function RestTimerBanner({ timer, onAddThirty, onSkip }: { timer: NonNullable<RestTimerState>; onAddThirty: () => void; onSkip: () => void }) {
+  const isFinished = timer.remainingSeconds <= 0;
+  return (
+    <div
+      className={`fixed inset-x-3 bottom-36 z-30 rounded-2xl border p-3 shadow-xl md:bottom-6 md:left-auto md:right-6 md:w-96 ${
+        isFinished ? "border-emerald-200 bg-emerald-50 text-emerald-950" : "border-cyan-200 bg-white text-slate-950"
+      }`}
+      role="timer"
+      aria-live={isFinished ? "assertive" : "polite"}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">{isFinished ? "Rest done" : timer.paused ? "Rest paused" : "Rest timer"}</p>
+          <p className="mt-1 truncate text-lg font-bold">
+            {isFinished ? "Next set is ready." : `${formatRestTime(timer.remainingSeconds)} · ${timer.exerciseName}`}
+          </p>
+        </div>
+        <div className="flex shrink-0 gap-2">
+          <button type="button" className="min-h-11 rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={onAddThirty}>
+            Add 30s
+          </button>
+          <button type="button" className="min-h-11 rounded-lg bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" onClick={onSkip}>
+            Skip
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

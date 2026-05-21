@@ -15,6 +15,16 @@ DEFAULT_TEMPLATES = {
 }
 
 
+def default_rest_seconds_for_seed_exercise(name: str, category: str) -> int:
+    lowered = name.lower()
+    normalized_category = category.lower()
+    if "carry" in lowered or normalized_category == "conditioning":
+        return 60
+    if normalized_category in {"squat", "hinge", "push", "pull", "compound"} or any(term in lowered for term in ["squat", "deadlift", "bench", "press", "row", "pull-up", "pulldown"]):
+        return 180
+    return 90
+
+
 def seed_default_fitness_data(session: Session) -> None:
     if session.exec(select(FitnessSettings)).first() is None:
         session.add(FitnessSettings())
@@ -37,6 +47,7 @@ def seed_default_fitness_data(session: Session) -> None:
                         default_sets=3,
                         default_reps=8,
                         default_weight_unit="lb",
+                        default_rest_seconds=default_rest_seconds_for_seed_exercise(exercise, category),
                         sequence_order=index,
                     )
                 )

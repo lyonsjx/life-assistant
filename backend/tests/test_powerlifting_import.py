@@ -71,6 +71,8 @@ def test_lower_a_template_has_expected_exercise_count() -> None:
 
     assert len(lower_a.exercises) == 6
     assert [exercise.exercise_name for exercise in lower_a.exercises[:3]] == ["Back Squat", "RDL", "Reverse Lunge"]
+    assert next(exercise for exercise in lower_a.exercises if exercise.exercise_name == "Back Squat").default_rest_seconds == 180
+    assert next(exercise for exercise in lower_a.exercises if exercise.exercise_name == "RDL").default_rest_seconds == 90
 
 
 def test_known_historical_workout_has_expected_set_logs() -> None:
@@ -79,6 +81,13 @@ def test_known_historical_workout_has_expected_set_logs() -> None:
         import_parsed_plan(session, parsed)
         template = session.exec(select(LiftingWorkoutTemplate).where(LiftingWorkoutTemplate.name.contains("Lower A"))).first()
         assert template is not None
+        squat = session.exec(
+            select(LiftingExerciseTemplate).where(
+                LiftingExerciseTemplate.workout_template_id == template.id,
+                LiftingExerciseTemplate.exercise_name == "Back Squat",
+            )
+        ).one()
+        assert squat.default_rest_seconds == 180
         workout = session.exec(
             select(LiftingWorkout).where(
                 LiftingWorkout.planned_date == date(2025, 12, 29),
