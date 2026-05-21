@@ -87,6 +87,8 @@ def mark_meal_entry_made(session: Session, entry_id: int, feedback_payload: Reci
     entry = session.get(MealPlanEntry, entry_id)
     if entry is None:
         raise ValueError("Meal plan entry not found.")
+    if entry.recipe_id is None:
+        raise ValueError("Meal plan entry has no recipe.")
     recipe = session.get(Recipe, entry.recipe_id)
     if recipe is None:
         raise ValueError("Recipe not found.")

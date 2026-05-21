@@ -116,6 +116,8 @@ def default_meal_time(meal_slot: str) -> tuple[time, time]:
 
 
 def create_meal_entry_block(session: Session, entry: MealPlanEntry) -> TimeBlock:
+    if entry.recipe_id is None:
+        raise ValueError("Meal plan entry has no recipe to schedule.")
     recipe = session.get(Recipe, entry.recipe_id)
     recipe_title = recipe.title if recipe is not None else "Planned meal"
     start, end = default_meal_time(entry.meal_slot)
@@ -145,7 +147,7 @@ def create_meal_entry_block(session: Session, entry: MealPlanEntry) -> TimeBlock
 
 def create_meal_entry_blocks_for_plan(session: Session, meal_plan_id: int) -> list[TimeBlock]:
     entries = list(session.exec(select(MealPlanEntry).where(MealPlanEntry.meal_plan_id == meal_plan_id).order_by(MealPlanEntry.date, MealPlanEntry.meal_slot)).all())
-    return [create_meal_entry_block(session, entry) for entry in entries if entry.id is not None]
+    return [create_meal_entry_block(session, entry) for entry in entries if entry.id is not None and entry.recipe_id is not None]
 
 
 def complete_meal_entry_block(session: Session, entry: MealPlanEntry) -> TimeBlock | None:

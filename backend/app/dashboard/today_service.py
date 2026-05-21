@@ -117,7 +117,7 @@ def get_today_dashboard(session: Session, target_date: date) -> TodayDashboardSu
         {
             "id": entry.id,
             "meal_slot": entry.meal_slot,
-            "recipe": recipe_by_id.get(entry.recipe_id, "Recipe"),
+            "recipe": recipe_by_id.get(entry.recipe_id, entry.notes or "No matching recipe"),
             "status": entry.status,
             "servings_planned": entry.servings_planned,
         }

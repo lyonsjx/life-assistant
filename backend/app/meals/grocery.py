@@ -60,6 +60,8 @@ def generate_grocery_list_from_meal_plan(
     aggregates: dict[tuple[str, str | None], dict] = {}
     entries = session.exec(select(MealPlanEntry).where(MealPlanEntry.meal_plan_id == meal_plan_id)).all()
     for entry in entries:
+        if entry.recipe_id is None:
+            continue
         recipe = session.get(Recipe, entry.recipe_id)
         if recipe is None:
             continue

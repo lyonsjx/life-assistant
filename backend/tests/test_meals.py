@@ -19,10 +19,11 @@ from app.meals.robots_checker import RobotsResult, block_private_target, normali
 from app.meals.recipe_discovery import is_obvious_non_recipe_url, sitemap_is_likely_recipe_catalog
 from app.meals.recipe_dedupe import find_likely_duplicate_recipe, normalize_title, record_possible_duplicate_recipe
 from app.meals.importer import create_recipe_from_parsed, fetch_url
+from app.meals.meal_planning import generate_simple_meal_plan
 from app.meals.sitemap_parser import parse_sitemap_xml
 from app.meals.seed import seed_default_meals_data
 from app.meals.normalization import format_grocery_quantity, parse_ingredient_line, round_grocery_quantity
-from app.models import Recipe, RecipeImportRun, RecipePossibleDuplicate
+from app.models import MealPlan, MealPlanEntry, MealPlanGenerateRequest, Recipe, RecipeImportRun, RecipePossibleDuplicate, ReviewItem
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -63,8 +64,26 @@ def db_session() -> Generator[Session, None, None]:
         yield session
 
 
-def add_test_recipe(session: Session, title: str, *, source_url: str | None = None, source_domain: str | None = None) -> Recipe:
-    recipe = Recipe(title=title, servings=4, source_type="manual", source_url=source_url, canonical_url=source_url, source_domain=source_domain, active=True)
+def add_test_recipe(
+    session: Session,
+    title: str,
+    *,
+    source_url: str | None = None,
+    source_domain: str | None = None,
+    meal_type: str = "dinner",
+    favorite: bool = False,
+) -> Recipe:
+    recipe = Recipe(
+        title=title,
+        servings=4,
+        source_type="manual",
+        source_url=source_url,
+        canonical_url=source_url,
+        source_domain=source_domain,
+        meal_type=meal_type,
+        favorite=favorite,
+        active=True,
+    )
     session.add(recipe)
     session.commit()
     session.refresh(recipe)
@@ -630,6 +649,84 @@ def test_generate_meal_plan_from_favorite_recipes(client: TestClient) -> None:
     assert len(detail.json()["entries"]) == 3
 
 
+def test_meal_plan_slot_gap_creates_placeholder_and_review_item(db_session: Session) -> None:
+    add_test_recipe(db_session, "Reliable Dinner", meal_type="dinner")
+
+    plan = generate_simple_meal_plan(
+        db_session,
+        MealPlanGenerateRequest(
+            week_start_date=date(2026, 5, 18),
+            breakfasts=1,
+            lunches=0,
+            dinners=0,
+            snacks=0,
+        ),
+    )
+    entries = list(db_session.exec(select(MealPlanEntry).where(MealPlanEntry.meal_plan_id == plan.id)).all())
+    review = db_session.exec(select(ReviewItem).where(ReviewItem.source_object_type == "meal_plan_gap")).first()
+
+    assert len(entries) == 1
+    assert entries[0].recipe_id is None
+    assert entries[0].meal_slot == "breakfast"
+    assert entries[0].status == "needs_recipe"
+    assert "No matching recipes" in (entries[0].notes or "")
+    assert review is not None
+    assert "Need more breakfast recipes" in review.title
+
+
+def test_meal_plan_variety_penalizes_recently_planned_recipe(db_session: Session) -> None:
+    week_start = date(2026, 5, 18)
+    recent = add_test_recipe(db_session, "Favorite Recent Dinner", meal_type="dinner", favorite=True)
+    add_test_recipe(db_session, "Dinner Alpha", meal_type="dinner")
+    add_test_recipe(db_session, "Dinner Beta", meal_type="dinner")
+    add_test_recipe(db_session, "Dinner Gamma", meal_type="dinner")
+    old_plan = MealPlan(week_start_date=week_start - timedelta(days=7), name="Last week")
+    db_session.add(old_plan)
+    db_session.flush()
+    db_session.add(
+        MealPlanEntry(
+            meal_plan_id=old_plan.id,
+            recipe_id=recent.id,
+            date=week_start - timedelta(days=7),
+            meal_slot="dinner",
+        )
+    )
+    db_session.commit()
+
+    plan = generate_simple_meal_plan(
+        db_session,
+        MealPlanGenerateRequest(
+            week_start_date=week_start,
+            breakfasts=0,
+            lunches=0,
+            dinners=3,
+            snacks=0,
+        ),
+    )
+    recipe_ids = {entry.recipe_id for entry in db_session.exec(select(MealPlanEntry).where(MealPlanEntry.meal_plan_id == plan.id)).all()}
+
+    assert recent.id not in recipe_ids
+
+
+def test_meal_plan_forced_repeat_records_warning(db_session: Session) -> None:
+    recipe = add_test_recipe(db_session, "Only Dinner", meal_type="dinner")
+
+    plan = generate_simple_meal_plan(
+        db_session,
+        MealPlanGenerateRequest(
+            week_start_date=date(2026, 5, 18),
+            breakfasts=0,
+            lunches=0,
+            dinners=3,
+            snacks=0,
+        ),
+    )
+    entries = list(db_session.exec(select(MealPlanEntry).where(MealPlanEntry.meal_plan_id == plan.id)).all())
+
+    assert [entry.recipe_id for entry in entries] == [recipe.id, recipe.id, recipe.id]
+    assert "Repeated 'Only Dinner' because only 1 dinner recipes are available." in (plan.notes or "")
+
+
 def create_recipe_with_ingredient(client: TestClient, title: str, ingredient: dict) -> int:
     recipe = client.post("/meals/recipes", json={"title": title, "servings": 1, "favorite": True}).json()
     client.post(f"/meals/recipes/{recipe['id']}/ingredients", json={"recipe_id": recipe["id"], **ingredient})
@@ -1067,9 +1164,12 @@ def test_nutrition_weekly_autopilot_creates_full_chain(client: TestClient) -> No
 
     assert len(plan_detail["entries"]) >= 5
     assert len(grocery_detail["items"]) > 0
-    assert len(meal_blocks) == len(plan_detail["entries"])
+    recipe_entries = [entry for entry in plan_detail["entries"] if entry["recipe_id"] is not None]
+    assert len(meal_blocks) == len(recipe_entries)
     assert all(block["category"] == "meals" for block in meal_blocks)
-    assert all(block["start_time"] == "18:30:00" and block["end_time"] == "19:30:00" for block in meal_blocks)
+    assert any(block["start_time"] == "07:00:00" and block["end_time"] == "07:30:00" for block in meal_blocks)
+    assert any(block["start_time"] == "12:00:00" and block["end_time"] == "12:30:00" for block in meal_blocks)
+    assert any(block["start_time"] == "18:30:00" and block["end_time"] == "19:30:00" for block in meal_blocks)
     assert any(block["source_type"] == "ShoppingTrip" for block in planner_blocks)
     assert any(block["source_type"] == "MealPrepSession" for block in planner_blocks)
 
@@ -1116,7 +1216,7 @@ def test_nutrition_weekly_autopilot_rerun_reuses_existing_chain(client: TestClie
     assert payload["meal_prep_session"]["id"] == first["meal_prep_session"]["id"]
     assert payload["setup_status"] == "already_setup"
     assert any("already had a meal plan" in warning for warning in payload["warnings"])
-    assert len(plan_detail["entries"]) == 5
+    assert len(plan_detail["entries"]) == 19
 
 
 def test_nutrition_weekly_autopilot_high_protein_focus_weights_selection(client: TestClient) -> None:
@@ -1124,7 +1224,7 @@ def test_nutrition_weekly_autopilot_high_protein_focus_weights_selection(client:
 
     payload = client.post(
         "/meals/autopilot/setup-week",
-        json={"week_start_date": start.isoformat(), "dietary_focus": "high_protein"},
+        json={"week_start_date": start.isoformat(), "dietary_focus": "high_protein", "include_breakfasts": False, "include_lunches": False},
     ).json()
     plan_detail = client.get(f"/meals/plans/{payload['meal_plan']['id']}").json()
     recipes = {recipe["id"]: recipe for recipe in client.get("/meals/recipes").json()}
@@ -1142,7 +1242,7 @@ def test_nutrition_weekly_autopilot_insufficient_recipes_warns(client: TestClien
     )
 
     assert response.status_code == 200
-    assert any("matching recipes are available" in warning for warning in response.json()["warnings"])
+    assert any("Need more" in warning and "available" in warning for warning in response.json()["warnings"])
 
 
 def test_meals_dashboard_returns_active_week_data(client: TestClient) -> None:

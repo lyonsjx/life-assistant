@@ -1,16 +1,84 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 
 from sqlmodel import Session, select
 
 from ..core.audit_log import record_audit_log
 from ..core.review_queue import create_review_item
-from ..models import MealPlan, MealPlanEntry, MealPlanGenerateRequest, Recipe, RecipeTag, RecipeTagLink, utc_now
+from ..models import MealPlan, MealPlanEntry, MealPlanGenerateRequest, Recipe, RecipeTag, RecipeTagLink, ReviewItem, utc_now
 from .recipe_recommendations import score_recipe
 
 
 MEAL_SLOT_ORDER = ["breakfast", "lunch", "dinner", "snack"]
+MEAL_SLOT_TARGETS = {"breakfast": 7, "lunch": 7, "dinner": 7, "snack": 7}
+RECENT_PLAN_PENALTY = 50
+
+
+def append_plan_warning(meal_plan: MealPlan, warning: str) -> None:
+    existing = meal_plan.notes or ""
+    if warning in existing:
+        return
+    meal_plan.notes = f"{existing}\n{warning}".strip()
+
+
+def recently_planned_recipe_ids(session: Session, week_start: date, *, lookback_days: int = 14) -> set[int]:
+    start = week_start - timedelta(days=lookback_days)
+    entries = session.exec(
+        select(MealPlanEntry)
+        .where(
+            MealPlanEntry.date >= start,
+            MealPlanEntry.date < week_start,
+            MealPlanEntry.recipe_id.is_not(None),
+        )
+    ).all()
+    return {entry.recipe_id for entry in entries if entry.recipe_id is not None}
+
+
+def slot_recipe_count(recipes: list[Recipe], slot: str) -> int:
+    return len({recipe.id for recipe in recipes if recipe.meal_type == slot and recipe.id is not None})
+
+
+def create_meal_slot_gap_review_item(session: Session, meal_plan: MealPlan, slot: str, available_count: int) -> None:
+    title = f"Need more {slot} recipes — only {available_count} available"
+    existing = session.exec(
+        select(ReviewItem).where(
+            ReviewItem.source_module == "meals",
+            ReviewItem.source_object_type == "meal_plan_gap",
+            ReviewItem.source_object_id == meal_plan.id,
+            ReviewItem.title == title,
+            ReviewItem.status == "open",
+        )
+    ).first()
+    if existing is not None:
+        return
+    create_review_item(
+        session,
+        source_module="meals",
+        source_object_type="meal_plan_gap",
+        source_object_id=meal_plan.id,
+        title=title,
+        description=f"Import more {slot} recipes so autopilot can fill this slot without pulling from the wrong meal type.",
+        severity="warning",
+        action_url="/meals/recipes",
+    )
+
+
+def create_gap_entry(session: Session, meal_plan: MealPlan, slot: str, target_date: date, available_count: int) -> None:
+    note = f"No matching recipes for this slot — import more {slot} recipes."
+    session.add(
+        MealPlanEntry(
+            meal_plan_id=meal_plan.id,
+            recipe_id=None,
+            date=target_date,
+            meal_slot=slot,
+            servings_planned=1,
+            status="needs_recipe",
+            notes=note,
+        )
+    )
+    append_plan_warning(meal_plan, note)
+    create_meal_slot_gap_review_item(session, meal_plan, slot, available_count)
 
 
 def generate_simple_meal_plan(session: Session, request: MealPlanGenerateRequest) -> MealPlan:
@@ -57,14 +125,34 @@ def generate_simple_meal_plan(session: Session, request: MealPlanGenerateRequest
             action_url="/meals",
         )
     used_ids: set[int] = set()
+    recent_ids = recently_planned_recipe_ids(session, request.week_start_date)
     recipe_cursor = 0
-    day_cursor = 0
+    warnings: list[str] = []
     for slot in MEAL_SLOT_ORDER:
-        for _ in range(counts[slot]):
-            recipe = pick_recipe(recipes, slot, used_ids if request.avoid_repeated_recipes else set(), recipe_cursor)
-            if recipe is None:
-                recipe = recipes[recipe_cursor % len(recipes)]
+        available_count = slot_recipe_count(recipes, slot)
+        if counts[slot] and available_count == 0:
+            create_meal_slot_gap_review_item(session, meal_plan, slot, available_count)
+        if available_count and counts[slot] > available_count:
+            warning = f"Repeated {slot} recipes because only {available_count} {slot} recipes are available."
+            warnings.append(warning)
+            append_plan_warning(meal_plan, warning)
+        for offset in range(counts[slot]):
+            target_date = request.week_start_date + timedelta(days=offset % 7)
+            recipe = pick_recipe(
+                recipes,
+                slot,
+                used_ids if request.avoid_repeated_recipes else set(),
+                recipe_cursor,
+                recent_recipe_ids=recent_ids,
+            )
             recipe_cursor += 1
+            if recipe is None:
+                create_gap_entry(session, meal_plan, slot, target_date, available_count)
+                continue
+            if request.avoid_repeated_recipes and recipe.id in used_ids:
+                warning = f"Repeated '{recipe.title}' because only {available_count} {slot} recipes are available."
+                warnings.append(warning)
+                append_plan_warning(meal_plan, warning)
             if recipe.id is not None:
                 used_ids.add(recipe.id)
                 recipe.times_planned += 1
@@ -76,13 +164,12 @@ def generate_simple_meal_plan(session: Session, request: MealPlanGenerateRequest
                 MealPlanEntry(
                     meal_plan_id=meal_plan.id,
                     recipe_id=recipe.id,
-                    date=request.week_start_date + timedelta(days=day_cursor % 7),
+                    date=target_date,
                     meal_slot=slot,
                     servings_planned=recipe.servings,
                     leftovers_expected=slot in {"lunch", "dinner"} and recipe.meal_type == "meal_prep",
                 )
             )
-            day_cursor += 1
 
     session.commit()
     session.refresh(meal_plan)
@@ -135,14 +222,29 @@ def recipe_tag_lookup(session: Session) -> dict[int | None, set[str]]:
     return lookup
 
 
-def pick_recipe(recipes: list[Recipe], slot: str, used_ids: set[int], start_index: int) -> Recipe | None:
-    preferred = [recipe for recipe in recipes if recipe.meal_type == slot and recipe.id not in used_ids]
-    if preferred:
-        return preferred[start_index % len(preferred)]
-    candidates = [recipe for recipe in recipes if recipe.id not in used_ids]
-    if candidates:
-        return candidates[start_index % len(candidates)]
-    return None
+def pick_recipe(
+    recipes: list[Recipe],
+    slot: str,
+    used_ids: set[int],
+    start_index: int,
+    *,
+    recent_recipe_ids: set[int] | None = None,
+) -> Recipe | None:
+    recent_recipe_ids = recent_recipe_ids or set()
+    candidates = [recipe for recipe in recipes if recipe.meal_type == slot]
+    if not candidates:
+        return None
+
+    def scored(recipe: Recipe) -> tuple[float, str]:
+        score = recipe.recommendation_score
+        if recipe.id in recent_recipe_ids:
+            score -= RECENT_PLAN_PENALTY
+        return (-score, recipe.title.lower())
+
+    ordered = sorted(candidates, key=scored)
+    unused = [recipe for recipe in ordered if recipe.id not in used_ids]
+    pool = unused or ordered
+    return pool[start_index % len(pool)] if pool else None
 
 
 def duplicate_meal_plan(session: Session, meal_plan_id: int) -> MealPlan:

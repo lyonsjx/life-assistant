@@ -534,6 +534,10 @@ const weekdayOptions = [
 const initialNutritionAutopilotForm: NutritionWeeklyAutopilotRequest = {
   week_start_date: weekStart(),
   dinners_only: false,
+  include_breakfasts: true,
+  include_lunches: true,
+  breakfasts_count: 7,
+  lunches_count: 7,
   dietary_focus: "balanced",
   shopping_day_of_week: 6,
   prep_day_of_week: 6,
@@ -763,8 +767,9 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     }
   }, []);
 
-  const recipeName = (recipeId: number) => recipes.find((recipe) => recipe.id === recipeId)?.title ?? `Recipe ${recipeId}`;
-  const recipeIsMissingInstructions = (recipeId: number) => {
+  const recipeName = (recipeId: number | null) => (recipeId == null ? "No matching recipe yet" : recipes.find((recipe) => recipe.id === recipeId)?.title ?? `Recipe ${recipeId}`);
+  const recipeIsMissingInstructions = (recipeId: number | null) => {
+    if (recipeId == null) return false;
     const detail = recipeDetails[recipeId];
     return Boolean(detail && detail.ingredients.length > 0 && detail.instructions.length === 0);
   };
@@ -822,6 +827,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const prepRecipeOptions = useMemo(() => {
     const options = new Map<number, { id: number; label: string; meta: string }>();
     for (const entry of selectedPlan?.entries ?? []) {
+      if (entry.recipe_id == null) continue;
       options.set(entry.recipe_id, {
         id: entry.recipe_id,
         label: recipeName(entry.recipe_id),
@@ -2141,6 +2147,10 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                   </FormField>
                 </div>
                 <Checkbox label="Plan seven dinners instead of five dinners plus leftover nights" checked={Boolean(nutritionAutopilotForm.dinners_only)} onChange={(checked) => setNutritionAutopilotForm({ ...nutritionAutopilotForm, dinners_only: checked })} />
+                <div className="grid gap-2 rounded-lg border border-stone-200 bg-stone-50 p-3">
+                  <Checkbox label="Include breakfasts" checked={nutritionAutopilotForm.include_breakfasts ?? true} onChange={(checked) => setNutritionAutopilotForm({ ...nutritionAutopilotForm, include_breakfasts: checked })} />
+                  <Checkbox label="Include lunches" checked={nutritionAutopilotForm.include_lunches ?? true} onChange={(checked) => setNutritionAutopilotForm({ ...nutritionAutopilotForm, include_lunches: checked })} />
+                </div>
                 <button type="submit" className={buttonClass} disabled={isSaving}>
                   {isSaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ShoppingBasket className="h-4 w-4" aria-hidden="true" />}
                   Set up week
@@ -2697,9 +2707,10 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                                 <p className="font-medium text-slate-900">{recipeName(entry.recipe_id)}</p>
                                 {recipeIsMissingInstructions(entry.recipe_id) ? <MissingInstructionsBadge /> : null}
                               </div>
+                              {entry.recipe_id == null && entry.notes ? <p className="mt-1 text-xs text-amber-700">{entry.notes}</p> : null}
                               <p className="mt-1 text-xs text-stone-500">{entry.status} - {entry.servings_planned} serving{entry.servings_planned === 1 ? "" : "s"}</p>
                               <div className="mt-2 flex flex-wrap gap-1">
-                                {["cooked", "skipped", "moved"].map((status) => (
+                                {(entry.recipe_id == null ? ["skipped", "moved"] : ["cooked", "skipped", "moved"]).map((status) => (
                                   <button
                                     key={status}
                                     type="button"
@@ -3656,7 +3667,7 @@ function MealEntryList({
   onStatus,
 }: {
   entries: MealPlanEntry[];
-  recipeName: (recipeId: number) => string;
+  recipeName: (recipeId: number | null) => string;
   empty: string;
   onStatus: (entry: MealPlanEntry, status: string) => void;
 }) {
@@ -3666,11 +3677,12 @@ function MealEntryList({
       {entries.map((entry) => (
         <div key={entry.id} className="rounded-md border border-stone-200 bg-stone-50 px-3 py-2">
           <p className="font-medium text-slate-900">{recipeName(entry.recipe_id)}</p>
+          {entry.recipe_id == null && entry.notes ? <p className="mt-1 text-xs text-amber-700">{entry.notes}</p> : null}
           <p className="mt-1 text-sm capitalize text-stone-500">
             {entry.meal_slot.replace("_", " ")} - {entry.status}
           </p>
           <div className="mt-2 flex flex-wrap gap-1">
-            {["cooked", "skipped", "moved"].map((status) => (
+            {(entry.recipe_id == null ? ["skipped", "moved"] : ["cooked", "skipped", "moved"]).map((status) => (
               <button key={status} type="button" className="rounded border border-stone-300 bg-white px-2 py-1 text-xs capitalize" onClick={() => onStatus(entry, status)}>
                 {status}
               </button>

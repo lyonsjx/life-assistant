@@ -84,7 +84,8 @@ def meals_sentence(session: Session, target_date: date) -> str | None:
         .order_by(GroceryList.created_at.desc())
     ).first()
     recipe_title: str | None = None
-    dinner = next((entry for entry in entries if entry.meal_slot == "dinner"), entries[0] if entries else None)
+    planned_entries = [entry for entry in entries if entry.recipe_id is not None]
+    dinner = next((entry for entry in planned_entries if entry.meal_slot == "dinner"), planned_entries[0] if planned_entries else None)
     if dinner is not None:
         recipe = session.get(Recipe, dinner.recipe_id)
         recipe_title = recipe.title if recipe else "your planned meal"

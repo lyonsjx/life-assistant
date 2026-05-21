@@ -2103,7 +2103,7 @@ export type MealPlanUpdate = Partial<NewMealPlan>;
 export type MealPlanEntry = {
   id: number;
   meal_plan_id: number;
-  recipe_id: number;
+  recipe_id: number | null;
   date: string;
   meal_slot: string;
   servings_planned: number;
@@ -2242,6 +2242,10 @@ export type MealPrepSessionUpdate = Partial<NewMealPrepSession>;
 export type NutritionWeeklyAutopilotRequest = {
   week_start_date: string;
   dinners_only?: boolean;
+  include_breakfasts?: boolean;
+  include_lunches?: boolean;
+  breakfasts_count?: number;
+  lunches_count?: number;
   dietary_focus?: "high_protein" | "balanced" | "low_carb" | "general";
   shopping_day_of_week?: number;
   prep_day_of_week?: number;

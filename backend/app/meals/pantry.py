@@ -124,6 +124,8 @@ def reverse_purchase_from_pantry(session: Session, grocery_item: GroceryListItem
 def apply_meal_to_pantry(session: Session, entry: MealPlanEntry) -> None:
     if entry.pantry_synced:
         return
+    if entry.recipe_id is None:
+        raise ValueError("Meal plan entry has no recipe.")
     recipe = session.get(Recipe, entry.recipe_id)
     if recipe is None:
         raise ValueError("Recipe not found.")

@@ -10,6 +10,7 @@ from sqlmodel import Session, select
 
 from ..core.audit_log import record_audit_log
 from ..core.feature_flags import is_feature_enabled
+from ..core.review_queue import create_review_item
 from ..database import get_session
 from ..models import (
     CopyTextResult,
@@ -102,7 +103,7 @@ from ..assistant.openai_client import ai_assistant_available, generate_ai_respon
 from .bulk_import_service import import_selected_recipes, parse_site_import_previews
 from .grocery import generate_grocery_list_from_meal_plan, grocery_list_as_text
 from .importer import approve_recipe_import, import_recipe_url, reject_recipe_import
-from .meal_planning import duplicate_meal_plan, filter_recipes, generate_simple_meal_plan, recipe_tag_lookup
+from .meal_planning import duplicate_meal_plan, filter_recipes, generate_simple_meal_plan, pick_recipe, recently_planned_recipe_ids, recipe_tag_lookup
 from .normalization import GROCERY_CATEGORIES, normalize_ingredient_name, parse_ingredient_line
 from .pantry import (
     add_low_stock_items_to_grocery_list,
@@ -180,6 +181,10 @@ class RecipeReclassificationRequest(BaseModel):
 class NutritionWeeklyAutopilotRequest(BaseModel):
     week_start_date: date
     dinners_only: bool = False
+    include_breakfasts: bool = True
+    include_lunches: bool = True
+    breakfasts_count: int = Field(default=7, ge=0, le=14)
+    lunches_count: int = Field(default=7, ge=0, le=14)
     dietary_focus: str = Field(default="general", pattern="^(high_protein|balanced|low_carb|general)$")
     shopping_day_of_week: int = Field(default=6, ge=0, le=6)
     prep_day_of_week: int = Field(default=6, ge=0, le=6)
@@ -382,28 +387,70 @@ def _candidate_recipes_for_autopilot(session: Session, dietary_focus: str) -> li
     return sorted(recipes, key=lambda recipe: _recipe_sort_key_for_focus(recipe, dietary_focus, tag_lookup.get(recipe.id, set())))
 
 
-def _fill_missing_dinners(session: Session, plan: MealPlan, *, target_count: int, dietary_focus: str) -> tuple[int, list[str]]:
+def _autopilot_counts(request: NutritionWeeklyAutopilotRequest) -> dict[str, int]:
+    return {
+        "breakfast": request.breakfasts_count if request.include_breakfasts else 0,
+        "lunch": request.lunches_count if request.include_lunches else 0,
+        "dinner": 7 if request.dinners_only else 5,
+    }
+
+
+def _fill_missing_meals(session: Session, plan: MealPlan, *, counts: dict[str, int], dietary_focus: str) -> tuple[int, list[str]]:
     warnings: list[str] = []
     existing_entries = list(session.exec(select(MealPlanEntry).where(MealPlanEntry.meal_plan_id == plan.id)).all())
-    existing_dinner_dates = {entry.date for entry in existing_entries if entry.meal_slot == "dinner"}
-    target_dates = [plan.week_start_date + timedelta(days=offset) for offset in range(target_count)]
-    missing_dates = [target_date for target_date in target_dates if target_date not in existing_dinner_dates]
-    if not missing_dates:
+    target_slots: list[tuple[str, date]] = []
+    for slot, count in counts.items():
+        existing_dates = {entry.date for entry in existing_entries if entry.meal_slot == slot}
+        target_dates = [plan.week_start_date + timedelta(days=offset) for offset in range(count)]
+        target_slots.extend((slot, target_date) for target_date in target_dates if target_date not in existing_dates)
+    if not target_slots:
         return 0, warnings
 
-    existing_recipe_ids = {entry.recipe_id for entry in existing_entries}
+    existing_recipe_ids = {entry.recipe_id for entry in existing_entries if entry.recipe_id is not None}
     recipes = _candidate_recipes_for_autopilot(session, dietary_focus)
-    if len([recipe for recipe in recipes if recipe.id not in existing_recipe_ids]) < len(missing_dates):
-        warnings.append(
-            f"Only {len(recipes)} matching recipes are available for {target_count} dinner slots. The plan may repeat recipes or leave gaps until you import more."
-        )
-
     created = 0
     used_ids = set(existing_recipe_ids)
-    for target_date in missing_dates:
-        recipe = next((item for item in recipes if item.id not in used_ids), None)
-        if recipe is None and recipes:
-            recipe = recipes[created % len(recipes)]
+    recent_ids = recently_planned_recipe_ids(session, plan.week_start_date)
+    for index, (slot, target_date) in enumerate(target_slots):
+        slot_recipes = [recipe for recipe in recipes if recipe.meal_type == slot]
+        if not slot_recipes:
+            warning = f"Need more {slot} recipes — only 0 available."
+            warnings.append(warning)
+            existing_review = session.exec(
+                select(ReviewItem).where(
+                    ReviewItem.source_module == "meals",
+                    ReviewItem.source_object_type == "meal_plan_gap",
+                    ReviewItem.source_object_id == plan.id,
+                    ReviewItem.title == warning,
+                    ReviewItem.status == "open",
+                )
+            ).first()
+            if existing_review is None:
+                create_review_item(
+                    session,
+                    source_module="meals",
+                    source_object_type="meal_plan_gap",
+                    source_object_id=plan.id,
+                    title=warning,
+                    description=f"Import more {slot} recipes so weekly nutrition autopilot can fill this slot.",
+                    severity="warning",
+                    action_url="/meals/recipes",
+                )
+            session.add(
+                MealPlanEntry(
+                    meal_plan_id=plan.id,
+                    recipe_id=None,
+                    date=target_date,
+                    meal_slot=slot,
+                    servings_planned=1,
+                    status="needs_recipe",
+                    notes=f"No matching recipes for this slot — import more {slot} recipes.",
+                )
+            )
+            continue
+        recipe = pick_recipe(recipes, slot, used_ids, index, recent_recipe_ids=recent_ids)
+        if recipe is not None and recipe.id in used_ids:
+            warnings.append(f"Repeated '{recipe.title}' because only {len(slot_recipes)} {slot} recipes are available.")
         if recipe is None or recipe.id is None:
             continue
         used_ids.add(recipe.id)
@@ -417,13 +464,19 @@ def _fill_missing_dinners(session: Session, plan: MealPlan, *, target_count: int
                 meal_plan_id=plan.id,
                 recipe_id=recipe.id,
                 date=target_date,
-                meal_slot="dinner",
+                meal_slot=slot,
                 servings_planned=max(float(recipe.servings or 1), 1.0),
-                leftovers_expected=not target_count == 7,
+                leftovers_expected=slot in {"lunch", "dinner"} and not counts.get(slot) == 7,
                 notes="Added by weekly nutrition autopilot.",
             )
         )
         created += 1
+    if warnings:
+        existing_notes = plan.notes or ""
+        for warning in warnings:
+            if warning not in existing_notes:
+                existing_notes = f"{existing_notes}\n{warning}".strip()
+        plan.notes = existing_notes
     plan.status = "active"
     plan.updated_at = utc_now()
     session.add(plan)
@@ -433,29 +486,31 @@ def _fill_missing_dinners(session: Session, plan: MealPlan, *, target_count: int
 
 
 def _get_or_create_autopilot_plan(session: Session, request: NutritionWeeklyAutopilotRequest, warnings: list[str]) -> tuple[MealPlan, str]:
-    target_count = 7 if request.dinners_only else 5
+    counts = _autopilot_counts(request)
     existing = _existing_meal_plan_for_week(session, request.week_start_date)
     if existing is not None:
         if request.mode == "cancel":
             warnings.append("This week is already set up. Autopilot left it unchanged.")
             return existing, "already_setup"
-        created, fill_warnings = _fill_missing_dinners(session, existing, target_count=target_count, dietary_focus=request.dietary_focus)
+        created, fill_warnings = _fill_missing_meals(session, existing, counts=counts, dietary_focus=request.dietary_focus)
         warnings.extend(fill_warnings)
-        warnings.append("This week already had a meal plan. Autopilot appended missing dinners and reused the existing plan.")
+        warnings.append("This week already had a meal plan. Autopilot appended missing meals and reused the existing plan.")
         return existing, "already_setup" if created == 0 else "appended"
 
-    candidate_count = len(_candidate_recipes_for_autopilot(session, request.dietary_focus))
-    if candidate_count < target_count:
-        warnings.append(
-            f"Only {candidate_count} matching recipes are available for {target_count} dinner slots. Autopilot may repeat recipes until you import more."
-        )
+    recipes = _candidate_recipes_for_autopilot(session, request.dietary_focus)
+    for slot, count in counts.items():
+        if count <= 0:
+            continue
+        slot_count = len([recipe for recipe in recipes if recipe.meal_type == slot])
+        if slot_count < count:
+            warnings.append(f"Need more {slot} recipes — only {slot_count} available for {count} requested slots.")
     plan = generate_simple_meal_plan(
         session,
         MealPlanGenerateRequest(
             week_start_date=request.week_start_date,
-            breakfasts=0,
-            lunches=0,
-            dinners=target_count,
+            breakfasts=counts["breakfast"],
+            lunches=counts["lunch"],
+            dinners=counts["dinner"],
             snacks=0,
             high_protein=request.dietary_focus == "high_protein",
             avoid_repeated_recipes=True,
@@ -469,8 +524,9 @@ def _get_or_create_autopilot_plan(session: Session, request: NutritionWeeklyAuto
     session.commit()
     session.refresh(plan)
     entry_count = session.exec(select(MealPlanEntry).where(MealPlanEntry.meal_plan_id == plan.id)).all()
+    target_count = sum(counts.values())
     if len(entry_count) < target_count:
-        warnings.append(f"Autopilot planned {len(entry_count)} of {target_count} requested dinners. Import more recipes or loosen filters to fill the week.")
+        warnings.append(f"Autopilot planned {len(entry_count)} of {target_count} requested meals. Import more recipes or loosen filters to fill the week.")
     return plan, "created"
 
 

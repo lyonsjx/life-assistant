@@ -2026,7 +2026,7 @@ class MealPlanUpdate(SQLModel):
 
 class MealPlanEntryBase(SQLModel):
     meal_plan_id: int = Field(foreign_key="mealplan.id", index=True)
-    recipe_id: int = Field(foreign_key="recipe.id")
+    recipe_id: int | None = Field(default=None, foreign_key="recipe.id")
     date: Date = Field(index=True)
     meal_slot: str = Field(default="dinner", max_length=40)
     servings_planned: float = Field(default=1, gt=0)
