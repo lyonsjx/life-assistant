@@ -2782,6 +2782,10 @@ export type WorkoutPlanImportSummary = {
   sets_imported: number;
   sets_skipped_duplicate: number;
   upcoming_workouts_scheduled: number;
+  prescriptions_created: number;
+  prescriptions_updated: number;
+  prescriptions_resolved: number;
+  prescriptions_unresolved: number;
   warnings: string[];
 };
 
@@ -2797,11 +2801,14 @@ export type LiftingWorkout = {
   schedule_request_id: number | null;
   planner_time_block_id: number | null;
   notes: string | null;
+  prescribed_weights: Record<number, number>;
+  prescription_week: number | null;
+  prescription_warnings: string[];
   created_at: string;
   updated_at: string | null;
 };
 
-export type NewLiftingWorkout = Omit<LiftingWorkout, "id" | "created_at" | "updated_at">;
+export type NewLiftingWorkout = Omit<LiftingWorkout, "id" | "created_at" | "updated_at" | "prescribed_weights" | "prescription_week" | "prescription_warnings">;
 export type LiftingWorkoutUpdate = Partial<NewLiftingWorkout>;
 
 export type LiftingSetLog = {
@@ -2906,6 +2913,7 @@ export type FitnessSettings = {
   garmin_show_raw_json: boolean;
   rest_timer_enabled: boolean;
   rest_timer_audio_enabled: boolean;
+  program_anchor_date: string | null;
   created_at: string;
   updated_at: string | null;
 };

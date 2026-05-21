@@ -11,7 +11,7 @@ from openpyxl import load_workbook
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
-from ..models import LiftingExerciseTemplate, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate, utc_now
+from ..models import LiftingExerciseTemplate, LiftingPlanPrescription, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate, utc_now
 from ..scheduling.planner_engine import process_pending_requests
 from .scheduling_hooks import create_lifting_schedule_request
 
@@ -80,9 +80,17 @@ class ParsedHistoricalSet(BaseModel):
     source_row: int | None = None
 
 
+class ParsedPlanPrescription(BaseModel):
+    lift_name: str
+    week_loads: dict[int, float] = Field(default_factory=dict)
+    weight_unit: str = "lb"
+    source_row: int | None = None
+
+
 class ParsedWorkoutPlan(BaseModel):
     templates: list[ParsedWorkoutTemplate] = Field(default_factory=list)
     historical_sets: list[ParsedHistoricalSet] = Field(default_factory=list)
+    prescriptions: list[ParsedPlanPrescription] = Field(default_factory=list)
     parse_warnings: list[str] = Field(default_factory=list)
 
 
@@ -95,6 +103,10 @@ class ImportSummary(BaseModel):
     sets_imported: int = 0
     sets_skipped_duplicate: int = 0
     upcoming_workouts_scheduled: int = 0
+    prescriptions_created: int = 0
+    prescriptions_updated: int = 0
+    prescriptions_resolved: int = 0
+    prescriptions_unresolved: int = 0
     warnings: list[str] = Field(default_factory=list)
 
 
@@ -105,10 +117,14 @@ def parse_workout_plan_xlsx(path: Path | bytes) -> ParsedWorkoutPlan:
     warnings: list[str] = []
     templates: list[ParsedWorkoutTemplate] = []
     historical_sets: list[ParsedHistoricalSet] = []
+    prescriptions: list[ParsedPlanPrescription] = []
 
     log_sheets = []
     for sheet in workbook.worksheets:
         normalized = normalize_key(sheet.title)
+        if normalized == "plan":
+            prescriptions.extend(parse_plan_sheet(sheet, warnings))
+            continue
         header = locate_header(sheet)
         if header is None:
             continue
@@ -130,7 +146,7 @@ def parse_workout_plan_xlsx(path: Path | bytes) -> ParsedWorkoutPlan:
     if not log_sheets:
         warnings.append("No historical Log, Workout Log, or History sheet was found.")
 
-    return ParsedWorkoutPlan(templates=templates, historical_sets=historical_sets, parse_warnings=warnings)
+    return ParsedWorkoutPlan(templates=templates, historical_sets=historical_sets, prescriptions=prescriptions, parse_warnings=warnings)
 
 
 def preview_import_summary(parsed: ParsedWorkoutPlan) -> ImportSummary:
@@ -144,6 +160,7 @@ def preview_import_summary(parsed: ParsedWorkoutPlan) -> ImportSummary:
         sets_imported=len(parsed.historical_sets) - duplicate_sets,
         sets_skipped_duplicate=duplicate_sets,
         upcoming_workouts_scheduled=sum(4 for template in parsed.templates if template.weekday is not None),
+        prescriptions_created=len(parsed.prescriptions),
         warnings=list(parsed.parse_warnings),
     )
 
@@ -240,6 +257,7 @@ def import_parsed_plan(session: Session, parsed: ParsedWorkoutPlan, *, mode: Lit
                     summary.exercises_updated += 1
 
     import_historical_sets(session, parsed.historical_sets, day_map, summary)
+    import_prescriptions(session, parsed.prescriptions, summary, template_map)
     schedule_upcoming_workouts(session, parsed.templates, template_map, summary)
     return summary
 
@@ -253,6 +271,14 @@ def normalize_day_name(value: str) -> str:
     normalized = re.sub(r"\b(mon|monday|tue|tues|tuesday|wed|weds|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday)\b", "", normalized)
     normalized = normalized.replace("—", " ").replace("-", " ").replace("/", " ")
     normalized = re.sub(r"\b(entry|workout|day|template)\b", "", normalized)
+    normalized = re.sub(r"[^a-z0-9]+", " ", normalized).strip()
+    return normalized
+
+
+def normalize_lift_name(value: str) -> str:
+    normalized = value.lower()
+    normalized = re.sub(r"\([^)]*\)", " ", normalized)
+    normalized = normalized.replace("—", " ").replace("-", " ").replace("/", " ")
     normalized = re.sub(r"[^a-z0-9]+", " ", normalized).strip()
     return normalized
 
@@ -369,6 +395,112 @@ def parse_log_sheet(sheet: Any, header: tuple[int, dict[str, int]], warnings: li
             )
         )
     return parsed
+
+
+def parse_plan_sheet(sheet: Any, warnings: list[str]) -> list[ParsedPlanPrescription]:
+    prescriptions: list[ParsedPlanPrescription] = []
+    for row in sheet.iter_rows(min_row=1, max_row=min(sheet.max_row or 80, 80), values_only=False):
+        week_columns: dict[int, int] = {}
+        lift_column: int | None = None
+        for cell in row:
+            key = normalize_key(cell.value)
+            if key == "lift":
+                lift_column = cell.column - 1
+                continue
+            week_match = re.fullmatch(r"w(\d+)", key)
+            if week_match:
+                week_columns[int(week_match.group(1))] = cell.column - 1
+        if lift_column is None or not week_columns:
+            continue
+        for row_number, values in enumerate(sheet.iter_rows(min_row=row[0].row + 1, values_only=True), start=row[0].row + 1):
+            lift_name = text_or_none(values[lift_column] if lift_column < len(values) else None)
+            if not lift_name:
+                continue
+            week_loads: dict[int, float] = {}
+            for week, column_index in week_columns.items():
+                load = float_or_none(values[column_index] if column_index < len(values) else None)
+                if load is not None:
+                    week_loads[week] = load
+            if week_loads:
+                prescriptions.append(ParsedPlanPrescription(lift_name=lift_name, week_loads=week_loads, source_row=row_number))
+        break
+    if not prescriptions:
+        warnings.append("Plan tab did not include a Lift/W1/W2 prescription table.")
+    return prescriptions
+
+
+def import_prescriptions(
+    session: Session,
+    prescriptions: list[ParsedPlanPrescription],
+    summary: ImportSummary,
+    template_map: dict[str, LiftingWorkoutTemplate] | None = None,
+) -> None:
+    if not prescriptions:
+        return
+    template_ids = [template.id for template in (template_map or {}).values() if template.id is not None]
+    exercise_statement = (
+        select(LiftingExerciseTemplate, LiftingWorkoutTemplate)
+        .join(LiftingWorkoutTemplate, LiftingExerciseTemplate.workout_template_id == LiftingWorkoutTemplate.id)
+        .where(LiftingWorkoutTemplate.active == True)  # noqa: E712
+    )
+    if template_ids:
+        exercise_statement = exercise_statement.where(LiftingExerciseTemplate.workout_template_id.in_(template_ids))
+    exercise_rows = list(
+        session.exec(exercise_statement).all()
+    )
+    for parsed in prescriptions:
+        exercise, template = resolve_prescription_exercise(parsed.lift_name, exercise_rows)
+        if exercise is None or template is None:
+            summary.prescriptions_unresolved += 1
+            summary.warnings.append(f"Plan prescription '{parsed.lift_name}' was stored but could not be matched to a lifting exercise template.")
+        else:
+            summary.prescriptions_resolved += 1
+        existing = session.exec(select(LiftingPlanPrescription).where(LiftingPlanPrescription.lift_name == parsed.lift_name).order_by(LiftingPlanPrescription.created_at.desc())).first()
+        week_loads = {str(week): load for week, load in sorted(parsed.week_loads.items())}
+        if existing is None:
+            session.add(
+                LiftingPlanPrescription(
+                    workout_template_id=template.id if template else None,
+                    exercise_template_id=exercise.id if exercise else None,
+                    lift_name=parsed.lift_name,
+                    weight_unit=parsed.weight_unit,
+                    week_loads_json=week_loads,
+                )
+            )
+            session.commit()
+            summary.prescriptions_created += 1
+            continue
+        changed = False
+        updates = {
+            "workout_template_id": template.id if template else None,
+            "exercise_template_id": exercise.id if exercise else None,
+            "weight_unit": parsed.weight_unit,
+            "week_loads_json": week_loads,
+        }
+        for field, value in updates.items():
+            if getattr(existing, field) != value:
+                setattr(existing, field, value)
+                changed = True
+        if changed:
+            existing.updated_at = utc_now()
+            session.add(existing)
+            session.commit()
+            summary.prescriptions_updated += 1
+
+
+def resolve_prescription_exercise(
+    lift_name: str,
+    exercise_rows: list[tuple[LiftingExerciseTemplate, LiftingWorkoutTemplate]],
+) -> tuple[LiftingExerciseTemplate | None, LiftingWorkoutTemplate | None]:
+    normalized_lift = normalize_lift_name(lift_name)
+    for exercise, template in exercise_rows:
+        if normalize_lift_name(exercise.exercise_name) == normalized_lift:
+            return exercise, template
+    for exercise, template in exercise_rows:
+        normalized_exercise = normalize_lift_name(exercise.exercise_name)
+        if normalized_lift and (normalized_lift in normalized_exercise or normalized_exercise in normalized_lift):
+            return exercise, template
+    return None, None
 
 
 def import_historical_sets(session: Session, rows: list[ParsedHistoricalSet], day_map: dict[str, LiftingWorkoutTemplate], summary: ImportSummary) -> None:

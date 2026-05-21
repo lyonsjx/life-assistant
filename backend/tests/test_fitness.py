@@ -15,7 +15,7 @@ from app.fitness.smoke import run_fitness_placement_smoke
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
 from app.meals.seed import seed_default_meals_data
 from app.housework.seed import seed_default_housework_data
-from app.models import LiftingWorkout, ReviewItem, RunningWorkout, ScheduleConflict, ScheduleRequest, TimeBlock
+from app.models import FitnessSettings, LiftingExerciseTemplate, LiftingPlanPrescription, LiftingWorkout, LiftingWorkoutTemplate, ReviewItem, RunningWorkout, ScheduleConflict, ScheduleRequest, TimeBlock
 from app.scheduling.conflict_detection import detect_schedule_conflicts
 from app.scheduling.seed import seed_default_scheduling_data
 from app.scheduling.time_utils import week_start_for
@@ -74,12 +74,14 @@ def test_fitness_settings_include_rest_timer_defaults(client: TestClient) -> Non
     payload = response.json()
     assert payload["rest_timer_enabled"] is True
     assert payload["rest_timer_audio_enabled"] is True
+    assert payload["program_anchor_date"] is None
 
-    updated = client.patch("/fitness/settings", json={"rest_timer_enabled": False, "rest_timer_audio_enabled": False})
+    updated = client.patch("/fitness/settings", json={"rest_timer_enabled": False, "rest_timer_audio_enabled": False, "program_anchor_date": date.today().isoformat()})
 
     assert updated.status_code == 200
     assert updated.json()["rest_timer_enabled"] is False
     assert updated.json()["rest_timer_audio_enabled"] is False
+    assert updated.json()["program_anchor_date"] == date.today().isoformat()
 
 
 def test_default_lifting_template_seed_sets_rest_defaults(client: TestClient) -> None:
@@ -91,6 +93,77 @@ def test_default_lifting_template_seed_sets_rest_defaults(client: TestClient) ->
     accessory = next(exercise for exercise in detail["exercises"] if exercise["exercise_name"] == "Calf Raise")
     assert squat["default_rest_seconds"] == 180
     assert accessory["default_rest_seconds"] == 90
+
+
+def test_lifting_workout_detail_applies_prescription_by_program_anchor_and_curve_end() -> None:
+    test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(test_engine)
+    anchor = date(2026, 1, 5)
+    with Session(test_engine) as session:
+        seed_default_schedule_data(session)
+        seed_default_fitness_data(session)
+        settings = session.exec(select(FitnessSettings)).one()
+        settings.program_anchor_date = anchor
+        session.add(settings)
+        template = session.exec(select(LiftingWorkoutTemplate).where(LiftingWorkoutTemplate.name.contains("Squat"))).one()
+        squat = session.exec(
+            select(LiftingExerciseTemplate).where(
+                LiftingExerciseTemplate.workout_template_id == template.id,
+                LiftingExerciseTemplate.exercise_name == "Back Squat",
+            )
+        ).one()
+        session.add(
+            LiftingPlanPrescription(
+                workout_template_id=template.id,
+                exercise_template_id=squat.id,
+                lift_name="Back Squat (3x3)",
+                weight_unit="lb",
+                week_loads_json={"1": 250, "7": 260, "8": 262.5},
+            )
+        )
+        week_seven = LiftingWorkout(
+            workout_template_id=template.id,
+            title="Week 7 Squat",
+            planned_date=anchor + timedelta(days=42),
+            planned_duration_minutes=60,
+            focus="strength",
+            status="planned",
+        )
+        beyond_curve = LiftingWorkout(
+            workout_template_id=template.id,
+            title="Week 11 Squat",
+            planned_date=anchor + timedelta(days=70),
+            planned_duration_minutes=60,
+            focus="strength",
+            status="planned",
+        )
+        session.add(week_seven)
+        session.add(beyond_curve)
+        session.commit()
+        session.refresh(week_seven)
+        session.refresh(beyond_curve)
+        squat_id = squat.id
+        week_seven_id = week_seven.id
+        beyond_curve_id = beyond_curve.id
+
+    def get_test_session() -> Generator[Session, None, None]:
+        with Session(test_engine) as session:
+            yield session
+
+    app.dependency_overrides[get_session] = get_test_session
+    try:
+        with TestClient(app) as test_client:
+            week_seven_payload = test_client.get(f"/fitness/lifting/workouts/{week_seven_id}").json()
+            beyond_payload = test_client.get(f"/fitness/lifting/workouts/{beyond_curve_id}").json()
+    finally:
+        app.dependency_overrides.clear()
+
+    assert week_seven_payload["prescription_week"] == 7
+    assert week_seven_payload["prescribed_weights"][str(squat_id)] == 260
+    assert week_seven_payload["prescription_warnings"] == []
+    assert beyond_payload["prescription_week"] == 11
+    assert beyond_payload["prescribed_weights"][str(squat_id)] == 262.5
+    assert "Beyond program week 8" in beyond_payload["prescription_warnings"][0]
 
 
 def test_generating_default_hybrid_plan(client: TestClient) -> None:

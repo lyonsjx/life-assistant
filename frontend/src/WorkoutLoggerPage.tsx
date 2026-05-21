@@ -104,11 +104,13 @@ function setKey(exerciseName: string, setNumber: number) {
   return `${exerciseName}::${setNumber}`;
 }
 
-function prescription(exercise: LiftingExerciseTemplate) {
+function prescription(exercise: LiftingExerciseTemplate, prescribedWeight?: number, prescriptionWeek?: number | null) {
   const sets = exercise.default_sets ?? 1;
   const reps = exercise.default_reps ? String(exercise.default_reps) : "?";
-  const weight = exercise.default_weight !== null && exercise.default_weight !== undefined ? ` @ ${formatNumber(exercise.default_weight)} ${exercise.default_weight_unit || "lb"}` : "";
-  return `${sets} x ${reps}${weight}`;
+  const targetWeight = prescribedWeight ?? exercise.default_weight;
+  const weight = targetWeight !== null && targetWeight !== undefined ? ` @ ${formatNumber(targetWeight)} ${exercise.default_weight_unit || "lb"}` : "";
+  const week = prescribedWeight !== undefined && prescriptionWeek ? ` · W${prescriptionWeek} prescription` : "";
+  return `${sets} x ${reps}${weight}${week}`;
 }
 
 function formatRestTime(seconds: number) {
@@ -200,6 +202,10 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
     return lookup;
   }, [workoutLogs]);
 
+  function prescribedWeightForExercise(exercise: LiftingExerciseTemplate) {
+    return workout?.prescribed_weights?.[exercise.id];
+  }
+
   async function loadWorkoutLogger() {
     if (!workoutId) {
       setWorkout(null);
@@ -288,14 +294,14 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
         const existing = exerciseLogs.find((log) => log.set_number === setNumber);
         nextInputs[setKey(exercise.exercise_name, setNumber)] = {
           reps: existing?.reps !== null && existing?.reps !== undefined ? String(existing.reps) : String(exercise.default_reps ?? ""),
-          weight: existing?.weight !== null && existing?.weight !== undefined ? formatNumber(existing.weight) : formatNumber(exercise.default_weight),
+          weight: existing?.weight !== null && existing?.weight !== undefined ? formatNumber(existing.weight) : formatNumber(prescribedWeightForExercise(exercise) ?? exercise.default_weight),
           perceivedEffort: existing?.perceived_effort ? String(existing.perceived_effort) : "",
           logId: existing?.id ?? null,
         };
       }
     }
     setSetInputs(nextInputs);
-  }, [templateDetail, logs, workoutId]);
+  }, [templateDetail, logs, workoutId, workout]);
 
   function setInputValue(key: string, patch: Partial<SetInput>) {
     const emptyRow: SetInput = { reps: "", weight: "", perceivedEffort: "", logId: null };
@@ -316,7 +322,7 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
       ...current,
       [key]: {
         reps: String(exercise.default_reps ?? ""),
-        weight: formatNumber(exercise.default_weight),
+        weight: formatNumber(prescribedWeightForExercise(exercise) ?? exercise.default_weight),
         perceivedEffort: "",
         logId: null,
       },
@@ -390,7 +396,7 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
     const key = setKey(exercise.exercise_name, setNumber);
     const row = setInputs[key] ?? {
       reps: String(exercise.default_reps ?? ""),
-      weight: formatNumber(exercise.default_weight),
+      weight: formatNumber(prescribedWeightForExercise(exercise) ?? exercise.default_weight),
       perceivedEffort: "",
       logId: null,
     };
@@ -600,8 +606,15 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
           <div>
             <p className="text-sm font-semibold uppercase tracking-wide text-cyan-700">Current exercise</p>
             <h3 className="mt-1 text-3xl font-semibold text-slate-950">{activeExercise.exercise_name}</h3>
-            <p className="mt-2 text-base font-semibold text-slate-700">{prescription(activeExercise)}</p>
+            <p className="mt-2 text-base font-semibold text-slate-700">{prescription(activeExercise, prescribedWeightForExercise(activeExercise), workout.prescription_week)}</p>
             {activeExercise.notes ? <p className="mt-2 text-sm leading-6 text-stone-600">{activeExercise.notes}</p> : null}
+            {workout.prescription_warnings.length ? (
+              <div className="mt-2 grid gap-2">
+                {workout.prescription_warnings.map((warning) => (
+                  <p key={warning} className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950">{warning}</p>
+                ))}
+              </div>
+            ) : null}
             <p className="mt-3 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm font-semibold text-stone-700">
               {previousExerciseSummary(activeExercise.exercise_name, workout.id, allWorkouts, logs)}
             </p>
@@ -611,7 +624,8 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
             {Array.from({ length: totalSetsForExercise(activeExercise) }, (_, index) => {
               const setNumber = index + 1;
               const key = setKey(activeExercise.exercise_name, setNumber);
-              const row = setInputs[key] ?? { reps: String(activeExercise.default_reps ?? ""), weight: formatNumber(activeExercise.default_weight), perceivedEffort: "", logId: null };
+              const activePrescribedWeight = prescribedWeightForExercise(activeExercise);
+              const row = setInputs[key] ?? { reps: String(activeExercise.default_reps ?? ""), weight: formatNumber(activePrescribedWeight ?? activeExercise.default_weight), perceivedEffort: "", logId: null };
               const existing = logsByKey.get(key);
               const done = Boolean(existing);
               const dirty = isSetDirty(row, existing);
@@ -643,7 +657,12 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
                       />
                     </label>
                     <label className="grid gap-1 text-xs font-semibold uppercase tracking-wide text-stone-500">
-                      Weight
+                      <span className="flex flex-wrap items-center gap-1">
+                        Weight
+                        {activePrescribedWeight !== undefined && workout.prescription_week ? (
+                          <span className="rounded-full bg-cyan-100 px-1.5 py-0.5 text-[10px] font-bold normal-case tracking-normal text-cyan-900">W{workout.prescription_week} prescription</span>
+                        ) : null}
+                      </span>
                       <input
                         aria-label={`Set ${setNumber} weight for ${activeExercise.exercise_name}`}
                         className={inputClass}

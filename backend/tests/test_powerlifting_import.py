@@ -11,7 +11,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from app.database import get_session
 from app.fitness.plan_import import extract_weekday, import_parsed_plan, parse_workout_plan_xlsx, preview_import_summary
 from app.main import app, seed_default_schedule_data
-from app.models import LiftingExerciseTemplate, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate
+from app.models import LiftingExerciseTemplate, LiftingPlanPrescription, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate
 
 
 REFERENCE_XLSX = Path(__file__).resolve().parents[1] / "scripts" / "powerlifting_v2.0.xlsx"
@@ -31,6 +31,11 @@ def test_parser_produces_reference_templates_and_history() -> None:
     assert len(parsed.templates) == 4
     assert [template.weekday for template in parsed.templates] == [0, 1, 3, 4]
     assert len(parsed.historical_sets) == 994
+    assert len(parsed.prescriptions) == 2
+    squat = next(prescription for prescription in parsed.prescriptions if prescription.lift_name.startswith("Back Squat"))
+    assert squat.week_loads[1] == 250
+    assert squat.week_loads[4] == 225
+    assert squat.week_loads[8] == 262.5
 
 
 def test_dry_run_summary_matches_reference_shape() -> None:
@@ -42,6 +47,7 @@ def test_dry_run_summary_matches_reference_shape() -> None:
     assert summary.workouts_imported == 57
     assert summary.sets_imported == 954
     assert summary.sets_skipped_duplicate == 40
+    assert summary.prescriptions_created == 2
 
 
 def test_import_is_idempotent_for_templates_exercises_workouts_and_sets() -> None:
@@ -54,13 +60,18 @@ def test_import_is_idempotent_for_templates_exercises_workouts_and_sets() -> Non
         assert first.exercises_created == 27
         assert first.workouts_imported == 57
         assert first.sets_imported == 954
+        assert first.prescriptions_created == 2
+        assert first.prescriptions_resolved == 2
         assert second.templates_created == 0
         assert second.exercises_created == 0
         assert second.workouts_imported == 0
         assert second.sets_imported == 0
         assert second.sets_skipped_duplicate == 994
+        assert second.prescriptions_created == 0
+        assert second.prescriptions_updated == 0
         assert len(session.exec(select(LiftingWorkoutTemplate)).all()) == 4
         assert len(session.exec(select(LiftingExerciseTemplate)).all()) == 27
+        assert len(session.exec(select(LiftingPlanPrescription)).all()) == 2
         assert len(session.exec(select(LiftingWorkout)).all()) == 73
         assert len(session.exec(select(LiftingSetLog)).all()) == 954
 
@@ -87,7 +98,9 @@ def test_known_historical_workout_has_expected_set_logs() -> None:
                 LiftingExerciseTemplate.exercise_name == "Back Squat",
             )
         ).one()
+        prescription = session.exec(select(LiftingPlanPrescription).where(LiftingPlanPrescription.exercise_template_id == squat.id)).one()
         assert squat.default_rest_seconds == 180
+        assert prescription.week_loads_json["8"] == 262.5
         workout = session.exec(
             select(LiftingWorkout).where(
                 LiftingWorkout.planned_date == date(2025, 12, 29),

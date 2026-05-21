@@ -450,6 +450,14 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
     });
   }
 
+  async function handleFitnessProgramAnchorDate(value: string) {
+    await withJob("fitness-program-anchor-date", async () => {
+      const updated = await updateFitnessSettings({ program_anchor_date: value || null });
+      setFitnessSettings(updated);
+      setMessage(value ? "Program start date saved." : "Program start date cleared.");
+    });
+  }
+
   async function handleReauth(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     await withJob("reauth", async () => {
@@ -897,6 +905,18 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
                   </span>
                   {fitnessSettings?.rest_timer_audio_enabled ?? true ? <ToggleRight className="h-7 w-7 text-cyan-800" /> : <ToggleLeft className="h-7 w-7 text-stone-400" />}
                 </button>
+              </div>
+              <div className="mt-4 rounded-lg border border-stone-200 bg-stone-50 p-4">
+                <FormField id="fitness-program-anchor-date" label="My program started on" optional helperText="Used to pick the right week from an imported lifting plan's Plan tab. Leave blank to infer from your first completed workout.">
+                  <input
+                    id="fitness-program-anchor-date"
+                    className="min-h-11 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                    type="date"
+                    value={fitnessSettings?.program_anchor_date ?? ""}
+                    disabled={activeJob === "fitness-program-anchor-date"}
+                    onChange={(event) => void handleFitnessProgramAnchorDate(event.target.value)}
+                  />
+                </FormField>
               </div>
             </>
           ) : activeTab === "reminders" ? (

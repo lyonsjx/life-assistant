@@ -3702,6 +3702,17 @@ class LiftingExerciseTemplate(LiftingExerciseTemplateBase, table=True):
     updated_at: datetime | None = None
 
 
+class LiftingPlanPrescription(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    workout_template_id: int | None = Field(default=None, foreign_key="liftingworkouttemplate.id", index=True)
+    exercise_template_id: int | None = Field(default=None, foreign_key="liftingexercisetemplate.id", index=True)
+    lift_name: str = Field(min_length=1, max_length=180, index=True)
+    weight_unit: str = Field(default="lb", max_length=8)
+    week_loads_json: dict[str, float] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    created_at: datetime = Field(default_factory=utc_now, nullable=False)
+    updated_at: datetime | None = None
+
+
 class LiftingExerciseTemplateCreate(LiftingExerciseTemplateBase):
     pass
 
@@ -3754,6 +3765,9 @@ class LiftingWorkoutCreate(LiftingWorkoutBase):
 
 class LiftingWorkoutRead(LiftingWorkoutBase):
     id: int
+    prescribed_weights: dict[int, float] = Field(default_factory=dict)
+    prescription_week: int | None = None
+    prescription_warnings: list[str] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime | None
 
@@ -3879,6 +3893,7 @@ class FitnessSettingsBase(SQLModel):
     garmin_show_raw_json: bool = False
     rest_timer_enabled: bool = True
     rest_timer_audio_enabled: bool = True
+    program_anchor_date: Date | None = None
 
 
 class FitnessSettings(FitnessSettingsBase, table=True):
@@ -3917,6 +3932,7 @@ class FitnessSettingsUpdate(SQLModel):
     garmin_show_raw_json: bool | None = None
     rest_timer_enabled: bool | None = None
     rest_timer_audio_enabled: bool | None = None
+    program_anchor_date: Date | None = None
 
 
 class GarminIntegrationBase(SQLModel):

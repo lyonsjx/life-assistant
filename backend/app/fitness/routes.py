@@ -28,6 +28,7 @@ from ..models import (
     LiftingExerciseTemplateCreate,
     LiftingExerciseTemplateRead,
     LiftingExerciseTemplateUpdate,
+    LiftingPlanPrescription,
     LiftingSetLog,
     LiftingSetLogCreate,
     LiftingSetLogRead,
@@ -177,6 +178,78 @@ def best_top_set(logs: list[LiftingSetLog]) -> LiftingSetLog | None:
     if not valid:
         return None
     return sorted(valid, key=lambda log: (log.weight or 0, log.reps or 0, log.created_at), reverse=True)[0]
+
+
+def lifting_workout_read(session: Session, workout: LiftingWorkout) -> dict:
+    payload = workout.model_dump()
+    prescribed_weights, prescription_week, warnings = prescribed_weights_for_workout(session, workout)
+    payload["prescribed_weights"] = prescribed_weights
+    payload["prescription_week"] = prescription_week
+    payload["prescription_warnings"] = warnings
+    return payload
+
+
+def prescribed_weights_for_workout(session: Session, workout: LiftingWorkout) -> tuple[dict[int, float], int | None, list[str]]:
+    if workout.workout_template_id is None:
+        return {}, None, []
+    exercises = list(
+        session.exec(
+            select(LiftingExerciseTemplate)
+            .where(LiftingExerciseTemplate.workout_template_id == workout.workout_template_id)
+            .order_by(LiftingExerciseTemplate.sequence_order)
+        ).all()
+    )
+    exercise_ids = [exercise.id for exercise in exercises if exercise.id is not None]
+    if not exercise_ids:
+        return {}, None, []
+    prescriptions = list(
+        session.exec(
+            select(LiftingPlanPrescription).where(
+                LiftingPlanPrescription.exercise_template_id.in_(exercise_ids),
+            )
+        ).all()
+    )
+    if not prescriptions:
+        return {}, None, []
+    program_week = program_week_for_workout(session, workout)
+    if program_week is None:
+        return {}, None, []
+    prescribed: dict[int, float] = {}
+    warnings: list[str] = []
+    for prescription in prescriptions:
+        if prescription.exercise_template_id is None:
+            continue
+        loads = {int(week): weight for week, weight in prescription.week_loads_json.items() if str(week).isdigit()}
+        if not loads:
+            continue
+        target_week = program_week
+        max_week = max(loads)
+        if target_week > max_week:
+            target_week = max_week
+            warnings.append(f"Beyond program week {max_week} — using W{max_week} weights for {prescription.lift_name}.")
+        weight = loads.get(target_week)
+        if weight is not None:
+            prescribed[prescription.exercise_template_id] = weight
+    return prescribed, program_week, warnings
+
+
+def program_week_for_workout(session: Session, workout: LiftingWorkout) -> int | None:
+    settings = get_settings(session)
+    anchor = settings.program_anchor_date
+    if anchor is None:
+        if workout.workout_template_id is None:
+            return None
+        first_completed = session.exec(
+            select(LiftingWorkout)
+            .where(
+                LiftingWorkout.workout_template_id == workout.workout_template_id,
+                LiftingWorkout.status == "completed",
+            )
+            .order_by(LiftingWorkout.planned_date)
+        ).first()
+        anchor = first_completed.planned_date if first_completed else workout.planned_date
+    days = (workout.planned_date - anchor).days
+    return max(1, days // 7 + 1)
 
 
 def sync_linked_time_block(session: Session, block_id: int | None, status_value: str) -> None:
@@ -743,8 +816,8 @@ def create_lifting_workout(workout: LiftingWorkoutCreate, session: Session = Dep
 
 
 @router.get("/lifting/workouts/{workout_id}", response_model=LiftingWorkoutRead)
-def get_lifting_workout(workout_id: int, session: Session = Depends(get_session)) -> LiftingWorkout:
-    return get_lift_workout_or_404(session, workout_id)
+def get_lifting_workout(workout_id: int, session: Session = Depends(get_session)) -> dict:
+    return lifting_workout_read(session, get_lift_workout_or_404(session, workout_id))
 
 
 @router.patch("/lifting/workouts/{workout_id}", response_model=LiftingWorkoutRead)

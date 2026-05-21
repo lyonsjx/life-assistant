@@ -970,6 +970,10 @@ function WorkoutPlanImportResult({ result }: { result: WorkoutPlanImportSummary 
     ["Sets imported", result.sets_imported],
     ["Duplicate sets skipped", result.sets_skipped_duplicate],
     ["Upcoming workouts scheduled", result.upcoming_workouts_scheduled],
+    ["Prescriptions created", result.prescriptions_created],
+    ["Prescriptions updated", result.prescriptions_updated],
+    ["Prescriptions resolved", result.prescriptions_resolved],
+    ["Prescriptions unresolved", result.prescriptions_unresolved],
   ];
   return (
     <div className="mt-4 rounded-lg border border-cyan-200 bg-white p-4">
