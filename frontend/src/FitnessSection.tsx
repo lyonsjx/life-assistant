@@ -247,6 +247,14 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
   const [warning, setWarning] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const weekStart = useMemo(() => weekStartKey(), []);
+  const plannedRuns = useMemo(
+    () => runs.filter((run) => run.planned_date >= localToday && ["planned", "scheduled"].includes(run.status)).sort((first, second) => first.planned_date.localeCompare(second.planned_date)),
+    [runs],
+  );
+  const plannedLifts = useMemo(
+    () => lifts.filter((lift) => lift.planned_date >= localToday && ["planned", "scheduled"].includes(lift.status)).sort((first, second) => first.planned_date.localeCompare(second.planned_date)),
+    [lifts],
+  );
 
   async function loadFitness() {
     setIsLoading(true);
@@ -675,10 +683,10 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
               <button className={buttonClass} disabled={isSaving}>Add Run</button>
             </div>
           </form>
-          <WorkoutList
-            title="Planned Runs"
-            workouts={runs}
-            type="run"
+            <WorkoutList
+              title="Planned Runs"
+              workouts={plannedRuns}
+              type="run"
             onSchedule={(id) => runAction(() => requestRunningWorkoutSchedule(id), "Run sent to Planner. If it cannot fit, Planner will show the conflict.")}
             onComplete={(id) => runAction(() => completeRunningWorkout(id), "Run marked complete.")}
             onSkip={(id) => runAction(() => skipRunningWorkout(id), "Run skipped.")}
@@ -790,7 +798,7 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
           </form>
           <WorkoutList
             title="Planned Lifts"
-            workouts={lifts}
+            workouts={plannedLifts}
             type="lift"
             onSchedule={(id) => runAction(() => requestLiftingWorkoutSchedule(id), "Lift sent to Planner. If it cannot fit, Planner will show the conflict.")}
             onComplete={(id) => runAction(() => completeLiftingWorkout(id), "Lift marked complete.")}

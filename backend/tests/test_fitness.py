@@ -206,6 +206,22 @@ def test_adhoc_lifting_workout_from_template_creates_triplet_and_is_idempotent(c
     assert block["source_id"] == first["id"]
 
 
+def test_planned_lifts_include_today_and_tomorrow(client: TestClient) -> None:
+    template = first_lifting_template(client)
+    today = date.today()
+    tomorrow = today + timedelta(days=1)
+    today_workout = create_adhoc_lift(client, template_id=template["id"], planned_date=today, start="07:00", end="08:00")
+    tomorrow_workout = create_adhoc_lift(client, template_id=template["id"], planned_date=tomorrow, start="07:00", end="08:00")
+
+    dashboard = client.get("/fitness/dashboard").json()
+    workouts = client.get("/fitness/lifting/workouts").json()
+
+    assert dashboard["next_lifting_workout"]["id"] == today_workout["id"]
+    workout_ids = {workout["id"] for workout in workouts}
+    assert today_workout["id"] in workout_ids
+    assert tomorrow_workout["id"] in workout_ids
+
+
 def test_importer_does_not_recreate_moved_workout_in_same_iso_week() -> None:
     test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(test_engine)

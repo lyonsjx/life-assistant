@@ -956,17 +956,48 @@ def test_nutrition_weekly_autopilot_creates_full_chain(client: TestClient) -> No
     assert payload["meal_prep_session"]["meal_plan_id"] == payload["meal_plan"]["id"]
     assert payload["shopping_trip"]["schedule_request_id"] is not None
     assert payload["meal_prep_session"]["schedule_request_id"] is not None
-    assert len(payload["scheduled_blocks"]) == 2
+    assert len(payload["scheduled_blocks"]) >= 7
 
     plan_detail = client.get(f"/meals/plans/{payload['meal_plan']['id']}").json()
     grocery_detail = client.get(f"/meals/grocery-lists/{payload['grocery_list']['id']}").json()
     schedule_week = client.get("/schedule/week", params={"week_start": start.isoformat()}).json()
     planner_blocks = [block for day in schedule_week["days"] for block in day["time_blocks"]]
+    meal_blocks = [block for block in planner_blocks if block["source_type"] == "meal_plan_entry"]
 
     assert len(plan_detail["entries"]) >= 5
     assert len(grocery_detail["items"]) > 0
+    assert len(meal_blocks) == len(plan_detail["entries"])
+    assert all(block["category"] == "meals" for block in meal_blocks)
+    assert all(block["start_time"] == "18:30:00" and block["end_time"] == "19:30:00" for block in meal_blocks)
     assert any(block["source_type"] == "ShoppingTrip" for block in planner_blocks)
     assert any(block["source_type"] == "MealPrepSession" for block in planner_blocks)
+
+
+def test_meal_time_block_mark_made_completes_block_and_today_dashboard_includes_meal(client: TestClient) -> None:
+    recipe_id = create_recipe_with_ingredient(
+        client,
+        "Today dinner",
+        {"ingredient_name": "rice", "normalized_ingredient_name": "rice", "quantity": 1, "unit": "cup", "grocery_category": "Pantry"},
+    )
+    client.post("/meals/pantry", json={"name": "Rice", "quantity": 4, "unit": "cup", "grocery_category": "Pantry", "active": True})
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Today meal plan"}).json()
+    entry = client.post(
+        f"/meals/plans/{plan['id']}/entries",
+        json={"meal_plan_id": plan["id"], "recipe_id": recipe_id, "date": date.today().isoformat(), "meal_slot": "dinner"},
+    ).json()
+    client.post("/meals/autopilot/setup-week", json={"week_start_date": date.today().isoformat()})
+
+    today_payload = client.get("/dashboard/today", params={"date": date.today().isoformat()}).json()
+    assert any(meal["id"] == entry["id"] and meal["recipe"] == "Today dinner" for meal in today_payload["meals_today"])
+
+    made = client.post(f"/meals/plans/entries/{entry['id']}/mark-made")
+    today_after = client.get("/dashboard/today", params={"date": date.today().isoformat()}).json()
+    pantry_item = next(item for item in client.get("/meals/pantry").json() if item["normalized_name"] == "rice")
+
+    assert made.status_code == 200
+    assert any(meal["id"] == entry["id"] and meal["status"] == "made" for meal in today_after["meals_today"])
+    assert not any(block["source_type"] == "meal_plan_entry" and block["source_id"] == entry["id"] for block in today_after["today_time_blocks"])
+    assert pantry_item["quantity"] == 3
 
 
 def test_nutrition_weekly_autopilot_rerun_reuses_existing_chain(client: TestClient) -> None:

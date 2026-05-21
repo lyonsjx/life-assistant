@@ -34,6 +34,7 @@ import {
   getWeeklyReview,
   importGoogleBusyEvents,
   logHabitCompletion,
+  markMealPlanEntryMade,
   placeScheduleSlot,
   resolveCoreReviewItem,
   rescheduleLiftingWorkout,
@@ -309,6 +310,15 @@ function isStructuralTodayBlock(block: TimeBlock) {
   const category = block.category.trim().toLowerCase();
   const title = block.title.trim().toLowerCase().replace(/\s+/g, " ");
   return structuralTodayBlockCategories.has(category) || structuralTodayBlockTitles.has(title);
+}
+
+function isMealPlanEntryBlock(block: TimeBlock) {
+  return block.source_type === "meal_plan_entry";
+}
+
+function mealText(meal: Record<string, unknown>, key: string, fallback = "") {
+  const value = meal[key];
+  return value === null || value === undefined || value === "" ? fallback : String(value);
 }
 
 function moneyValue(value: unknown) {
@@ -1431,6 +1441,12 @@ function AppContent() {
         showNotice("Workout marked not today.");
         return;
       }
+      if (isMealPlanEntryBlock(block) && block.source_id && nextStatus === "completed") {
+        await markMealPlanEntryMade(block.source_id);
+        await loadData();
+        showNotice("Meal marked made. Pantry updated.");
+        return;
+      }
       const updated = await updateTimeBlock(block.id, { status: nextStatus });
       updateScheduleBlock(updated);
       setTodayDashboard((current) =>
@@ -1733,6 +1749,8 @@ function AppContent() {
               <BriefingCard briefing={todayDashboard.daily_briefing} isRefreshing={isRefreshingBriefing} onRefresh={() => void refreshDailyBriefing()} compactOnMobile />
             ) : null}
 
+            <TodayMealsCard meals={todayDashboard?.meals_today ?? []} onOpenMeals={() => navigate("meals", { mealsView: "plan" })} />
+
             <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
               <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                 <div>
@@ -1927,6 +1945,7 @@ function AppContent() {
                     {activeTodayBlocks.map((block) => {
                       const isGoogleCalendarBlock = block.source_type === "google_calendar";
                       const isStructuralBlock = isStructuralTodayBlock(block);
+                      const isMealBlock = isMealPlanEntryBlock(block);
                       return (
                       <article key={block.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
                         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1936,7 +1955,13 @@ function AppContent() {
                               {formatTime(block.start_time)}-{formatTime(block.end_time)} · {isGoogleCalendarBlock ? "Google Calendar" : block.category} · {block.status}
                             </p>
                           </div>
-                          {isGoogleCalendarBlock ? (
+                          {isMealBlock ? (
+                            <div className="flex flex-wrap gap-3 md:gap-2">
+                              <button type="button" className="text-xs font-semibold text-cyan-800 underline decoration-cyan-300 underline-offset-4 md:rounded-md md:border md:border-emerald-200 md:bg-emerald-50 md:px-3 md:py-2 md:text-sm md:text-emerald-800 md:no-underline" onClick={() => void handleBlockStatus(block, "completed")}>
+                                Mark made
+                              </button>
+                            </div>
+                          ) : isGoogleCalendarBlock ? (
                             <div className="hidden flex-wrap gap-2 md:flex">
                               <button type="button" className="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => void handleBlockStatus(block, "cancelled")}>
                                 Hide from Today
@@ -3710,6 +3735,52 @@ function BriefingCard({
         {fullCard}
       </div>
     </>
+  );
+}
+
+function mealTimeForSlot(slot: string) {
+  const normalized = slot.toLowerCase();
+  if (normalized === "breakfast") return "7:00 AM";
+  if (normalized === "lunch") return "12:00 PM";
+  return "6:30 PM";
+}
+
+function TodayMealsCard({ meals, onOpenMeals }: { meals: Record<string, unknown>[]; onOpenMeals: () => void }) {
+  return (
+    <section className="rounded-xl border border-stone-200 bg-white px-5 py-4 shadow-sm">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-cyan-700">Today&apos;s meals</p>
+          <h2 className="mt-1 text-lg font-semibold text-slate-950">What you&apos;re eating today</h2>
+        </div>
+        <button type="button" className="min-h-10 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800" onClick={onOpenMeals}>
+          {meals.length ? "Open meal plan" : "Plan today"}
+        </button>
+      </div>
+      {!meals.length ? (
+        <p className="mt-3 rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-4 text-sm text-stone-600">No meals planned for today.</p>
+      ) : (
+        <div className="mt-3 grid gap-2">
+          {meals.map((meal) => {
+            const id = mealText(meal, "id", `${mealText(meal, "meal_slot")}-${mealText(meal, "recipe")}`);
+            const slot = mealText(meal, "meal_slot", "meal").replace("_", " ");
+            const recipe = mealText(meal, "recipe", "Planned meal");
+            const status = mealText(meal, "status", "planned");
+            return (
+              <div key={id} className="flex items-center justify-between gap-3 rounded-lg bg-stone-50 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold capitalize text-slate-900">{slot}: {recipe}</p>
+                  <p className="mt-0.5 text-xs text-stone-500">{mealTimeForSlot(slot)} · {status}</p>
+                </div>
+                <span className="shrink-0 rounded-full border border-stone-200 bg-white px-2 py-1 text-xs font-medium text-stone-600">
+                  {mealText(meal, "servings_planned", "1")} serving{mealText(meal, "servings_planned", "1") === "1" ? "" : "s"}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }
 

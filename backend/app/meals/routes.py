@@ -111,6 +111,7 @@ from .pantry import (
     list_low_stock_items,
     reverse_purchase_from_pantry,
 )
+from .planner import complete_meal_entry_block, create_meal_entry_blocks_for_plan
 from .recipe_dedupe import find_recipe_duplicate_or_likely, record_possible_duplicate_recipe
 from .recipe_discovery import create_site_import_run, discover_recipe_candidates
 from .recipe_feedback import create_recipe_feedback, mark_meal_entry_made, mark_meal_entry_skipped, update_recipe_feedback
@@ -1441,6 +1442,7 @@ def mark_plan_entry_made(entry_id: int, request: MealPlanEntryFeedbackRequest | 
     try:
         entry = mark_meal_entry_made(session, entry_id, feedback_payload=request.feedback if request else None)
         apply_meal_to_pantry(session, entry)
+        complete_meal_entry_block(session, entry)
         session.refresh(entry)
         return entry
     except ValueError as exc:
@@ -1475,6 +1477,7 @@ def setup_weekly_nutrition_autopilot(request: NutritionWeeklyAutopilotRequest, s
     meal_prep = _get_or_create_meal_prep(session, meal_plan, prep_date, same_day_as_shopping=prep_date == shopping_date)
 
     scheduled_blocks: list[TimeBlock] = []
+    scheduled_blocks.extend(create_meal_entry_blocks_for_plan(session, meal_plan.id or 0))
     shopping_request = create_grocery_shopping_request(session, shopping_trip)
     shopping_block = _schedule_meals_request_with_warning(session, shopping_request, warnings)
     if shopping_block is not None:
