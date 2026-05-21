@@ -67,6 +67,32 @@ def test_creating_fitness_plan(client: TestClient) -> None:
     assert plan["weekly_mileage_target"] == 20
 
 
+def test_fitness_settings_include_rest_timer_defaults(client: TestClient) -> None:
+    response = client.get("/fitness/settings")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["rest_timer_enabled"] is True
+    assert payload["rest_timer_audio_enabled"] is True
+
+    updated = client.patch("/fitness/settings", json={"rest_timer_enabled": False, "rest_timer_audio_enabled": False})
+
+    assert updated.status_code == 200
+    assert updated.json()["rest_timer_enabled"] is False
+    assert updated.json()["rest_timer_audio_enabled"] is False
+
+
+def test_default_lifting_template_seed_sets_rest_defaults(client: TestClient) -> None:
+    templates = client.get("/fitness/lifting/templates").json()
+    lower = next(template for template in templates if "Squat" in template["name"])
+    detail = client.get(f"/fitness/lifting/templates/{lower['id']}").json()
+
+    squat = next(exercise for exercise in detail["exercises"] if exercise["exercise_name"] == "Back Squat")
+    accessory = next(exercise for exercise in detail["exercises"] if exercise["exercise_name"] == "Calf Raise")
+    assert squat["default_rest_seconds"] == 180
+    assert accessory["default_rest_seconds"] == 90
+
+
 def test_generating_default_hybrid_plan(client: TestClient) -> None:
     response = client.post("/fitness/plans/generate-default-hybrid", json={"week_start_date": date.today().isoformat()})
 

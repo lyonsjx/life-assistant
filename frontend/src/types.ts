@@ -2758,6 +2758,7 @@ export type LiftingExerciseTemplate = {
   default_reps: number | null;
   default_weight: number | null;
   default_weight_unit: string;
+  default_rest_seconds: number | null;
   notes: string | null;
   sequence_order: number;
   created_at: string;
@@ -2876,6 +2877,8 @@ export type FitnessSettings = {
   garmin_vo2max_review_enabled: boolean;
   garmin_daily_steps_review_enabled: boolean;
   garmin_show_raw_json: boolean;
+  rest_timer_enabled: boolean;
+  rest_timer_audio_enabled: boolean;
   created_at: string;
   updated_at: string | null;
 };

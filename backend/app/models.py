@@ -3691,6 +3691,7 @@ class LiftingExerciseTemplateBase(SQLModel):
     default_reps: int | None = Field(default=None, ge=1, le=200)
     default_weight: float | None = Field(default=None, ge=0)
     default_weight_unit: str = Field(default="lb", max_length=8)
+    default_rest_seconds: int | None = Field(default=None, ge=0, le=1800)
     notes: str | None = Field(default=None, max_length=1000)
     sequence_order: int = Field(default=1, ge=1)
 
@@ -3718,6 +3719,7 @@ class LiftingExerciseTemplateUpdate(SQLModel):
     default_reps: int | None = Field(default=None, ge=1, le=200)
     default_weight: float | None = Field(default=None, ge=0)
     default_weight_unit: str | None = Field(default=None, max_length=8)
+    default_rest_seconds: int | None = Field(default=None, ge=0, le=1800)
     notes: str | None = Field(default=None, max_length=1000)
     sequence_order: int | None = Field(default=None, ge=1)
 
@@ -3875,6 +3877,8 @@ class FitnessSettingsBase(SQLModel):
     garmin_vo2max_review_enabled: bool = True
     garmin_daily_steps_review_enabled: bool = True
     garmin_show_raw_json: bool = False
+    rest_timer_enabled: bool = True
+    rest_timer_audio_enabled: bool = True
 
 
 class FitnessSettings(FitnessSettingsBase, table=True):
@@ -3911,6 +3915,8 @@ class FitnessSettingsUpdate(SQLModel):
     garmin_vo2max_review_enabled: bool | None = None
     garmin_daily_steps_review_enabled: bool | None = None
     garmin_show_raw_json: bool | None = None
+    rest_timer_enabled: bool | None = None
+    rest_timer_audio_enabled: bool | None = None
 
 
 class GarminIntegrationBase(SQLModel):

@@ -22,6 +22,7 @@ import {
   getDataSummary,
   getEnergyProfiles,
   getFeatureFlags,
+  getFitnessSettings,
   getLocalNetworkSettings,
   getLoginAttempts,
   getModuleSettings,
@@ -42,6 +43,7 @@ import {
   skipOnboardingStep,
   startOnboarding,
   updateFeatureFlag,
+  updateFitnessSettings,
   updateLocalNetworkSettings,
   updateModuleSetting,
   updateUserProfile,
@@ -57,6 +59,7 @@ import type {
   DemoDataResult,
   EnergyProfile,
   FeatureFlag,
+  FitnessSettings,
   ModuleSetting,
   OnboardingPayload,
   ScheduleAnchor,
@@ -229,6 +232,7 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
   const [dataSummary, setDataSummary] = useState<DataSummary | null>(null);
   const [health, setHealth] = useState<SystemHealthDetail | null>(null);
   const [flags, setFlags] = useState<FeatureFlag[]>([]);
+  const [fitnessSettings, setFitnessSettings] = useState<FitnessSettings | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [authSessions, setAuthSessions] = useState<AuthSession[]>([]);
   const [loginAttempts, setLoginAttempts] = useState<LoginAttempt[]>([]);
@@ -284,7 +288,7 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
     setIsLoading(true);
     setError(null);
     try {
-      const [setupSummary, onboardingPayload, userProfile, moduleRows, anchorRows, energyRows, loadRows, backupConfig, data, healthSummary, featureFlags, authInfo, sessions, attempts, networkSettings, origins] = await Promise.all([
+      const [setupSummary, onboardingPayload, userProfile, moduleRows, anchorRows, energyRows, loadRows, backupConfig, data, healthSummary, featureFlags, fitnessConfig, authInfo, sessions, attempts, networkSettings, origins] = await Promise.all([
         getSetupChecks(),
         getOnboarding(),
         getUserProfile(),
@@ -296,6 +300,7 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
         getDataSummary(),
         getCoreHealth(),
         getFeatureFlags(),
+        getFitnessSettings().catch(() => null),
         getAuthStatus(),
         getAuthSessions().catch(() => []),
         getLoginAttempts().catch(() => []),
@@ -313,6 +318,7 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
       setDataSummary(data);
       setHealth(healthSummary);
       setFlags(featureFlags);
+      setFitnessSettings(fitnessConfig);
       setAuthStatus(authInfo);
       setAuthSessions(sessions);
       setLoginAttempts(attempts);
@@ -433,6 +439,14 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
       const updated = await updateFeatureFlag(flag.id, { enabled: !flag.enabled });
       setFlags((current) => current.map((item) => (item.id === updated.id ? updated : item)));
       setMessage(`${updated.key} is now ${updated.enabled ? "enabled" : "disabled"}.`);
+    });
+  }
+
+  async function handleFitnessTimerSetting(key: "rest_timer_enabled" | "rest_timer_audio_enabled", enabled: boolean) {
+    await withJob(`fitness-${key}`, async () => {
+      const updated = await updateFitnessSettings({ [key]: enabled });
+      setFitnessSettings(updated);
+      setMessage("Fitness timer settings saved.");
     });
   }
 
@@ -855,7 +869,36 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
           ) : activeTab === "housework" ? (
             <SettingsLanding title="Housework Settings" copy={`Photo storage: ${dataSummary?.housework_photo_folder ?? "not configured"}. Photo analysis is disabled by default and photos stay local.`} />
           ) : activeTab === "fitness" ? (
-            <SettingsLanding title="Fitness Settings" copy={`Profile units: ${profile?.preferred_units_distance ?? "mi"} and ${profile?.preferred_units_weight ?? "lb"}. Fitness defaults can be edited in the Fitness section.`} />
+            <>
+              <h2 className="text-xl font-semibold">Fitness Settings</h2>
+              <p className="mt-1 text-sm leading-6 text-stone-600">
+                Profile units: {profile?.preferred_units_distance ?? "mi"} and {profile?.preferred_units_weight ?? "lb"}. Rest timers run inside the workout logger so you do not need a separate stopwatch at the gym.
+              </p>
+              <div className="mt-4 grid gap-3 md:grid-cols-2">
+                <button
+                  type="button"
+                  className="flex min-h-20 items-center justify-between gap-3 rounded-lg border border-stone-200 bg-stone-50 p-4 text-left hover:border-cyan-700"
+                  onClick={() => void handleFitnessTimerSetting("rest_timer_enabled", !(fitnessSettings?.rest_timer_enabled ?? true))}
+                >
+                  <span>
+                    <span className="block font-semibold text-slate-950">Workout rest timer</span>
+                    <span className="mt-1 block text-sm text-stone-600">Start a countdown after each logged set.</span>
+                  </span>
+                  {fitnessSettings?.rest_timer_enabled ?? true ? <ToggleRight className="h-7 w-7 text-cyan-800" /> : <ToggleLeft className="h-7 w-7 text-stone-400" />}
+                </button>
+                <button
+                  type="button"
+                  className="flex min-h-20 items-center justify-between gap-3 rounded-lg border border-stone-200 bg-stone-50 p-4 text-left hover:border-cyan-700"
+                  onClick={() => void handleFitnessTimerSetting("rest_timer_audio_enabled", !(fitnessSettings?.rest_timer_audio_enabled ?? true))}
+                >
+                  <span>
+                    <span className="block font-semibold text-slate-950">Rest timer sound</span>
+                    <span className="mt-1 block text-sm text-stone-600">Play a short beep when the timer finishes. Vibration still runs when the phone allows it.</span>
+                  </span>
+                  {fitnessSettings?.rest_timer_audio_enabled ?? true ? <ToggleRight className="h-7 w-7 text-cyan-800" /> : <ToggleLeft className="h-7 w-7 text-stone-400" />}
+                </button>
+              </div>
+            </>
           ) : activeTab === "reminders" ? (
             <SettingsLanding title="Reminder Settings" copy="Reminders are gentle in-app nudges. Push, email, and SMS are not enabled." />
           ) : activeTab === "assistant" ? (
