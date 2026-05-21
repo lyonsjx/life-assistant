@@ -19,6 +19,15 @@ from ..models import (
 
 
 CACHE_TTL = timedelta(minutes=30)
+STRUCTURAL_BLOCK_CATEGORIES = {"sleep", "rest", "routine"}
+STRUCTURAL_BLOCK_TITLES = {
+    "sleep",
+    "am routine",
+    "pm routine",
+    "morning routine",
+    "wind down",
+    "wake up",
+}
 
 
 def _active_blocks(session: Session, target_date: date) -> list[TimeBlock]:
@@ -43,8 +52,14 @@ def _plural(count: int, singular: str, plural_text: str | None = None) -> str:
     return f"{count} {singular if count == 1 else plural_text or f'{singular}s'}"
 
 
+def _is_structural_block(block: TimeBlock) -> bool:
+    category = (block.category or "").strip().lower()
+    title = " ".join((block.title or "").strip().lower().split())
+    return category in STRUCTURAL_BLOCK_CATEGORIES or title in STRUCTURAL_BLOCK_TITLES
+
+
 def schedule_sentence(session: Session, target_date: date) -> str | None:
-    blocks = _active_blocks(session, target_date)
+    blocks = [block for block in _active_blocks(session, target_date) if not _is_structural_block(block)]
     if not blocks:
         return None
     first = blocks[0]

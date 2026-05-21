@@ -29,11 +29,11 @@ export default function MobileNavigation({ activeView, isMoreOpen, enabledModule
     <>
       <button
         type="button"
-        className="mobile-command-fab fixed bottom-20 right-4 z-40 inline-flex h-14 w-14 items-center justify-center rounded-full bg-cyan-800 text-white shadow-lg md:hidden"
+        className="mobile-command-fab fixed bottom-24 right-4 z-40 inline-flex h-12 w-12 items-center justify-center rounded-full bg-cyan-800 text-white shadow-lg md:hidden"
         onClick={onCommandOpen}
         aria-label="Open command palette"
       >
-        <Command className="h-6 w-6" aria-hidden="true" />
+        <Command className="h-5 w-5" aria-hidden="true" />
       </button>
 
       <nav className="mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 border-t border-stone-200 bg-white/95 px-2 pb-[env(safe-area-inset-bottom)] pt-2 shadow-[0_-8px_20px_rgba(15,23,42,0.08)] backdrop-blur md:hidden" aria-label="Mobile navigation">

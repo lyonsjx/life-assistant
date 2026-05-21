@@ -277,6 +277,21 @@ function parseWorkoutLoggerId(pathname: string) {
   return match?.[1] ? Number(match[1]) : null;
 }
 
+type HeaderMetricItem = {
+  label: string;
+  value: string | number;
+  helper: string;
+  onClick: () => void;
+};
+
+function shouldShowPhoneHeaderMetric(value: string | number) {
+  if (typeof value === "number") return value !== 0;
+  const trimmed = value.trim();
+  if (trimmed === "0") return false;
+  const ratio = trimmed.match(/^0\s*\/\s*\d+$/);
+  return !ratio;
+}
+
 function moneyValue(value: unknown) {
   const amount = numberValue(value);
   return amount === null
@@ -1482,6 +1497,13 @@ function AppContent() {
   const pageTitle = activeView === "not_found" ? "Page Not Found" : activeRoute?.label ?? "Life Assistant";
   const activeRouteDisabled = activeRoute ? !isModuleRouteEnabled(activeRoute, enabledModuleKeys) : false;
   const workoutLoggerId = parseWorkoutLoggerId(window.location.pathname);
+  const headerMetrics: HeaderMetricItem[] = [
+    { label: "Tasks", value: tasks.length, helper: "Open task list", onClick: () => navigate("today") },
+    { label: "Open", value: openTaskCount, helper: "Open tasks", onClick: () => navigate("today") },
+    { label: "Inbox", value: unprocessedInboxItems.length, helper: "Review captures", onClick: () => navigate("inbox") },
+    { label: "Habits", value: `${todayHabitCount}/${habits.length}`, helper: "Check habits", onClick: () => navigate("habits") },
+  ];
+  const phoneHeaderMetrics = headerMetrics.filter((metric) => shouldShowPhoneHeaderMetric(metric.value));
 
   return (
     <main className="min-h-screen bg-stone-50 pb-24 text-slate-950 md:pb-0">
@@ -1495,17 +1517,23 @@ function AppContent() {
       <InstallPrompt />
       <UpdateAvailablePrompt />
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-5 sm:px-6 md:gap-8 md:py-8 lg:px-8">
-        <header className="flex flex-col gap-5 border-b border-stone-200 pb-6">
+        <header className="flex flex-col gap-3 border-b border-stone-200 pb-4 md:gap-5 md:pb-6">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
             <div>
-              <p className="text-sm font-medium uppercase text-cyan-700">Life Assistant</p>
-              <h1 className="mt-2 text-3xl font-semibold text-slate-950">{pageTitle}</h1>
+              <p className="hidden text-sm font-medium uppercase text-cyan-700 md:block">Life Assistant</p>
+              <h1 className="text-2xl font-semibold text-slate-950 md:mt-2 sm:text-3xl">{pageTitle}</h1>
             </div>
-            <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4 lg:min-w-[36rem]">
-              <HeaderMetric label="Tasks" value={tasks.length} helper="Open task list" onClick={() => navigate("today")} />
-              <HeaderMetric label="Open" value={openTaskCount} helper="Open tasks" onClick={() => navigate("today")} />
-              <HeaderMetric label="Inbox" value={unprocessedInboxItems.length} helper="Review captures" onClick={() => navigate("inbox")} />
-              <HeaderMetric label="Habits" value={`${todayHabitCount}/${habits.length}`} helper="Check habits" onClick={() => navigate("habits")} />
+            {phoneHeaderMetrics.length ? (
+              <div className="flex flex-wrap gap-3 text-sm sm:hidden">
+                {phoneHeaderMetrics.map((metric) => (
+                  <HeaderMetric key={metric.label} {...metric} />
+                ))}
+              </div>
+            ) : null}
+            <div className="hidden grid-cols-2 gap-3 text-sm sm:grid sm:grid-cols-4 lg:min-w-[36rem]">
+              {headerMetrics.map((metric) => (
+                <HeaderMetric key={metric.label} {...metric} />
+              ))}
             </div>
           </div>
 
@@ -1616,7 +1644,7 @@ function AppContent() {
             />
 
             {todayDashboard?.daily_briefing ? (
-              <BriefingCard briefing={todayDashboard.daily_briefing} isRefreshing={isRefreshingBriefing} onRefresh={() => void refreshDailyBriefing()} />
+              <BriefingCard briefing={todayDashboard.daily_briefing} isRefreshing={isRefreshingBriefing} onRefresh={() => void refreshDailyBriefing()} compactOnMobile />
             ) : null}
 
             <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
@@ -1695,7 +1723,7 @@ function AppContent() {
             <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
                 <div className="mb-4 flex items-center justify-between">
                   <div>
-                    <h2 className="text-xl font-semibold">Today schedule</h2>
+                    <h2 className="text-xl font-bold sm:font-semibold">Today schedule</h2>
                     <p className="mt-1 text-sm text-stone-500">The day is meant to run from here, not from a pile of settings.</p>
                   </div>
                   <span className="rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-sm text-stone-600">{activeTodayConflictCount ? `${activeTodayConflictCount} note${activeTodayConflictCount === 1 ? "" : "s"}` : todayScheduleSummary}</span>
@@ -1750,7 +1778,7 @@ function AppContent() {
               <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <h2 className="text-xl font-semibold">Needs you today</h2>
+                    <h2 className="text-lg font-semibold sm:text-xl">Needs you today</h2>
                     <p className="mt-1 text-sm text-stone-500">Only personal decisions that matter today. Everything else stays parked.</p>
                   </div>
                   <span className="w-fit rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-sm text-stone-600">{todayReviewSummary}</span>
@@ -1780,7 +1808,7 @@ function AppContent() {
               <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
                 <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <h2 className="text-xl font-semibold">Today reminders</h2>
+                    <h2 className="text-lg font-semibold sm:text-xl">Today reminders</h2>
                     <p className="mt-1 text-sm text-stone-500">A tiny, high-priority set. The backlog stays out of sight.</p>
                   </div>
                   <button type="button" className="w-fit rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => navigate("reminders")}>
@@ -1855,7 +1883,7 @@ function AppContent() {
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
                     <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">Fitness</p>
-                    <h2 className="mt-1 text-xl font-semibold text-slate-950">Body plan</h2>
+                    <h2 className="mt-1 text-lg font-semibold text-slate-950 sm:text-xl">Body plan</h2>
                     <p className="mt-1 text-sm leading-6 text-stone-600">Workout placement, Garmin signals, and today’s movement live here instead of being tucked away.</p>
                   </div>
                   <button type="button" className="w-fit rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900 hover:border-emerald-400" onClick={() => navigate("fitness")}>
@@ -1899,7 +1927,7 @@ function AppContent() {
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
                     <p className="text-xs font-semibold uppercase tracking-wide text-sky-700">Finance</p>
-                    <h2 className="mt-1 text-xl font-semibold text-slate-950">Money notes</h2>
+                    <h2 className="mt-1 text-lg font-semibold text-slate-950 sm:text-xl">Money notes</h2>
                     <p className="mt-1 text-sm leading-6 text-stone-600">Only the useful finance nudges show here. Import errors and maintenance details stay in System.</p>
                   </div>
                   <button type="button" className="w-fit rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-900 hover:border-sky-400" onClick={() => navigate("finances")}>
@@ -2022,7 +2050,7 @@ function AppContent() {
               <section className="grid gap-6 lg:grid-cols-2">
               <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
                 <div className="mb-4">
-                  <h2 className="text-xl font-semibold">Small wins</h2>
+                  <h2 className="text-lg font-semibold sm:text-xl">Small wins</h2>
                   <p className="mt-1 text-sm text-stone-500">Extra actions only. Your schedule above is still the main plan.</p>
                 </div>
                 {!todayDashboard?.top_priority_action_items.length ? (
@@ -2051,7 +2079,7 @@ function AppContent() {
                 <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
-                      <h2 className="text-xl font-semibold">Parked for later</h2>
+                      <h2 className="text-lg font-semibold sm:text-xl">Parked for later</h2>
                       <p className="mt-1 text-sm text-stone-500">
                         Review items live here now instead of shouting over the day plan. Open them when you actually have review time.
                       </p>
@@ -2082,7 +2110,7 @@ function AppContent() {
               <section>
               <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h2 className="text-xl font-semibold">Gentle nudges</h2>
+                  <h2 className="text-lg font-semibold sm:text-xl">Gentle nudges</h2>
                   <p className="mt-1 text-sm text-stone-500">Only the next few show here. The full reminder backlog stays off the landing page.</p>
                 </div>
                 <button type="button" className="w-fit rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => navigate("reminders")}>
@@ -2174,7 +2202,7 @@ function AppContent() {
             >
               <section>
               <div className="mb-4 flex items-center justify-between">
-                <h2 className="text-xl font-semibold">Habit checkoffs</h2>
+                <h2 className="text-lg font-semibold sm:text-xl">Habit checkoffs</h2>
                 <span className="text-sm text-stone-500">
                   {todayHabitCount}/{habits.length}
                 </span>
@@ -2316,7 +2344,7 @@ function AppContent() {
             <CollapsibleSection id="today-daily-closeout" storageKey="daily-closeout" title="End-of-day closeout" summary={todayDashboard?.daily_closeout?.completed_at ? `Saved ${formatDateTime(todayDashboard.daily_closeout.completed_at)}` : "Optional wrap-up when the day is done"} defaultOpen={false}>
               <form onSubmit={handleDailyCloseoutSubmit} className="grid gap-4">
               <div className="mb-5">
-                <h2 className="text-xl font-semibold">Wrap the day</h2>
+                <h2 className="text-lg font-semibold sm:text-xl">Wrap the day</h2>
                 <p className="mt-1 text-sm text-stone-500">
                   {todayDashboard?.daily_closeout?.completed_at ? `Saved ${formatDateTime(todayDashboard.daily_closeout.completed_at)}` : "Optional. Two sentences is plenty."}
                 </p>
@@ -2347,7 +2375,7 @@ function AppContent() {
               <section className="grid gap-6 lg:grid-cols-[380px_1fr]">
               <form onSubmit={handleTaskSubmit} className="h-fit rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
                 <div className="mb-5">
-                  <h2 className="text-xl font-semibold">Create Task</h2>
+                  <h2 className="text-lg font-semibold sm:text-xl">Create Task</h2>
                 </div>
 
                 <div className="grid gap-4">
@@ -2434,7 +2462,7 @@ function AppContent() {
 
               <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
                 <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <h2 className="text-xl font-semibold">Tasks</h2>
+                  <h2 className="text-lg font-semibold sm:text-xl">Tasks</h2>
                   {isLoading ? (
                     <span className="inline-flex items-center gap-2 text-sm text-stone-500">
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -3403,7 +3431,17 @@ function NotFoundPage({ onNavigate }: { onNavigate: (view: string) => void }) {
   );
 }
 
-function BriefingCard({ briefing, isRefreshing, onRefresh }: { briefing: DailyBriefing; isRefreshing: boolean; onRefresh: () => void }) {
+function BriefingCard({
+  briefing,
+  isRefreshing,
+  onRefresh,
+  compactOnMobile = false,
+}: {
+  briefing: DailyBriefing;
+  isRefreshing: boolean;
+  onRefresh: () => void;
+  compactOnMobile?: boolean;
+}) {
   const sentences = [
     briefing.weather_sentence,
     briefing.schedule_sentence,
@@ -3412,8 +3450,23 @@ function BriefingCard({ briefing, isRefreshing, onRefresh }: { briefing: DailyBr
     briefing.finance_sentence,
     briefing.closing_sentence,
   ].filter(Boolean);
+  const [mobileExpanded, setMobileExpanded] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return window.localStorage.getItem("lifeAssistant.briefing.expanded") === "1";
+  });
+
+  useEffect(() => {
+    if (!compactOnMobile) return;
+    try {
+      window.localStorage.setItem("lifeAssistant.briefing.expanded", mobileExpanded ? "1" : "0");
+    } catch {
+      // A persisted briefing preference should never block Today from rendering.
+    }
+  }, [compactOnMobile, mobileExpanded]);
+
   if (!sentences.length) return null;
-  return (
+
+  const fullCard = (
     <section className="rounded-xl border border-stone-200 bg-white px-5 py-4 shadow-sm">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
@@ -3430,6 +3483,46 @@ function BriefingCard({ briefing, isRefreshing, onRefresh }: { briefing: DailyBr
         </button>
       </div>
     </section>
+  );
+
+  if (!compactOnMobile) return fullCard;
+
+  return (
+    <>
+      <div className="md:hidden">
+        {mobileExpanded ? (
+          <div className="grid gap-2">
+            {fullCard}
+            <button
+              type="button"
+              className="min-h-10 w-fit rounded-md px-2 py-2 text-sm font-semibold text-cyan-800"
+              onClick={() => setMobileExpanded(false)}
+            >
+              Show less
+            </button>
+          </div>
+        ) : (
+          <section className="rounded-xl border border-stone-200 bg-white px-4 py-3 shadow-sm">
+            <div className="flex items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold uppercase tracking-wide text-cyan-700">Daily briefing</p>
+                <p className="mt-1 truncate text-sm font-medium text-slate-800">{sentences[0]}</p>
+              </div>
+              <button
+                type="button"
+                className="min-h-10 shrink-0 rounded-md px-2 py-2 text-sm font-semibold text-cyan-800"
+                onClick={() => setMobileExpanded(true)}
+              >
+                More
+              </button>
+            </div>
+          </section>
+        )}
+      </div>
+      <div className="hidden md:block">
+        {fullCard}
+      </div>
+    </>
   );
 }
 
