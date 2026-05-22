@@ -26,6 +26,9 @@ import type {
   BackupSettings,
   BackupSettingsUpdate,
   BackupValidationRequest,
+  BootstrapAcceptResponse,
+  BootstrapSuggestRequest,
+  BootstrapSuggestion,
   Bill,
   BillUpdate,
   BulkRecipeImportSummary,
@@ -2193,6 +2196,24 @@ export function setupWeeklyNutritionAutopilot(payload: NutritionWeeklyAutopilotR
     body: JSON.stringify(payload),
     timeoutMs: 45_000,
     timeoutMessage: "Weekly nutrition autopilot timed out. Refresh Meals once before trying again; some pieces may have been created.",
+  });
+}
+
+export function suggestRecipeLibraryBootstrap(payload: BootstrapSuggestRequest): Promise<BootstrapSuggestion[]> {
+  return request<BootstrapSuggestion[]>("/meals/library/bootstrap-suggest", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 90_000,
+    timeoutMessage: "Recipe suggestions timed out. Try again in a minute.",
+  });
+}
+
+export function acceptRecipeLibraryBootstrap(suggestions: BootstrapSuggestion[]): Promise<BootstrapAcceptResponse> {
+  return request<BootstrapAcceptResponse>("/meals/library/bootstrap-accept", {
+    method: "POST",
+    body: JSON.stringify({ suggestions }),
+    timeoutMs: 45_000,
+    timeoutMessage: "Recipe import timed out. Refresh Meals before trying again; some recipes may have saved.",
   });
 }
 

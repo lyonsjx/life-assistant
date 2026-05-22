@@ -616,6 +616,119 @@ def test_suggest_imports_filters_domains_and_existing_recipes(client: TestClient
     assert payload["filtered_count"] == 3
 
 
+def bootstrap_ai_payload() -> dict:
+    return {
+        "suggestions": [
+            {
+                "title": "Greek Yogurt Power Bowl",
+                "meal_type": "breakfast",
+                "cuisine": "mediterranean",
+                "servings": 1,
+                "prep_minutes": 8,
+                "cook_minutes": 0,
+                "ingredients": [
+                    {"name": "Greek yogurt", "quantity": 1, "unit": "cup"},
+                    {"name": "berries", "quantity": 0.5, "unit": "cup"},
+                ],
+                "instructions": ["Add yogurt to a bowl.", "Top with berries."],
+                "calories_per_serving": 420,
+                "protein_grams": 35,
+                "carbs_grams": 45,
+                "fat_grams": 12,
+                "fiber_grams": 7,
+            },
+            {
+                "title": "Chicken Rice Bowl",
+                "meal_type": "dinner",
+                "cuisine": "american",
+                "servings": 2,
+                "prep_minutes": 10,
+                "cook_minutes": 25,
+                "ingredients": [
+                    {"name": "chicken breast", "quantity": 1, "unit": "lb"},
+                    {"name": "rice", "quantity": 1, "unit": "cup"},
+                ],
+                "instructions": ["Cook rice.", "Cook chicken.", "Serve together."],
+                "calories_per_serving": 560,
+                "protein_grams": 42,
+                "carbs_grams": 55,
+                "fat_grams": 15,
+                "fiber_grams": 5,
+            },
+        ]
+    }
+
+
+def test_recipe_library_bootstrap_suggest_returns_structured_data(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.meals.recipe_library_bootstrap._LAST_BOOTSTRAP_SUGGEST_AT", None)
+
+    def fake_bootstrap_call(request):  # type: ignore[no-untyped-def]
+        return bootstrap_ai_payload(), {"model": "gpt-4.1-mini", "prompt_tokens": 100, "completion_tokens": 200, "total_tokens": 300}
+
+    monkeypatch.setattr("app.meals.recipe_library_bootstrap._call_openai_recipe_bootstrap", fake_bootstrap_call)
+
+    response = client.post(
+        "/meals/library/bootstrap-suggest",
+        json={
+            "high_protein": True,
+            "dietary_restrictions": [],
+            "cooking_time_max_minutes": 45,
+            "preferred_cuisines": ["mediterranean"],
+            "counts": {"breakfast": 1, "lunch": 0, "dinner": 1, "snack": 0},
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [item["title"] for item in payload] == ["Greek Yogurt Power Bowl", "Chicken Rice Bowl"]
+    assert payload[0]["ingredients"][0]["name"] == "Greek yogurt"
+
+
+def test_recipe_library_bootstrap_accept_persists_and_sanity_classifies(client: TestClient) -> None:
+    suggestion = bootstrap_ai_payload()["suggestions"][0]
+    suggestion["title"] = "Peanut Butter Overnight Oats"
+    suggestion["meal_type"] = "dinner"
+
+    response = client.post("/meals/library/bootstrap-accept", json={"suggestions": [suggestion]})
+
+    assert response.status_code == 200
+    recipe_id = response.json()["recipe_ids"][0]
+    detail = client.get(f"/meals/recipes/{recipe_id}").json()
+    recipe = detail["recipe"]
+    tags = {tag["name"] for tag in detail["tags"]}
+    assert recipe["source_type"] == "ai_bootstrap"
+    assert recipe["meal_type"] == "breakfast"
+    assert recipe["user_status"] == "imported"
+    assert detail["ingredients"][0]["ingredient_name"] == "Greek yogurt"
+    assert "high protein" in tags
+    assert "quick meals" in tags
+
+
+def test_recipe_library_bootstrap_suggest_rate_limit(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.meals.recipe_library_bootstrap._LAST_BOOTSTRAP_SUGGEST_AT", None)
+
+    def fake_bootstrap_call(request):  # type: ignore[no-untyped-def]
+        return bootstrap_ai_payload(), {"model": "gpt-4.1-mini", "total_tokens": 1}
+
+    monkeypatch.setattr("app.meals.recipe_library_bootstrap._call_openai_recipe_bootstrap", fake_bootstrap_call)
+
+    first = client.post("/meals/library/bootstrap-suggest", json={})
+    second = client.post("/meals/library/bootstrap-suggest", json={})
+
+    assert first.status_code == 200
+    assert second.status_code == 429
+
+
+def test_recipe_library_bootstrap_respects_ai_feature_flag(client: TestClient) -> None:
+    flags = client.get("/core/feature-flags").json()
+    flag = next(item for item in flags if item["key"] == "ai_assistant_enabled")
+    client.patch(f"/core/feature-flags/{flag['id']}", json={"enabled": False})
+
+    response = client.post("/meals/library/bootstrap-suggest", json={})
+
+    assert response.status_code == 403
+
+
 def test_fetch_url_reports_blocked_sites_honestly(monkeypatch: pytest.MonkeyPatch) -> None:
     request = httpx.Request("GET", "https://example.com/recipe")
 

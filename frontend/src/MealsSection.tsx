@@ -18,6 +18,7 @@ import {
   addLowStockPantryToNextGroceryList,
   addPantryStaplesToGroceryList,
   addRecipeTag,
+  acceptRecipeLibraryBootstrap,
   approveRecipeImport,
   confirmRecipeDistinct,
   confirmRecipeDuplicate,
@@ -91,6 +92,7 @@ import {
   removeRecipeTag,
   suggestRecipeImportUrls,
   setupWeeklyNutritionAutopilot,
+  suggestRecipeLibraryBootstrap,
   toggleRecipeFavorite,
   updateGroceryListItem,
   updateMealPlanEntry,
@@ -129,6 +131,8 @@ import type {
   NutritionWeeklyAutopilotSummary,
   PantryItem,
   AIRecipeImportSuggestion,
+  BootstrapSuggestRequest,
+  BootstrapSuggestion,
   BulkRecipeImportSummary,
   Recipe,
   RecipeBulkImportItem,
@@ -544,6 +548,21 @@ const initialNutritionAutopilotForm: NutritionWeeklyAutopilotRequest = {
   mode: "append",
 };
 
+const initialBootstrapForm: BootstrapSuggestRequest = {
+  high_protein: true,
+  dietary_restrictions: [],
+  cooking_time_max_minutes: 45,
+  preferred_cuisines: [],
+  counts: {
+    breakfast: 7,
+    lunch: 5,
+    dinner: 10,
+    snack: 3,
+  },
+};
+
+const bootstrapCuisineOptions = ["italian", "mexican", "asian", "mediterranean", "american"];
+
 const initialTag: NewRecipeTag = {
   name: "",
   tag_type: "custom",
@@ -658,6 +677,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [showNutritionAutopilot, setShowNutritionAutopilot] = useState(false);
   const [nutritionAutopilotForm, setNutritionAutopilotForm] = useState<NutritionWeeklyAutopilotRequest>(initialNutritionAutopilotForm);
   const [nutritionAutopilotResult, setNutritionAutopilotResult] = useState<NutritionWeeklyAutopilotSummary | null>(null);
+  const [showBootstrapModal, setShowBootstrapModal] = useState(false);
+  const [bootstrapStep, setBootstrapStep] = useState<1 | 2 | 3>(1);
+  const [bootstrapForm, setBootstrapForm] = useState<BootstrapSuggestRequest>(initialBootstrapForm);
+  const [bootstrapSuggestions, setBootstrapSuggestions] = useState<BootstrapSuggestion[]>([]);
+  const [bootstrapSelected, setBootstrapSelected] = useState<Record<number, boolean>>({});
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -849,6 +873,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     const items = selectedGroceryList?.items ?? [];
     return { checked: items.filter((item) => item.checked).length, total: items.length };
   }, [selectedGroceryList]);
+  const selectedBootstrapCount = useMemo(() => bootstrapSuggestions.filter((_, index) => bootstrapSelected[index] ?? true).length, [bootstrapSelected, bootstrapSuggestions]);
 
   useEffect(() => {
     setView(initialView);
@@ -1654,6 +1679,63 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     }
   }
 
+  function openBootstrapModal() {
+    setBootstrapForm(initialBootstrapForm);
+    setBootstrapSuggestions([]);
+    setBootstrapSelected({});
+    setBootstrapStep(1);
+    setShowBootstrapModal(true);
+  }
+
+  function toggleBootstrapCuisine(cuisine: string) {
+    setBootstrapForm((current) => {
+      const selected = current.preferred_cuisines.includes(cuisine);
+      return {
+        ...current,
+        preferred_cuisines: selected ? current.preferred_cuisines.filter((item) => item !== cuisine) : [...current.preferred_cuisines, cuisine],
+      };
+    });
+  }
+
+  async function runRecipeLibraryBootstrapSuggest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBootstrapStep(2);
+    setIsSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const suggestions = await suggestRecipeLibraryBootstrap(bootstrapForm);
+      setBootstrapSuggestions(suggestions);
+      setBootstrapSelected(Object.fromEntries(suggestions.map((_, index) => [index, true])));
+      setBootstrapStep(3);
+    } catch (caught) {
+      setBootstrapStep(1);
+      setError(friendlyErrorMessage(caught, "Unable to bootstrap recipe library"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function acceptRecipeLibraryBootstrapSuggestions() {
+    const selected = bootstrapSuggestions.filter((_, index) => bootstrapSelected[index] ?? true);
+    if (!selected.length) return;
+    setIsSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await acceptRecipeLibraryBootstrap(selected);
+      setShowBootstrapModal(false);
+      setBootstrapSuggestions([]);
+      setBootstrapSelected({});
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId, { showError: false });
+      setMessage(`Imported ${result.imported_count} recipe${result.imported_count === 1 ? "" : "s"}.`);
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to import suggested recipes"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
   async function duplicateSelectedPlan() {
     if (!selectedPlanId) return;
     setIsSaving(true);
@@ -2067,6 +2149,21 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         <div className="inline-flex w-fit rounded-md border border-emerald-100 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900" role="status" aria-live="polite">
           {message}
         </div>
+      ) : null}
+
+      {recipes.length < 15 ? (
+        <section className="rounded-lg border border-cyan-100 bg-cyan-50 p-4 text-sm text-cyan-950">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="text-base font-semibold text-slate-950">Bootstrap your recipe library</h3>
+              <p className="mt-1 text-cyan-900">Answer four quick preferences and import a balanced starter set across breakfast, lunch, dinner, and snacks.</p>
+            </div>
+            <button type="button" className={buttonClass} onClick={openBootstrapModal}>
+              <Soup className="h-4 w-4" aria-hidden="true" />
+              Bootstrap recipes
+            </button>
+          </div>
+        </section>
       ) : null}
 
       {view === "dashboard" ? (
@@ -3460,6 +3557,168 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
             />
           </Panel>
         </section>
+      ) : null}
+
+      {showBootstrapModal ? (
+        <div className="fixed inset-0 z-50 flex items-end bg-slate-950/40 p-0 sm:items-center sm:justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="recipe-bootstrap-title">
+          <div className="max-h-[92vh] w-full overflow-auto rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-5xl sm:rounded-2xl sm:p-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-cyan-700">Recipe library bootstrap</p>
+                <h3 id="recipe-bootstrap-title" className="mt-1 text-xl font-semibold text-slate-950">
+                  {bootstrapStep === 1 ? "Tune the starter library" : bootstrapStep === 2 ? "Suggesting recipes..." : "Review suggested recipes"}
+                </h3>
+                <p className="mt-1 text-sm text-stone-600">
+                  {bootstrapStep === 1
+                    ? "Four quick preferences, then the app drafts a complete local recipe set."
+                    : bootstrapStep === 2
+                      ? "This usually takes a moment because each recipe includes ingredients and steps."
+                      : `${selectedBootstrapCount} of ${bootstrapSuggestions.length} suggestion${bootstrapSuggestions.length === 1 ? "" : "s"} selected.`}
+                </p>
+              </div>
+              <button type="button" className={secondaryButtonClass} onClick={() => setShowBootstrapModal(false)}>
+                Close
+              </button>
+            </div>
+
+            {bootstrapStep === 1 ? (
+              <form onSubmit={runRecipeLibraryBootstrapSuggest} className="mt-5 grid gap-5">
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                    <Checkbox label="Prioritize high-protein recipes" checked={bootstrapForm.high_protein} onChange={(checked) => setBootstrapForm({ ...bootstrapForm, high_protein: checked })} />
+                  </div>
+                  <FormField id="recipe-bootstrap-max-time" label="Max cooking time" helperText="Default is 45 minutes so weeknight meals stay realistic.">
+                    <input
+                      id="recipe-bootstrap-max-time"
+                      className={inputClass}
+                      type="range"
+                      min="15"
+                      max="90"
+                      step="5"
+                      value={bootstrapForm.cooking_time_max_minutes}
+                      onChange={(event) => setBootstrapForm({ ...bootstrapForm, cooking_time_max_minutes: Number(event.target.value) })}
+                    />
+                    <p className="text-sm font-semibold text-slate-800">{bootstrapForm.cooking_time_max_minutes} minutes</p>
+                  </FormField>
+                </div>
+
+                <FormField id="recipe-bootstrap-cuisines" label="Preferred cuisines" helperText="Pick a few, or leave Any selected.">
+                  <div id="recipe-bootstrap-cuisines" className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className={`min-h-11 rounded-md px-3 py-2 text-sm font-semibold ${bootstrapForm.preferred_cuisines.length === 0 ? "bg-cyan-800 text-white" : "border border-stone-300 bg-white text-slate-700"}`}
+                      onClick={() => setBootstrapForm({ ...bootstrapForm, preferred_cuisines: [] })}
+                    >
+                      Any
+                    </button>
+                    {bootstrapCuisineOptions.map((cuisine) => {
+                      const selected = bootstrapForm.preferred_cuisines.includes(cuisine);
+                      return (
+                        <button
+                          key={cuisine}
+                          type="button"
+                          className={`min-h-11 rounded-md px-3 py-2 text-sm font-semibold capitalize ${selected ? "bg-cyan-800 text-white" : "border border-stone-300 bg-white text-slate-700"}`}
+                          onClick={() => toggleBootstrapCuisine(cuisine)}
+                        >
+                          {cuisine}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </FormField>
+
+                <fieldset className="grid gap-3 rounded-lg border border-stone-200 bg-stone-50 p-3">
+                  <legend className="px-1 text-sm font-semibold text-slate-800">Recipes per slot</legend>
+                  <div className="grid gap-3 sm:grid-cols-4">
+                    {(["breakfast", "lunch", "dinner", "snack"] as const).map((slot) => (
+                      <FormField key={slot} id={`recipe-bootstrap-count-${slot}`} label={slot[0].toUpperCase() + slot.slice(1)}>
+                        <input
+                          id={`recipe-bootstrap-count-${slot}`}
+                          className={inputClass}
+                          type="number"
+                          min="0"
+                          max={slot === "dinner" ? 30 : 20}
+                          value={bootstrapForm.counts[slot]}
+                          onChange={(event) => setBootstrapForm({ ...bootstrapForm, counts: { ...bootstrapForm.counts, [slot]: Number(event.target.value) } })}
+                        />
+                      </FormField>
+                    ))}
+                  </div>
+                </fieldset>
+
+                <div className="flex flex-wrap justify-end gap-2">
+                  <button type="button" className={secondaryButtonClass} onClick={() => setShowBootstrapModal(false)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className={buttonClass} disabled={isSaving}>
+                    {isSaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Soup className="h-4 w-4" aria-hidden="true" />}
+                    Suggest recipes
+                  </button>
+                </div>
+              </form>
+            ) : null}
+
+            {bootstrapStep === 2 ? (
+              <div className="mt-6 rounded-lg border border-cyan-100 bg-cyan-50 p-4 text-cyan-950">
+                <div className="flex items-center gap-3">
+                  <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                  <p className="font-semibold">Building a balanced starter library...</p>
+                </div>
+                <p className="mt-2 text-sm text-cyan-900">The result is local recipes, not URL imports, so the library is useful immediately.</p>
+              </div>
+            ) : null}
+
+            {bootstrapStep === 3 ? (
+              <div className="mt-5 grid gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className={secondaryButtonClass} onClick={() => setBootstrapSelected(Object.fromEntries(bootstrapSuggestions.map((_, index) => [index, true])))}>
+                      Select all
+                    </button>
+                    <button type="button" className={secondaryButtonClass} onClick={() => setBootstrapSelected(Object.fromEntries(bootstrapSuggestions.map((_, index) => [index, false])))}>
+                      Clear all
+                    </button>
+                  </div>
+                  <button type="button" className={buttonClass} disabled={isSaving || selectedBootstrapCount === 0} onClick={acceptRecipeLibraryBootstrapSuggestions}>
+                    {isSaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
+                    Import {selectedBootstrapCount} recipe{selectedBootstrapCount === 1 ? "" : "s"}
+                  </button>
+                </div>
+                <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                  {bootstrapSuggestions.map((suggestion, index) => {
+                    const selected = bootstrapSelected[index] ?? true;
+                    const totalMinutes = (suggestion.prep_minutes ?? 0) + (suggestion.cook_minutes ?? 0);
+                    return (
+                      <article key={`${suggestion.title}-${index}`} className={`rounded-lg border p-3 ${selected ? "border-cyan-200 bg-white" : "border-stone-200 bg-stone-50 opacity-75"}`}>
+                        <label className="flex min-h-11 items-start gap-3">
+                          <input
+                            type="checkbox"
+                            className="mt-1 h-4 w-4 rounded border-stone-300 text-cyan-800 focus:ring-cyan-700"
+                            aria-label={`Import ${suggestion.title}`}
+                            checked={selected}
+                            onChange={(event) => setBootstrapSelected((current) => ({ ...current, [index]: event.target.checked }))}
+                          />
+                          <span>
+                            <span className="block font-semibold text-slate-950">{suggestion.title}</span>
+                            <span className="mt-1 inline-flex rounded-full bg-cyan-50 px-2 py-1 text-xs font-semibold capitalize text-cyan-900 ring-1 ring-cyan-100">{suggestion.meal_type}</span>
+                          </span>
+                        </label>
+                        <p className="mt-3 text-sm text-stone-600">
+                          {suggestion.calories_per_serving ?? "?"} cal · {suggestion.protein_grams ?? "?"}g protein · {totalMinutes || "?"} min
+                        </p>
+                        <ul className="mt-3 grid gap-1 text-sm text-slate-700">
+                          {suggestion.ingredients.slice(0, 5).map((ingredient, ingredientIndex) => (
+                            <li key={`${ingredient.name}-${ingredientIndex}`}>- {ingredient.quantity ?? ""} {ingredient.unit ?? ""} {ingredient.name}</li>
+                          ))}
+                        </ul>
+                      </article>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
       ) : null}
 
       {isLoading ? <LoadingState label={view === "imports" ? "Loading recipe import data" : "Loading meals data"} /> : null}

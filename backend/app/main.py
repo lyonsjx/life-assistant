@@ -47,6 +47,7 @@ from .housework.routes import router as housework_router
 from .housework.seed import seed_default_housework_data
 from .insights.routes import router as insights_router
 from .insights.rules import seed_default_insight_rules
+from .meals.recipe_library_bootstrap import router as meal_library_bootstrap_router
 from .meals.routes import router as meals_router
 from .meals.seed import seed_default_meals_data
 from .reminders.routes import router as reminders_router
@@ -804,6 +805,7 @@ app.add_middleware(SecurityHeadersMiddleware)
 app.include_router(auth_router)
 app.include_router(security_router)
 app.include_router(meals_router)
+app.include_router(meal_library_bootstrap_router)
 app.include_router(calendar_router)
 app.include_router(housework_router)
 app.include_router(fitness_router)

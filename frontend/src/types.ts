@@ -2262,6 +2262,48 @@ export type NutritionWeeklyAutopilotSummary = {
   setup_status: string;
 };
 
+export type BootstrapRecipeCounts = {
+  breakfast: number;
+  lunch: number;
+  dinner: number;
+  snack: number;
+};
+
+export type BootstrapSuggestRequest = {
+  high_protein: boolean;
+  dietary_restrictions: string[];
+  cooking_time_max_minutes: number;
+  preferred_cuisines: string[];
+  counts: BootstrapRecipeCounts;
+};
+
+export type BootstrapIngredient = {
+  name: string;
+  quantity: number | null;
+  unit: string | null;
+};
+
+export type BootstrapSuggestion = {
+  title: string;
+  meal_type: "breakfast" | "lunch" | "dinner" | "snack";
+  cuisine: string | null;
+  servings: number;
+  prep_minutes: number | null;
+  cook_minutes: number | null;
+  ingredients: BootstrapIngredient[];
+  instructions: string[];
+  calories_per_serving: number | null;
+  protein_grams: number | null;
+  carbs_grams: number | null;
+  fat_grams: number | null;
+  fiber_grams: number | null;
+};
+
+export type BootstrapAcceptResponse = {
+  recipe_ids: number[];
+  imported_count: number;
+};
+
 export type RecipeImportRun = {
   id: number;
   source_url: string;
