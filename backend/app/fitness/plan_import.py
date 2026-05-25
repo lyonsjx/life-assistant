@@ -11,7 +11,7 @@ from openpyxl import load_workbook
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
-from ..models import LiftingExerciseTemplate, LiftingPlanPrescription, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate, utc_now
+from ..models import LiftingExerciseTemplate, LiftingPlanPrescription, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate, ScheduleRequest, TimeBlock, utc_now
 from ..scheduling.planner_engine import process_pending_requests
 from ..scheduling.time_utils import week_start_for
 from .scheduling_hooks import create_lifting_schedule_request
@@ -42,6 +42,11 @@ WEEKDAY_PATTERNS = {
     5: re.compile(r"\b(sat|saturday)\b", re.IGNORECASE),
     6: re.compile(r"\b(sun|sunday)\b", re.IGNORECASE),
 }
+DAY_PREFIX_PATTERN = re.compile(
+    r"^\s*(mon(?:day)?|tue(?:s(?:day)?)?|wed(?:s|nesday)?|thu(?:r|rs|rsday)?|thursday|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\s*(?:—|-|:)\s*(.+)$",
+    re.IGNORECASE,
+)
+CANCELLED_DUPLICATE_NOTE = "cancellation_reason=dedup_cleanup_2026_05"
 
 
 class ParsedExerciseTemplate(BaseModel):
@@ -299,7 +304,9 @@ def locate_header(sheet: Any) -> tuple[int, dict[str, int]] | None:
 
 def parse_template_sheet(sheet: Any, header: tuple[int, dict[str, int]], warnings: list[str]) -> ParsedWorkoutTemplate:
     header_row, columns = header
-    title = clean_template_title(first_non_empty(sheet[1]) or sheet.title)
+    raw_title = first_non_empty(sheet[1]) or sheet.title
+    title = clean_template_title(raw_title)
+    day_token = day_prefix_token(raw_title)
     day_name = read_day_name(sheet, columns) or infer_day_name_from_title(title)
     exercises_by_name: dict[str, list[dict[str, Any]]] = defaultdict(list)
     order: list[str] = []
@@ -357,7 +364,7 @@ def parse_template_sheet(sheet: Any, header: tuple[int, dict[str, int]], warning
     return ParsedWorkoutTemplate(
         name=title,
         day_name=day_name,
-        weekday=extract_weekday(title),
+        weekday=extract_weekday(day_token or raw_title),
         focus=derive_template_focus(title),
         description=template_description(title, day_name),
         exercises=exercises,
@@ -595,7 +602,7 @@ def schedule_upcoming_workouts(
                     select(LiftingWorkout).where(
                         LiftingWorkout.planned_date >= target_week_start,
                         LiftingWorkout.planned_date <= target_week_end,
-                        LiftingWorkout.workout_template_id == template.id,
+                        LiftingWorkout.focus == template.focus,
                         LiftingWorkout.status.in_(["planned", "scheduled", "completed"]),
                     )
                 ).first()
@@ -641,7 +648,19 @@ def first_non_empty(row: Any) -> str | None:
 def clean_template_title(value: str) -> str:
     title = re.sub(r"\s+", " ", value).strip()
     title = re.sub(r"\s+[—-]\s+Entry$", "", title, flags=re.IGNORECASE)
-    return title
+    return strip_day_prefix(title)
+
+
+def day_prefix_token(title: str) -> str | None:
+    match = DAY_PREFIX_PATTERN.match(title)
+    return match.group(1) if match else None
+
+
+def strip_day_prefix(title: str) -> str:
+    match = DAY_PREFIX_PATTERN.match(title)
+    if not match:
+        return title.strip()
+    return match.group(2).strip()
 
 
 def read_day_name(sheet: Any, columns: dict[str, int]) -> str | None:
@@ -668,6 +687,14 @@ def extract_weekday(value: str) -> int | None:
 
 def derive_template_focus(name: str) -> str:
     lowered = name.lower()
+    if "lower a" in lowered or "squat" in lowered:
+        return "lower_a"
+    if "lower b" in lowered or "deadlift" in lowered:
+        return "lower_b"
+    if "upper a" in lowered or ("bench" in lowered and ("heavy" in lowered or "pull" in lowered)):
+        return "upper_a"
+    if "upper b" in lowered or ("bench" in lowered and ("volume" in lowered or "accessory" in lowered)):
+        return "upper_b"
     if "deadlift" in lowered or "squat" in lowered:
         return "strength"
     if "bench" in lowered and ("volume" in lowered or "accessory" in lowered):
@@ -800,4 +827,122 @@ def is_suspicious_weight(exercise_name: str, weight: float | None) -> bool:
 
 
 def estimate_template_duration(template: LiftingWorkoutTemplate) -> int:
-    return 60 if template.focus in {"strength", "hypertrophy"} else 45
+    return 60 if template.focus in {"strength", "hypertrophy", "lower_a", "lower_b", "upper_a", "upper_b"} else 45
+
+
+def duplicate_lifting_workouts_for_focus_week(session: Session, *, focus: str, planned_date: date, keep_id: int | None) -> list[LiftingWorkout]:
+    start = week_start_for(planned_date)
+    end = start + timedelta(days=6)
+    workouts = list(
+        session.exec(
+            select(LiftingWorkout)
+            .where(
+                LiftingWorkout.focus == focus,
+                LiftingWorkout.planned_date >= start,
+                LiftingWorkout.planned_date <= end,
+                LiftingWorkout.status.in_(["planned", "scheduled"]),
+            )
+            .order_by(LiftingWorkout.planned_date, LiftingWorkout.updated_at.desc(), LiftingWorkout.created_at.desc())
+        ).all()
+    )
+    return [workout for workout in workouts if workout.id != keep_id]
+
+
+def linked_time_block_for_lifting_workout(session: Session, workout: LiftingWorkout) -> TimeBlock | None:
+    if workout.planner_time_block_id is not None:
+        block = session.get(TimeBlock, workout.planner_time_block_id)
+        if block is not None:
+            return block
+    if workout.id is None:
+        return None
+    return session.exec(
+        select(TimeBlock).where(
+            TimeBlock.source_type == "LiftingWorkout",
+            TimeBlock.source_id == workout.id,
+        )
+    ).first()
+
+
+def append_cancellation_note(notes: str | None, reason: str) -> str:
+    if notes and reason in notes:
+        return notes
+    return f"{notes.rstrip()}\n\n{reason}" if notes else reason
+
+
+def cancel_lifting_workout_triplet(session: Session, workout: LiftingWorkout, *, reason: str = CANCELLED_DUPLICATE_NOTE) -> None:
+    if workout.status == "cancelled":
+        return
+    workout.status = "cancelled"
+    workout.notes = append_cancellation_note(workout.notes, reason)
+    workout.updated_at = utc_now()
+    session.add(workout)
+    if workout.schedule_request_id is not None:
+        request = session.get(ScheduleRequest, workout.schedule_request_id)
+        if request is not None:
+            request.status = "cancelled"
+            request.updated_at = utc_now()
+            session.add(request)
+    block = linked_time_block_for_lifting_workout(session, workout)
+    if block is not None:
+        block.status = "cancelled"
+        block.updated_at = utc_now()
+        session.add(block)
+
+
+def cleanup_duplicate_workouts(session: Session) -> dict[str, int]:
+    templates_cleaned = 0
+    workouts_cleaned = 0
+    workouts_cancelled = 0
+    template_by_id: dict[int, LiftingWorkoutTemplate] = {}
+    for template in session.exec(select(LiftingWorkoutTemplate)).all():
+        if template.id is not None:
+            template_by_id[template.id] = template
+        clean_name = clean_template_title(template.name)
+        clean_focus = derive_template_focus(clean_name)
+        changed = False
+        if clean_name != template.name:
+            template.name = clean_name
+            changed = True
+        if clean_focus != "other" and template.focus != clean_focus:
+            template.focus = clean_focus
+            changed = True
+        if changed:
+            template.updated_at = utc_now()
+            session.add(template)
+            templates_cleaned += 1
+    session.flush()
+
+    for workout in session.exec(select(LiftingWorkout)).all():
+        changed = False
+        clean_title = clean_template_title(workout.title)
+        if clean_title != workout.title:
+            workout.title = clean_title
+            changed = True
+        template = template_by_id.get(workout.workout_template_id or 0)
+        if template is not None:
+            if workout.title != template.name:
+                workout.title = template.name
+                changed = True
+            if workout.focus != template.focus:
+                workout.focus = template.focus
+                changed = True
+        if changed:
+            workout.updated_at = utc_now()
+            session.add(workout)
+            workouts_cleaned += 1
+    session.flush()
+
+    grouped: dict[tuple[date, str], list[LiftingWorkout]] = defaultdict(list)
+    for workout in session.exec(select(LiftingWorkout).where(LiftingWorkout.status.in_(["planned", "scheduled"]))).all():
+        grouped[(week_start_for(workout.planned_date), workout.focus)].append(workout)
+    for workouts in grouped.values():
+        if len(workouts) <= 1:
+            continue
+        keep = max(workouts, key=lambda item: item.updated_at or item.created_at)
+        for workout in workouts:
+            if workout.id == keep.id:
+                continue
+            cancel_lifting_workout_triplet(session, workout, reason=CANCELLED_DUPLICATE_NOTE)
+            workouts_cancelled += 1
+    session.commit()
+    return {"templates_cleaned": templates_cleaned, "workouts_cleaned": workouts_cleaned, "workouts_cancelled": workouts_cancelled}

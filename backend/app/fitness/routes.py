@@ -61,7 +61,17 @@ from ..scheduling.planner_engine import process_pending_requests
 from .garmin.routes import router as garmin_router
 from .garmin.sync import garmin_summary
 from .metrics import recalculate_weekly_metrics, week_start_for
-from .plan_import import ImportSummary, estimate_template_duration, import_parsed_plan, parse_workout_plan_xlsx
+from .plan_import import (
+    CANCELLED_DUPLICATE_NOTE,
+    ImportSummary,
+    cancel_lifting_workout_triplet,
+    clean_template_title,
+    duplicate_lifting_workouts_for_focus_week,
+    estimate_template_duration,
+    import_parsed_plan,
+    linked_time_block_for_lifting_workout,
+    parse_workout_plan_xlsx,
+)
 from .scheduling_hooks import (
     create_lifting_schedule_request,
     create_next_week_fitness_requests,
@@ -208,9 +218,20 @@ def linked_lifting_time_block(session: Session, workout: LiftingWorkout) -> Time
     ).first()
 
 
-def overlap_for_lifting_move(session: Session, *, target_date: date, start_time: time, end_time: time, current_block_id: int | None) -> TimeBlock | None:
+def overlap_for_lifting_move(
+    session: Session,
+    *,
+    target_date: date,
+    start_time: time,
+    end_time: time,
+    current_block_id: int | None,
+    ignored_block_ids: set[int] | None = None,
+) -> TimeBlock | None:
+    ignored_block_ids = ignored_block_ids or set()
     for block in day_blocks(session, target_date):
         if current_block_id is not None and block.id == current_block_id:
+            continue
+        if block.id in ignored_block_ids:
             continue
         if overlaps(start_time, end_time, block.start_time, block.end_time):
             return block
@@ -972,7 +993,23 @@ def reschedule_lifting_workout(workout_id: int, payload: LiftingWorkoutReschedul
     if minutes_from_time(end_time) <= minutes_from_time(start_time):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Workout end_time must be after start_time")
 
-    overlapping = overlap_for_lifting_move(session, target_date=payload.planned_date, start_time=start_time, end_time=end_time, current_block_id=block.id if block else None)
+    template = session.get(LiftingWorkoutTemplate, workout.workout_template_id) if workout.workout_template_id is not None else None
+    target_focus = template.focus if template is not None else workout.focus
+    target_title = clean_template_title(template.name if template is not None else workout.title)
+    duplicate_workouts = duplicate_lifting_workouts_for_focus_week(session, focus=target_focus, planned_date=payload.planned_date, keep_id=workout.id)
+    duplicate_block_ids = {
+        duplicate_block.id
+        for duplicate in duplicate_workouts
+        if (duplicate_block := linked_time_block_for_lifting_workout(session, duplicate)) is not None and duplicate_block.id is not None
+    }
+    overlapping = overlap_for_lifting_move(
+        session,
+        target_date=payload.planned_date,
+        start_time=start_time,
+        end_time=end_time,
+        current_block_id=block.id if block else None,
+        ignored_block_ids=duplicate_block_ids,
+    )
     if overlapping is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=format_overlap_detail(overlapping))
 
@@ -989,6 +1026,8 @@ def reschedule_lifting_workout(workout_id: int, payload: LiftingWorkoutReschedul
     request.updated_at = utc_now()
 
     workout.planned_date = payload.planned_date
+    workout.title = target_title
+    workout.focus = target_focus
     workout.status = "scheduled"
     workout.schedule_request_id = request.id
     workout.notes = append_change_note(workout.notes, payload.notes_for_change)
@@ -1023,6 +1062,8 @@ def reschedule_lifting_workout(workout_id: int, payload: LiftingWorkoutReschedul
 
     session.add(request)
     session.add(workout)
+    for duplicate in duplicate_workouts:
+        cancel_lifting_workout_triplet(session, duplicate, reason=CANCELLED_DUPLICATE_NOTE)
     session.commit()
     session.refresh(workout)
     record_audit_log(

@@ -158,8 +158,12 @@ def test_reschedule_lifting_workout_updates_triplet(client: TestClient) -> None:
 
 
 def test_reschedule_lifting_workout_overlap_returns_409(client: TestClient) -> None:
-    first_template = first_lifting_template(client)
-    second_template = first_lifting_template(client, skip_id=first_template["id"])
+    first_response = client.post("/fitness/lifting/templates", json={"name": "Conflict Lower", "focus": "lower"})
+    second_response = client.post("/fitness/lifting/templates", json={"name": "Conflict Upper", "focus": "upper"})
+    assert first_response.status_code == 201
+    assert second_response.status_code == 201
+    first_template = first_response.json()
+    second_template = second_response.json()
     target_date = date.today() + timedelta(days=45)
     create_adhoc_lift(client, template_id=first_template["id"], planned_date=target_date, start="10:00", end="11:00")
     workout = create_adhoc_lift(client, template_id=second_template["id"], planned_date=target_date + timedelta(days=1), start="12:00", end="13:00")

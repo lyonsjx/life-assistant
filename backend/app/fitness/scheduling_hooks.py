@@ -169,14 +169,37 @@ def create_next_week_fitness_requests(session: Session, *, week_start: date) -> 
     ).all():
         create_running_schedule_request(session, workout)
         created += 1
-    for workout in session.exec(
+    lifting_week = list(session.exec(
         select(LiftingWorkout).where(
             LiftingWorkout.planned_date >= week_start,
             LiftingWorkout.planned_date <= end,
             LiftingWorkout.status.in_(["planned", "scheduled"]),
-            LiftingWorkout.planner_time_block_id == None,  # noqa: E711
         )
-    ).all():
+        .order_by(LiftingWorkout.planned_date, LiftingWorkout.created_at)
+    ).all())
+    def has_active_lifting_request_or_block(workout: LiftingWorkout) -> bool:
+        if workout.planner_time_block_id is not None:
+            block = session.get(TimeBlock, workout.planner_time_block_id)
+            if block is not None and block.status not in {"cancelled", "skipped", "archived"}:
+                return True
+        if workout.schedule_request_id is not None:
+            request = session.get(ScheduleRequest, workout.schedule_request_id)
+            if request is not None and request.status in {"pending", "scheduled"}:
+                return True
+        return False
+
+    handled_lifting_focuses = {
+        workout.focus
+        for workout in lifting_week
+        if workout.fitness_plan_id is None and has_active_lifting_request_or_block(workout)
+    }
+    for workout in lifting_week:
+        if has_active_lifting_request_or_block(workout):
+            continue
+        if workout.fitness_plan_id is None and workout.focus in handled_lifting_focuses:
+            continue
         create_lifting_schedule_request(session, workout)
+        if workout.fitness_plan_id is None:
+            handled_lifting_focuses.add(workout.focus)
         created += 1
     return created

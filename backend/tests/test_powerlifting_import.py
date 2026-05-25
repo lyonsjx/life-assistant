@@ -168,7 +168,7 @@ def test_synthetic_future_workbook_with_different_sheet_names_parses(tmp_path: P
     parsed = parse_workout_plan_xlsx(workbook_path)
 
     assert len(parsed.templates) == 2
-    assert [template.name for template in parsed.templates] == ["Wednesday — Full Body", "Sat - Upper Pump"]
+    assert [template.name for template in parsed.templates] == ["Full Body", "Upper Pump"]
     assert [template.weekday for template in parsed.templates] == [2, 5]
     assert len(parsed.historical_sets) == 1
 
