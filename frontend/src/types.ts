@@ -2131,6 +2131,11 @@ export type MealPlanEntry = {
 export type NewMealPlanEntry = Omit<MealPlanEntry, "id" | "created_at" | "updated_at">;
 export type MealPlanEntryUpdate = Partial<Omit<NewMealPlanEntry, "meal_plan_id">>;
 
+export type MealPlanEntrySwapOption = {
+  recipe: Recipe;
+  score: number;
+};
+
 export type MealMacroTotals = {
   calories: number;
   protein_g: number;

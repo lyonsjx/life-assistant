@@ -146,6 +146,7 @@ import type {
   MealPlan,
   MealPlanDetail,
   MealPlanEntry,
+  MealPlanEntrySwapOption,
   MealPlanEntryUpdate,
   MealPlanGenerateRequest,
   MealPlanUpdate,
@@ -2176,6 +2177,10 @@ export function updateMealPlanEntry(entryId: number, entry: MealPlanEntryUpdate)
     method: "PATCH",
     body: JSON.stringify(entry),
   });
+}
+
+export function getMealPlanEntrySwapOptions(planId: number, entryId: number): Promise<MealPlanEntrySwapOption[]> {
+  return request<MealPlanEntrySwapOption[]>(`/meals/plans/${planId}/entries/${entryId}/swap-options`);
 }
 
 export function rateMealPlanEntry(planId: number, entryId: number, rating: -1 | 0 | 1): Promise<MealPlanEntry> {

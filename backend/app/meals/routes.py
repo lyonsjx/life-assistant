@@ -104,7 +104,7 @@ from ..assistant.openai_client import ai_assistant_available, generate_ai_respon
 from .bulk_import_service import import_selected_recipes, parse_site_import_previews
 from .grocery import generate_grocery_list_from_meal_plan, grocery_list_as_text
 from .importer import RecipeListicleImportResult, approve_recipe_import, import_recipe_url, import_recipe_url_or_listicle, reject_recipe_import
-from .meal_planning import duplicate_meal_plan, filter_recipes, generate_simple_meal_plan, meal_plan_macro_rollup, pick_recipe, recently_planned_recipe_ids, recipe_tag_lookup
+from .meal_planning import duplicate_meal_plan, filter_recipes, generate_simple_meal_plan, meal_entry_swap_options, meal_plan_macro_rollup, pick_recipe, recently_planned_recipe_ids, recipe_tag_lookup
 from .normalization import GROCERY_CATEGORIES, normalize_ingredient_name, parse_ingredient_line
 from .pantry import (
     add_low_stock_items_to_grocery_list,
@@ -148,6 +148,11 @@ class RecipeListicleImportResponse(BaseModel):
 
 class MealPlanEntryRatingRequest(BaseModel):
     rating: Literal[-1, 0, 1]
+
+
+class MealPlanEntrySwapOption(BaseModel):
+    recipe: RecipeRead
+    score: float
 
 
 class BulkRecipeImportSuccess(BaseModel):
@@ -1515,10 +1520,20 @@ def update_meal_plan_entry(entry_id: int, entry_update: MealPlanEntryUpdate, ses
     entry = session.get(MealPlanEntry, entry_id)
     if entry is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meal plan entry not found")
+    old_recipe_id = entry.recipe_id
+    old_rating = entry.rating
     for field, value in entry_update.model_dump(exclude_unset=True).items():
         setattr(entry, field, value)
     entry.updated_at = utc_now()
     session.add(entry)
+    session.flush()
+    changed_fields = entry_update.model_fields_set
+    if "recipe_id" in changed_fields or "rating" in changed_fields:
+        recipe_ids_to_refresh = {recipe_id for recipe_id in (old_recipe_id, entry.recipe_id) if recipe_id is not None}
+        for recipe_id in recipe_ids_to_refresh:
+            update_recipe_rating_aggregates(session, recipe_id)
+    elif old_rating != entry.rating and entry.recipe_id is not None:
+        update_recipe_rating_aggregates(session, entry.recipe_id)
     session.commit()
     session.refresh(entry)
     return entry
@@ -1530,6 +1545,23 @@ def rate_plan_entry(meal_plan_id: int, entry_id: int, request: MealPlanEntryRati
         return rate_meal_entry(session, meal_plan_id, entry_id, request.rating)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/plans/{meal_plan_id}/entries/{entry_id}/swap-options", response_model=list[MealPlanEntrySwapOption])
+def get_meal_entry_swap_options(
+    meal_plan_id: int,
+    entry_id: int,
+    limit: int = Query(default=3, ge=1, le=6),
+    session: Session = Depends(get_session),
+) -> list[MealPlanEntrySwapOption]:
+    meal_plan = session.get(MealPlan, meal_plan_id)
+    if meal_plan is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meal plan not found")
+    entry = session.get(MealPlanEntry, entry_id)
+    if entry is None or entry.meal_plan_id != meal_plan_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meal plan entry not found")
+    options = meal_entry_swap_options(session, meal_plan, entry, limit=limit)
+    return [MealPlanEntrySwapOption(recipe=recipe, score=score) for recipe, score in options]
 
 
 @router.delete("/plans/entries/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)

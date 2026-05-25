@@ -19,7 +19,7 @@ from app.meals.robots_checker import RobotsResult, block_private_target, normali
 from app.meals.recipe_discovery import is_obvious_non_recipe_url, sitemap_is_likely_recipe_catalog
 from app.meals.recipe_dedupe import find_likely_duplicate_recipe, normalize_title, record_possible_duplicate_recipe
 from app.meals.importer import create_recipe_from_parsed, fetch_url
-from app.meals.meal_planning import generate_simple_meal_plan
+from app.meals.meal_planning import generate_simple_meal_plan, meal_entry_swap_options, pick_recipe
 from app.meals.sitemap_parser import parse_sitemap_xml
 from app.meals.seed import seed_default_meals_data
 from app.meals.normalization import format_grocery_quantity, parse_ingredient_line, round_grocery_quantity
@@ -930,6 +930,34 @@ def test_meal_entry_thumbs_down_updates_recipe_and_generator_avoids_it(client: T
     assert disliked["id"] not in recipe_ids
 
 
+def test_swapping_rated_meal_entry_refreshes_recipe_rating_aggregates(client: TestClient) -> None:
+    week_start = date(2026, 5, 18)
+    plan = client.post("/meals/plans", json={"week_start_date": week_start.isoformat(), "name": "Swap rating week"}).json()
+    old_recipe = client.post("/meals/recipes", json={"title": "Old Dinner", "servings": 1, "meal_type": "dinner"}).json()
+    new_recipe = client.post("/meals/recipes", json={"title": "New Dinner", "servings": 1, "meal_type": "dinner"}).json()
+    entry = client.post(
+        f"/meals/plans/{plan['id']}/entries",
+        json={
+            "meal_plan_id": plan["id"],
+            "recipe_id": old_recipe["id"],
+            "date": week_start.isoformat(),
+            "meal_slot": "dinner",
+            "servings_planned": 1,
+        },
+    ).json()
+
+    client.patch(f"/meals/plans/{plan['id']}/entries/{entry['id']}/rating", json={"rating": -1})
+    response = client.patch(f"/meals/plans/entries/{entry['id']}", json={"recipe_id": new_recipe["id"], "rating": None})
+
+    assert response.status_code == 200
+    assert response.json()["recipe_id"] == new_recipe["id"]
+    assert response.json()["rating"] is None
+    old_detail = client.get(f"/meals/recipes/{old_recipe['id']}").json()["recipe"]
+    new_detail = client.get(f"/meals/recipes/{new_recipe['id']}").json()["recipe"]
+    assert old_detail["thumbs_down_count"] == 0
+    assert new_detail["thumbs_down_count"] == 0
+
+
 def test_meal_plan_slot_gap_creates_placeholder_and_review_item(db_session: Session) -> None:
     add_test_recipe(db_session, "Reliable Dinner", meal_type="dinner")
 
@@ -1006,6 +1034,59 @@ def test_meal_plan_forced_repeat_records_warning(db_session: Session) -> None:
 
     assert [entry.recipe_id for entry in entries] == [recipe.id, recipe.id, recipe.id]
     assert "Repeated 'Only Dinner' because only 1 dinner recipes are available." in (plan.notes or "")
+
+
+def test_pick_recipe_hard_skips_recipe_ids(db_session: Session) -> None:
+    first = add_test_recipe(db_session, "Dinner Alpha", meal_type="dinner")
+    second = add_test_recipe(db_session, "Dinner Beta", meal_type="dinner")
+    first.recommendation_score = 90
+    second.recommendation_score = 80
+
+    picked = pick_recipe([first, second], "dinner", set(), 0, skip_recipe_ids={first.id})
+
+    assert picked is not None
+    assert picked.id == second.id
+
+
+def test_meal_entry_swap_options_skip_current_and_respect_recent_penalty(db_session: Session) -> None:
+    week_start = date(2026, 5, 18)
+    current = add_test_recipe(db_session, "Current Dinner", meal_type="dinner", favorite=True)
+    recent_favorite = add_test_recipe(db_session, "Recent Favorite Dinner", meal_type="dinner", favorite=True)
+    alpha = add_test_recipe(db_session, "Dinner Alpha", meal_type="dinner")
+    beta = add_test_recipe(db_session, "Dinner Beta", meal_type="dinner")
+    gamma = add_test_recipe(db_session, "Dinner Gamma", meal_type="dinner")
+    plan = MealPlan(week_start_date=week_start, name="Swap week")
+    old_plan = MealPlan(week_start_date=week_start - timedelta(days=7), name="Last week")
+    db_session.add(plan)
+    db_session.add(old_plan)
+    db_session.flush()
+    entry = MealPlanEntry(
+        meal_plan_id=plan.id,
+        recipe_id=current.id,
+        date=week_start,
+        meal_slot="dinner",
+        servings_planned=1,
+    )
+    db_session.add(entry)
+    db_session.add(
+        MealPlanEntry(
+            meal_plan_id=old_plan.id,
+            recipe_id=recent_favorite.id,
+            date=week_start - timedelta(days=7),
+            meal_slot="dinner",
+            servings_planned=1,
+        )
+    )
+    db_session.commit()
+    db_session.refresh(plan)
+    db_session.refresh(entry)
+
+    options = meal_entry_swap_options(db_session, plan, entry, limit=3)
+    option_ids = [recipe.id for recipe, _score in options]
+
+    assert current.id not in option_ids
+    assert option_ids == [alpha.id, beta.id, gamma.id]
+    assert recent_favorite.id not in option_ids
 
 
 def create_recipe_with_ingredient(client: TestClient, title: str, ingredient: dict) -> int:

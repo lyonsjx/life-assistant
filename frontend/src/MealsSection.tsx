@@ -57,6 +57,7 @@ import {
   getGroceryStores,
   getLowStockPantryItems,
   getMealGroceryCategories,
+  getMealPlanEntrySwapOptions,
   getMealPlan,
   getMealPlans,
   getMealPrepSessions,
@@ -115,6 +116,7 @@ import type {
   MealPlan,
   MealPlanDetail,
   MealPlanEntry,
+  MealPlanEntrySwapOption,
   MealPrepSession,
   MealsDashboardSummary,
   NewGroceryListItem,
@@ -626,6 +628,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [mealPlans, setMealPlans] = useState<MealPlan[]>([]);
   const [selectedPlanId, setSelectedPlanId] = useState<number | null>(null);
   const [selectedPlan, setSelectedPlan] = useState<MealPlanDetail | null>(null);
+  const [openSwapEntryId, setOpenSwapEntryId] = useState<number | null>(null);
+  const [swapOptions, setSwapOptions] = useState<Record<number, MealPlanEntrySwapOption[]>>({});
   const [groceryLists, setGroceryLists] = useState<GroceryList[]>([]);
   const [selectedGroceryListId, setSelectedGroceryListId] = useState<number | null>(null);
   const [selectedGroceryList, setSelectedGroceryList] = useState<GroceryListDetail | null>(null);
@@ -1857,6 +1861,49 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     }
   }
 
+  function rememberRecipe(recipe: Recipe) {
+    setRecipes((current) => (current.some((item) => item.id === recipe.id) ? current.map((item) => (item.id === recipe.id ? recipe : item)) : [...current, recipe]));
+  }
+
+  async function openMealSwap(entry: MealPlanEntry) {
+    if (!entry.meal_plan_id) return;
+    const shouldOpen = openSwapEntryId !== entry.id;
+    setOpenSwapEntryId(shouldOpen ? entry.id : null);
+    if (!shouldOpen) return;
+    setError(null);
+    try {
+      const options = await getMealPlanEntrySwapOptions(entry.meal_plan_id, entry.id);
+      setSwapOptions((current) => ({ ...current, [entry.id]: options }));
+      options.forEach((option) => rememberRecipe(option.recipe));
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to load meal swaps"));
+      setOpenSwapEntryId(null);
+    }
+  }
+
+  async function swapMealEntry(entry: MealPlanEntry, option: MealPlanEntrySwapOption) {
+    const previous = entry;
+    rememberRecipe(option.recipe);
+    setOpenSwapEntryId(null);
+    const optimistic: Partial<MealPlanEntry> = {
+      recipe_id: option.recipe.id,
+      servings_planned: option.recipe.servings || 1,
+      status: "planned",
+      notes: null,
+      rating: null,
+    };
+    patchMealEntryLocally(entry.id, optimistic);
+    try {
+      const updated = await updateMealPlanEntry(entry.id, optimistic);
+      patchMealEntryLocally(entry.id, updated);
+      setMessage(`Swapped in ${option.recipe.title}.`);
+      await loadMeals(selectedPlanId, selectedGroceryListId, option.recipe.id, { showError: false });
+    } catch (caught) {
+      patchMealEntryLocally(entry.id, previous);
+      setError(friendlyErrorMessage(caught, "Unable to swap meal"));
+    }
+  }
+
   function togglePrepRecipe(recipeId: number, checked: boolean) {
     const nextIds = checked ? Array.from(new Set([...prepRecipeIds, recipeId])) : prepRecipeIds.filter((id) => id !== recipeId);
     setMealPrepForm({ ...mealPrepForm, recipes_to_prep: JSON.stringify(nextIds) });
@@ -2383,6 +2430,10 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 recipeName={recipeName}
                 empty="No meals planned today."
                 onRate={rateEntry}
+                openSwapEntryId={openSwapEntryId}
+                swapOptions={swapOptions}
+                onOpenSwap={openMealSwap}
+                onSwap={swapMealEntry}
                 onStatus={(entry, status) =>
                   status === "cooked"
                     ? markMealPlanEntryMade(entry.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId))
@@ -2927,7 +2978,18 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                               </div>
                               {entry.recipe_id == null && entry.notes ? <p className="mt-1 text-xs text-amber-700">{entry.notes}</p> : null}
                               <p className="mt-1 text-xs text-stone-500">{entry.status} - {entry.servings_planned} serving{entry.servings_planned === 1 ? "" : "s"}</p>
-                              {entry.recipe_id != null ? <MealRatingButtons entry={entry} onRate={rateEntry} /> : null}
+                              {entry.recipe_id != null ? (
+                                <div className="mt-2 flex flex-wrap items-start gap-2">
+                                  <MealRatingButtons entry={entry} onRate={rateEntry} />
+                                  <MealSwapMenu
+                                    entry={entry}
+                                    isOpen={openSwapEntryId === entry.id}
+                                    options={swapOptions[entry.id]}
+                                    onToggle={openMealSwap}
+                                    onSwap={swapMealEntry}
+                                  />
+                                </div>
+                              ) : null}
                               <div className="mt-2 flex flex-wrap gap-1">
                                 {(entry.recipe_id == null ? ["skipped", "moved"] : ["cooked", "skipped", "moved"]).map((status) => (
                                   <button
@@ -4081,12 +4143,20 @@ function MealEntryList({
   recipeName,
   empty,
   onRate,
+  openSwapEntryId,
+  swapOptions,
+  onOpenSwap,
+  onSwap,
   onStatus,
 }: {
   entries: MealPlanEntry[];
   recipeName: (recipeId: number | null) => string;
   empty: string;
   onRate: (entry: MealPlanEntry, rating: -1 | 1) => void;
+  openSwapEntryId: number | null;
+  swapOptions: Record<number, MealPlanEntrySwapOption[]>;
+  onOpenSwap: (entry: MealPlanEntry) => void;
+  onSwap: (entry: MealPlanEntry, option: MealPlanEntrySwapOption) => void;
   onStatus: (entry: MealPlanEntry, status: string) => void;
 }) {
   if (entries.length === 0) return <p className="text-sm text-stone-500">{empty}</p>;
@@ -4099,7 +4169,18 @@ function MealEntryList({
           <p className="mt-1 text-sm capitalize text-stone-500">
             {entry.meal_slot.replace("_", " ")} - {entry.status}
           </p>
-          {entry.recipe_id != null ? <MealRatingButtons entry={entry} onRate={onRate} /> : null}
+          {entry.recipe_id != null ? (
+            <div className="mt-2 flex flex-wrap items-start gap-2">
+              <MealRatingButtons entry={entry} onRate={onRate} />
+              <MealSwapMenu
+                entry={entry}
+                isOpen={openSwapEntryId === entry.id}
+                options={swapOptions[entry.id]}
+                onToggle={onOpenSwap}
+                onSwap={onSwap}
+              />
+            </div>
+          ) : null}
           <div className="mt-2 flex flex-wrap gap-1">
             {(entry.recipe_id == null ? ["skipped", "moved"] : ["cooked", "skipped", "moved"]).map((status) => (
               <button key={status} type="button" className="rounded border border-stone-300 bg-white px-2 py-1 text-xs capitalize" onClick={() => onStatus(entry, status)}>
@@ -4134,6 +4215,55 @@ function MealRatingButtons({ entry, onRate }: { entry: MealPlanEntry; onRate: (e
       >
         👎
       </button>
+    </div>
+  );
+}
+
+function MealSwapMenu({
+  entry,
+  isOpen,
+  options,
+  onToggle,
+  onSwap,
+}: {
+  entry: MealPlanEntry;
+  isOpen: boolean;
+  options: MealPlanEntrySwapOption[] | undefined;
+  onToggle: (entry: MealPlanEntry) => void;
+  onSwap: (entry: MealPlanEntry, option: MealPlanEntrySwapOption) => void;
+}) {
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        className="min-h-11 rounded-md border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-cyan-800 shadow-sm hover:bg-cyan-50"
+        aria-expanded={isOpen}
+        aria-haspopup="menu"
+        onClick={() => onToggle(entry)}
+      >
+        Swap
+      </button>
+      {isOpen ? (
+        <div className="absolute right-0 z-30 mt-2 w-72 rounded-lg border border-stone-200 bg-white p-2 shadow-xl" role="menu">
+          <p className="px-2 pb-2 text-xs font-semibold uppercase tracking-wide text-stone-500">Best alternatives</p>
+          {options === undefined ? <p className="px-2 py-3 text-sm text-stone-500">Finding swaps...</p> : null}
+          {options?.length === 0 ? <p className="px-2 py-3 text-sm text-stone-500">No other recipes match this slot yet.</p> : null}
+          {options?.map((option) => (
+            <button
+              key={option.recipe.id}
+              type="button"
+              role="menuitem"
+              className="block min-h-11 w-full rounded-md px-2 py-2 text-left text-sm hover:bg-stone-50 focus:bg-stone-50"
+              onClick={() => onSwap(entry, option)}
+            >
+              <span className="block font-semibold text-slate-900">{option.recipe.title}</span>
+              <span className="block text-xs text-stone-500">
+                {option.recipe.meal_type} · {option.recipe.total_minutes ? `${option.recipe.total_minutes} min · ` : ""}score {Math.round(option.score)}
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

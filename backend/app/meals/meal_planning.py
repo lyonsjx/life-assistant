@@ -320,22 +320,55 @@ def pick_recipe(
     start_index: int,
     *,
     recent_recipe_ids: set[int] | None = None,
+    skip_recipe_ids: set[int] | None = None,
 ) -> Recipe | None:
     recent_recipe_ids = recent_recipe_ids or set()
-    candidates = [recipe for recipe in recipes if recipe.meal_type == slot]
+    skip_recipe_ids = skip_recipe_ids or set()
+    candidates = [recipe for recipe in recipes if recipe.meal_type == slot and recipe.id not in skip_recipe_ids]
     if not candidates:
         return None
 
     def scored(recipe: Recipe) -> tuple[float, str]:
-        score = recipe.recommendation_score
-        if recipe.id in recent_recipe_ids:
-            score -= RECENT_PLAN_PENALTY
-        return (-score, recipe.title.lower())
+        return (-effective_recipe_score(recipe, recent_recipe_ids), recipe.title.lower())
 
     ordered = sorted(candidates, key=scored)
     unused = [recipe for recipe in ordered if recipe.id not in used_ids]
     pool = unused or ordered
     return pool[start_index % len(pool)] if pool else None
+
+
+def effective_recipe_score(recipe: Recipe, recent_recipe_ids: set[int] | None = None) -> float:
+    score = float(recipe.recommendation_score or 0)
+    if recipe.id in (recent_recipe_ids or set()):
+        score -= RECENT_PLAN_PENALTY
+    return score
+
+
+def meal_entry_swap_options(session: Session, meal_plan: MealPlan, entry: MealPlanEntry, *, limit: int = 3) -> list[tuple[Recipe, float]]:
+    recipes = filter_recipes(session, MealPlanGenerateRequest(week_start_date=meal_plan.week_start_date))
+    recent_ids = recently_planned_recipe_ids(session, meal_plan.week_start_date)
+    plan_entries = list(session.exec(select(MealPlanEntry).where(MealPlanEntry.meal_plan_id == meal_plan.id)).all())
+    used_ids = {
+        existing.recipe_id
+        for existing in plan_entries
+        if existing.id != entry.id and existing.recipe_id is not None
+    }
+    skip_ids = {entry.recipe_id} if entry.recipe_id is not None else set()
+    options: list[tuple[Recipe, float]] = []
+    for _ in range(limit):
+        recipe = pick_recipe(
+            recipes,
+            entry.meal_slot,
+            used_ids,
+            0,
+            recent_recipe_ids=recent_ids,
+            skip_recipe_ids=skip_ids,
+        )
+        if recipe is None or recipe.id is None:
+            break
+        options.append((recipe, effective_recipe_score(recipe, recent_ids)))
+        skip_ids.add(recipe.id)
+    return options
 
 
 def duplicate_meal_plan(session: Session, meal_plan_id: int) -> MealPlan:

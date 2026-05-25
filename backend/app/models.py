@@ -2088,6 +2088,7 @@ class MealPlanEntryUpdate(SQLModel):
     leftovers_expected: bool | None = None
     status: str | None = Field(default=None, max_length=40)
     notes: str | None = Field(default=None, max_length=1000)
+    rating: int | None = Field(default=None, ge=-1, le=1)
     feedback_id: int | None = None
     was_made: bool | None = None
     was_skipped: bool | None = None
