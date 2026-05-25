@@ -49,6 +49,7 @@ import {
   duplicateMealPlan,
   discoverRecipeSiteImport,
   dismissRecipeRecommendation,
+  exportPlanGroceryList,
   generateGroceryList,
   generateMealPlan,
   generateRecipeRecommendations,
@@ -63,6 +64,7 @@ import {
   getMealPrepSessions,
   getMealsDashboard,
   getPantryItems,
+  getPlanGroceryList,
   getRecipe,
   getRecipeFeedback,
   getRecipeImport,
@@ -133,6 +135,7 @@ import type {
   NutritionWeeklyAutopilotRequest,
   NutritionWeeklyAutopilotSummary,
   PantryItem,
+  PlanGroceryList,
   AIRecipeImportSuggestion,
   BootstrapSuggestRequest,
   BootstrapSuggestion,
@@ -633,6 +636,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [groceryLists, setGroceryLists] = useState<GroceryList[]>([]);
   const [selectedGroceryListId, setSelectedGroceryListId] = useState<number | null>(null);
   const [selectedGroceryList, setSelectedGroceryList] = useState<GroceryListDetail | null>(null);
+  const [planGroceryList, setPlanGroceryList] = useState<PlanGroceryList | null>(null);
   const [pantry, setPantry] = useState<PantryItem[]>([]);
   const [lowStock, setLowStock] = useState<PantryItem[]>([]);
   const [stores, setStores] = useState<GroceryStore[]>([]);
@@ -1942,6 +1946,29 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     }
   }
 
+  async function openPlanGroceryList(planId: number) {
+    setIsSaving(true);
+    setError(null);
+    try {
+      setPlanGroceryList(await getPlanGroceryList(planId));
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to build grocery list"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function copyPlanGroceryList(planId: number) {
+    try {
+      const result = await exportPlanGroceryList(planId);
+      setCopiedText(result.text);
+      await navigator.clipboard?.writeText(result.text);
+      setMessage("Grocery checklist copied.");
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to copy grocery list"));
+    }
+  }
+
   async function saveGroceryItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedGroceryListId || !groceryItemForm.ingredient_name.trim()) return;
@@ -2455,6 +2482,10 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                     setView("plan");
                     if (entry.meal_plan_id) void selectPlan(entry.meal_plan_id);
                   },
+                  secondaryActionLabel: "Grocery list",
+                  secondaryAction: () => {
+                    if (entry.meal_plan_id) void openPlanGroceryList(entry.meal_plan_id);
+                  },
                 }))}
               />
             </Panel>
@@ -2914,6 +2945,9 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
               <button type="button" className={buttonClass} onClick={generateListFromPlan} disabled={!selectedPlanId || isSaving}>
                 <ShoppingBasket className="h-4 w-4" aria-hidden="true" />
                 Generate Grocery List
+              </button>
+              <button type="button" className={secondaryButtonClass} onClick={() => selectedPlanId && void openPlanGroceryList(selectedPlanId)} disabled={!selectedPlanId || isSaving}>
+                Grocery list
               </button>
               <Checkbox label="Remove pantry items" checked={removePantryItems} onChange={setRemovePantryItems} />
             </div>
@@ -3743,6 +3777,14 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
         </section>
       ) : null}
 
+      {planGroceryList ? (
+        <PlanGroceryListModal
+          groceryList={planGroceryList}
+          onClose={() => setPlanGroceryList(null)}
+          onCopy={() => void copyPlanGroceryList(planGroceryList.meal_plan_id)}
+        />
+      ) : null}
+
       {listicleImport ? (
         <div className="fixed inset-0 z-50 flex items-end bg-slate-950/40 p-0 sm:items-center sm:justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="recipe-listicle-title">
           <div className="max-h-[88vh] w-full overflow-auto rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-2xl sm:rounded-2xl sm:p-6">
@@ -4264,6 +4306,68 @@ function MealSwapMenu({
           ))}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function PlanGroceryListModal({ groceryList, onClose, onCopy }: { groceryList: PlanGroceryList; onClose: () => void; onCopy: () => void }) {
+  const grouped = groceryList.items.reduce<Record<string, typeof groceryList.items>>((current, item) => {
+    const category = item.grocery_category || "Other";
+    current[category] = [...(current[category] ?? []), item];
+    return current;
+  }, {});
+  return (
+    <div className="fixed inset-0 z-50 flex items-end bg-slate-950/40 p-0 sm:items-center sm:justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="plan-grocery-list-title">
+      <div className="max-h-[88vh] w-full overflow-auto rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-2xl sm:rounded-2xl sm:p-6">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-cyan-700">Meal plan grocery list</p>
+            <h3 id="plan-grocery-list-title" className="mt-1 text-xl font-semibold text-slate-950">
+              {groceryList.meal_plan_name}
+            </h3>
+            <p className="mt-1 text-sm text-stone-600">
+              {groceryList.items.length} item{groceryList.items.length === 1 ? "" : "s"} aggregated from planned recipes.
+            </p>
+          </div>
+          <button type="button" className={secondaryButtonClass} onClick={onClose}>
+            Close
+          </button>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button type="button" className={buttonClass} onClick={onCopy}>
+            <Copy className="h-4 w-4" aria-hidden="true" />
+            Copy checklist
+          </button>
+        </div>
+        <div className="mt-5 grid gap-5">
+          {Object.entries(grouped).map(([category, items]) => (
+            <section key={category}>
+              <h4 className="mb-2 text-sm font-semibold text-slate-900">{category}</h4>
+              <div className="grid gap-2">
+                {items.map((item) => (
+                  <div key={`${item.normalized_ingredient_name}-${item.unit ?? "unitless"}`} className="rounded-md border border-stone-200 bg-stone-50 p-3">
+                    <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
+                      <div className={item.in_pantry ? "text-stone-500 line-through" : "text-slate-950"}>
+                        <span className="font-semibold">{item.ingredient_name}</span>
+                        <span className="ml-2 text-sm">{maybePlural(item.quantity, item.unit)}</span>
+                      </div>
+                      {item.in_pantry ? (
+                        <span className="rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-800">
+                          Pantry: {maybePlural(item.pantry_quantity, item.pantry_unit)}
+                        </span>
+                      ) : null}
+                    </div>
+                    {item.source_recipe_titles.length ? (
+                      <p className="mt-2 text-xs text-stone-500">For {item.source_recipe_titles.join(", ")}</p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+          {groceryList.items.length === 0 ? <p className="text-sm text-stone-500">No recipe ingredients found for this plan.</p> : null}
+        </div>
+      </div>
     </div>
   );
 }

@@ -230,6 +230,7 @@ import type {
   PantryItem,
   PantryResetResult,
   PantryItemUpdate,
+  PlanGroceryList,
   ProductionHealthSummary,
   Recipe,
   RecipeBulkImportItem,
@@ -2249,6 +2250,16 @@ export function generateGroceryList(payload: GroceryListGenerateRequest): Promis
 
 export function getGroceryList(listId: number): Promise<GroceryListDetail> {
   return request<GroceryListDetail>(`/meals/grocery-lists/${listId}`);
+}
+
+export function getPlanGroceryList(planId: number): Promise<PlanGroceryList> {
+  return request<PlanGroceryList>(`/meals/plans/${planId}/grocery_list`);
+}
+
+export function exportPlanGroceryList(planId: number): Promise<{ text: string }> {
+  return request<{ text: string }>(`/meals/plans/${planId}/grocery_list/export`, {
+    method: "POST",
+  });
 }
 
 export function updateGroceryList(listId: number, list: GroceryListUpdate): Promise<GroceryList> {

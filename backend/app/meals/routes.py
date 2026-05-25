@@ -103,6 +103,7 @@ from ..models import (
 from ..assistant.openai_client import ai_assistant_available, generate_ai_response
 from .bulk_import_service import import_selected_recipes, parse_site_import_previews
 from .grocery import generate_grocery_list_from_meal_plan, grocery_list_as_text
+from .grocery_list import PlanGroceryList, build_grocery_list, grocery_list_as_checklist
 from .importer import RecipeListicleImportResult, approve_recipe_import, import_recipe_url, import_recipe_url_or_listicle, reject_recipe_import
 from .meal_planning import duplicate_meal_plan, filter_recipes, generate_simple_meal_plan, meal_entry_swap_options, meal_plan_macro_rollup, pick_recipe, recently_planned_recipe_ids, recipe_tag_lookup
 from .normalization import GROCERY_CATEGORIES, normalize_ingredient_name, parse_ingredient_line
@@ -1467,6 +1468,22 @@ def create_meal_plan(meal_plan: MealPlanCreate, session: Session = Depends(get_s
     session.commit()
     session.refresh(db_plan)
     return db_plan
+
+
+@router.get("/plans/{meal_plan_id}/grocery_list", response_model=PlanGroceryList)
+def get_plan_grocery_list(meal_plan_id: int, session: Session = Depends(get_session)) -> PlanGroceryList:
+    try:
+        return build_grocery_list(session, meal_plan_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/plans/{meal_plan_id}/grocery_list/export", response_model=CopyTextResult)
+def export_plan_grocery_list(meal_plan_id: int, session: Session = Depends(get_session)) -> CopyTextResult:
+    try:
+        return CopyTextResult(text=grocery_list_as_checklist(build_grocery_list(session, meal_plan_id)))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
 @router.get("/plans/{meal_plan_id}", response_model=MealPlanDetail)

@@ -2224,6 +2224,26 @@ export type GroceryListDetail = {
   items: GroceryListItem[];
 };
 
+export type PlanGroceryListItem = {
+  ingredient_name: string;
+  normalized_ingredient_name: string;
+  quantity: number | null;
+  unit: string | null;
+  grocery_category: string | null;
+  source_recipe_ids: number[];
+  source_recipe_titles: string[];
+  in_pantry: boolean;
+  pantry_quantity: number | null;
+  pantry_unit: string | null;
+  pantry_item_id: number | null;
+};
+
+export type PlanGroceryList = {
+  meal_plan_id: number;
+  meal_plan_name: string;
+  items: PlanGroceryListItem[];
+};
+
 export type GroceryStore = {
   id: number;
   name: string;

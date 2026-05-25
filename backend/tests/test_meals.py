@@ -1118,6 +1118,50 @@ def test_generate_grocery_list_from_meal_plan_and_combine_same_units(client: Tes
     assert rice_items[0]["quantity"] == 3
 
 
+def test_plan_grocery_list_preview_aggregates_and_marks_pantry(client: TestClient) -> None:
+    oil_a = create_recipe_with_ingredient(
+        client,
+        "Oil A",
+        {"ingredient_name": "olive oil", "normalized_ingredient_name": "olive oil", "quantity": 1, "unit": "tbsp", "grocery_category": "Pantry"},
+    )
+    oil_b = create_recipe_with_ingredient(
+        client,
+        "Oil B",
+        {"ingredient_name": "olive oils", "normalized_ingredient_name": "olive oils", "quantity": 2, "unit": "tbsp", "grocery_category": "Pantry"},
+    )
+    client.post("/meals/pantry", json={"name": "Olive oil bottle", "quantity": 5, "unit": "tbsp", "grocery_category": "Pantry", "active": True})
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Oil week"}).json()
+    client.post(f"/meals/plans/{plan['id']}/entries", json={"meal_plan_id": plan["id"], "recipe_id": oil_a, "date": date.today().isoformat(), "meal_slot": "dinner"})
+    client.post(f"/meals/plans/{plan['id']}/entries", json={"meal_plan_id": plan["id"], "recipe_id": oil_b, "date": date.today().isoformat(), "meal_slot": "lunch"})
+
+    response = client.get(f"/meals/plans/{plan['id']}/grocery_list")
+
+    assert response.status_code == 200
+    payload = response.json()
+    oil_items = [item for item in payload["items"] if item["normalized_ingredient_name"] == "olive oil"]
+    assert len(oil_items) == 1
+    assert oil_items[0]["quantity"] == 3
+    assert oil_items[0]["unit"] == "tbsp"
+    assert oil_items[0]["in_pantry"] is True
+    assert oil_items[0]["pantry_quantity"] == 5
+    assert sorted(oil_items[0]["source_recipe_titles"]) == ["Oil A", "Oil B"]
+
+
+def test_plan_grocery_list_export_returns_checklist_text(client: TestClient) -> None:
+    recipe_id = create_recipe_with_ingredient(
+        client,
+        "Rice Dinner",
+        {"ingredient_name": "rice", "normalized_ingredient_name": "rice", "quantity": 2, "unit": "cup", "grocery_category": "Pantry"},
+    )
+    plan = client.post("/meals/plans", json={"week_start_date": date.today().isoformat(), "name": "Checklist week"}).json()
+    client.post(f"/meals/plans/{plan['id']}/entries", json={"meal_plan_id": plan["id"], "recipe_id": recipe_id, "date": date.today().isoformat(), "meal_slot": "dinner"})
+
+    response = client.post(f"/meals/plans/{plan['id']}/grocery_list/export")
+
+    assert response.status_code == 200
+    assert "- [ ] 2 cup rice" in response.json()["text"]
+
+
 def test_grocery_list_normalizes_unit_aliases_before_aggregating(client: TestClient) -> None:
     sugar_a = create_recipe_with_ingredient(
         client,
