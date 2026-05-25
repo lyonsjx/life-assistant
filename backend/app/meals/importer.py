@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
+from dataclasses import dataclass
 from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
@@ -28,6 +30,26 @@ from .meal_type_classifier import infer_meal_type
 from .normalization import parse_ingredient_line
 from .recipe_dedupe import find_recipe_duplicate_or_likely, record_possible_duplicate_recipe
 from .robots_checker import blocked_access_message, block_private_target, fetch_headers
+
+
+LOGGER = logging.getLogger(__name__)
+BROWSER_RETRY_USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
+)
+
+
+@dataclass
+class RecipeListicleOption:
+    title: str
+    url: str
+    image: str | None = None
+
+
+@dataclass
+class RecipeListicleImportResult:
+    listicle: bool
+    options: list[RecipeListicleOption]
 
 
 class JsonLdParser(HTMLParser):
@@ -62,13 +84,23 @@ def fetch_url(url: str) -> tuple[str, str]:
     if parsed.scheme not in {"http", "https"}:
         raise ValueError("Only http and https recipe URLs can be imported.")
     block_private_target(url)
+    headers = fetch_headers(url)
     response = httpx.get(
         url,
         follow_redirects=True,
         timeout=15,
-        headers=fetch_headers(url),
+        headers=headers,
     )
-    if response.status_code in {401, 402, 403, 451}:
+    if response.status_code in {403, 429}:
+        LOGGER.info("Retrying recipe URL fetch with browser headers after HTTP %s: %s", response.status_code, url)
+        retry_headers = {**headers, "User-Agent": BROWSER_RETRY_USER_AGENT}
+        response = httpx.get(
+            url,
+            follow_redirects=True,
+            timeout=15,
+            headers=retry_headers,
+        )
+    if response.status_code in {401, 402, 403, 429, 451}:
         raise RuntimeError(blocked_access_message(url, response.status_code))
     response.raise_for_status()
     content_type = response.headers.get("content-type", "")
@@ -77,21 +109,50 @@ def fetch_url(url: str) -> tuple[str, str]:
     return response.text, str(response.url)
 
 
+def import_recipe_url_or_listicle(session: Session, url: str) -> RecipeImportRun | RecipeListicleImportResult:
+    try:
+        html, final_url = fetch_url(url)
+    except Exception as exc:
+        return record_failed_recipe_import(session, url, exc)
+    listicle = detect_recipe_listicle(html, final_url)
+    if listicle is not None:
+        return listicle
+    return import_recipe_html(session, url, html, final_url)
+
+
 def import_recipe_url(session: Session, url: str) -> RecipeImportRun:
+    result = import_recipe_url_or_listicle(session, url)
+    if isinstance(result, RecipeListicleImportResult):
+        return record_failed_recipe_import(
+            session,
+            url,
+            RuntimeError("This page lists multiple recipes. Pick an individual recipe from the listicle options and import that URL."),
+        )
+    return result
+
+
+def create_recipe_import_run(session: Session, url: str) -> RecipeImportRun:
     run = RecipeImportRun(source_url=url, status="processing", parser_name="json_ld_recipe")
     session.add(run)
     session.commit()
     session.refresh(run)
+    return run
+
+
+def import_recipe_html(session: Session, url: str, html: str, final_url: str) -> RecipeImportRun:
+    run = create_recipe_import_run(session, url)
     try:
-        html, final_url = fetch_url(url)
         parser_name = "json_ld_recipe"
         recipe_json = extract_recipe_metadata(html, final_url)
         if recipe_json is None:
             article_result = parse_article_recipe(html, final_url)
             if article_result is None:
-                raise RuntimeError("No schema.org Recipe JSON-LD, supported recipe microdata, or recognizable article recipe sections found.")
-            recipe_json = article_recipe_to_schema(article_result, final_url)
-            parser_name = "article_heuristic"
+                recipe_json = extract_regex_article_recipe_schema(html, final_url)
+                if recipe_json is None:
+                    raise RuntimeError("No schema.org Recipe JSON-LD, supported recipe microdata, or recognizable article recipe sections found.")
+            else:
+                recipe_json = article_recipe_to_schema(article_result, final_url)
+            parser_name = str(recipe_json.get("_life_assistant_parser") or "article_heuristic")
         parsed = parse_recipe_json(recipe_json, final_url)
         run.source_url = final_url
         run.parser_name = parser_name
@@ -158,40 +219,49 @@ def import_recipe_url(session: Session, url: str) -> RecipeImportRun:
             )
         return run
     except Exception as exc:
-        run.status = "failed"
-        run.error_message = str(exc)
-        run.updated_at = utc_now()
+        return mark_recipe_import_failed(session, run, exc)
+
+
+def record_failed_recipe_import(session: Session, url: str, exc: Exception) -> RecipeImportRun:
+    run = create_recipe_import_run(session, url)
+    return mark_recipe_import_failed(session, run, exc)
+
+
+def mark_recipe_import_failed(session: Session, run: RecipeImportRun, exc: Exception) -> RecipeImportRun:
+    run.status = "failed"
+    run.error_message = str(exc)
+    run.updated_at = utc_now()
+    session.add(run)
+    session.commit()
+    session.refresh(run)
+    try:
+        record_system_log(
+            session,
+            level="error",
+            module="meals",
+            message="Recipe import failed",
+            details={"run_id": run.id, "source_url": run.source_url, "error": run.error_message},
+        )
+    except Exception:
+        pass
+    try:
+        review = create_review_item(
+            session,
+            source_module="meals",
+            source_object_type="recipe_import_run",
+            source_object_id=run.id,
+            title=f"Recipe import failed: {run.source_url}",
+            description=run.error_message or "Recipe import failed and needs review.",
+            severity="warning",
+            action_url="/meals/imports",
+        )
+        run.review_item_id = review.id
         session.add(run)
         session.commit()
         session.refresh(run)
-        try:
-            record_system_log(
-                session,
-                level="error",
-                module="meals",
-                message="Recipe import failed",
-                details={"run_id": run.id, "source_url": run.source_url, "error": run.error_message},
-            )
-        except Exception:
-            pass
-        try:
-            review = create_review_item(
-                session,
-                source_module="meals",
-                source_object_type="recipe_import_run",
-                source_object_id=run.id,
-                title=f"Recipe import failed: {run.source_url}",
-                description=run.error_message or "Recipe import failed and needs review.",
-                severity="warning",
-                action_url="/meals/imports",
-            )
-            run.review_item_id = review.id
-            session.add(run)
-            session.commit()
-            session.refresh(run)
-        except Exception:
-            pass
-        return run
+    except Exception:
+        pass
+    return run
 
 
 def approve_recipe_import(session: Session, run_id: int) -> Recipe:
@@ -279,6 +349,19 @@ def extract_recipe_metadata(html: str, source_url: str | None = None) -> dict | 
         if recipe is not None:
             return recipe
     return extract_microdata_recipe(html, source_url)
+
+
+def extract_recipe_json_ld_candidates(html: str) -> list[dict]:
+    parser = JsonLdParser()
+    parser.feed(html)
+    candidates: list[dict] = []
+    for script in parser.scripts:
+        try:
+            loaded = json.loads(script)
+        except json.JSONDecodeError:
+            continue
+        candidates.extend(find_recipe_objects(loaded))
+    return candidates
 
 
 def find_recipe_object(value) -> dict | None:  # type: ignore[no-untyped-def]
@@ -375,6 +458,156 @@ def normalize_url_for_match(value: str) -> str:
     return f"{scheme}://{netloc}{path}"
 
 
+class ArticleOptionParser(HTMLParser):
+    def __init__(self, base_url: str) -> None:
+        super().__init__()
+        self.base_url = base_url
+        self.article_count = 0
+        self.options: list[RecipeListicleOption] = []
+        self._article_depth = 0
+        self._tag_stack: list[str] = []
+        self._title_parts: list[str] = []
+        self._fallback_parts: list[str] = []
+        self._url: str | None = None
+        self._image: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        normalized = tag.lower()
+        attrs_dict = {key.lower(): value or "" for key, value in attrs}
+        if normalized == "article":
+            if self._article_depth == 0:
+                self.article_count += 1
+                self._tag_stack = []
+                self._title_parts = []
+                self._fallback_parts = []
+                self._url = None
+                self._image = None
+            self._article_depth += 1
+            return
+        if self._article_depth <= 0:
+            return
+        self._tag_stack.append(normalized)
+        if normalized == "a" and not self._url:
+            href = attrs_dict.get("href")
+            if href:
+                self._url = urljoin(self.base_url, href)
+        if normalized == "img" and not self._image:
+            src = attrs_dict.get("src") or attrs_dict.get("data-src") or attrs_dict.get("data-lazy-src")
+            if src:
+                self._image = urljoin(self.base_url, src)
+
+    def handle_data(self, data: str) -> None:
+        if self._article_depth <= 0:
+            return
+        if any(tag in {"h1", "h2", "h3", "a"} for tag in self._tag_stack):
+            self._title_parts.append(data)
+        self._fallback_parts.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        normalized = tag.lower()
+        if self._article_depth <= 0:
+            return
+        if normalized == "article":
+            self._article_depth -= 1
+            if self._article_depth == 0:
+                self._finalize_article()
+            return
+        for index in range(len(self._tag_stack) - 1, -1, -1):
+            if self._tag_stack[index] == normalized:
+                self._tag_stack.pop(index)
+                return
+
+    def _finalize_article(self) -> None:
+        if not self._url:
+            return
+        title = clean_text(" ".join(self._title_parts)) or clean_text(" ".join(self._fallback_parts))
+        title = re.sub(r"\s+", " ", title)
+        if len(title) > 140:
+            title = re.split(r"\s{2,}|[.!?]\s+", title, maxsplit=1)[0].strip()
+        if not title:
+            title = "Recipe option"
+        self.options.append(RecipeListicleOption(title=title, url=self._url, image=self._image))
+
+
+class OpenGraphParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.title_parts: list[str] = []
+        self._in_title = False
+        self.og_title: str | None = None
+        self.og_image: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attrs_dict = {key.lower(): value or "" for key, value in attrs}
+        if tag.lower() == "title":
+            self._in_title = True
+        if tag.lower() != "meta":
+            return
+        property_name = (attrs_dict.get("property") or attrs_dict.get("name") or "").lower()
+        content = attrs_dict.get("content") or ""
+        if property_name == "og:title" and content:
+            self.og_title = clean_text(content)
+        if property_name == "og:image" and content:
+            self.og_image = content
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.title_parts.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "title":
+            self._in_title = False
+
+    @property
+    def title(self) -> str:
+        title = self.og_title or clean_text(" ".join(self.title_parts))
+        return re.sub(r"\s*[|–-]\s*.+$", "", title).strip() or "Imported recipe"
+
+
+def detect_recipe_listicle(html: str, source_url: str) -> RecipeListicleImportResult | None:
+    recipe_candidates = extract_recipe_json_ld_candidates(html)
+    recipe_options = [option for option in (listicle_option_from_recipe(candidate, source_url) for candidate in recipe_candidates) if option is not None]
+    article_parser = ArticleOptionParser(source_url)
+    article_parser.feed(html)
+    article_options = article_parser.options
+    if len(recipe_candidates) <= 1 and article_parser.article_count <= 1:
+        return None
+    options = dedupe_listicle_options([*recipe_options, *article_options])
+    if len(options) <= 1:
+        return None
+    return RecipeListicleImportResult(listicle=True, options=options[:20])
+
+
+def listicle_option_from_recipe(candidate: dict, source_url: str) -> RecipeListicleOption | None:
+    title = clean_text(candidate.get("name") or "")
+    urls = candidate_urls(candidate)
+    url = urljoin(source_url, urls[0]) if urls else ""
+    if not title or not url:
+        return None
+    image = candidate.get("image")
+    if isinstance(image, list):
+        image = image[0] if image else None
+    if isinstance(image, dict):
+        image = image.get("url") or image.get("@id")
+    if isinstance(image, str):
+        image = urljoin(source_url, image)
+    else:
+        image = None
+    return RecipeListicleOption(title=title, url=url, image=image)
+
+
+def dedupe_listicle_options(options: list[RecipeListicleOption]) -> list[RecipeListicleOption]:
+    seen: set[str] = set()
+    deduped: list[RecipeListicleOption] = []
+    for option in options:
+        key = normalize_url_for_match(option.url)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(option)
+    return deduped
+
+
 class MicrodataRecipeParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
@@ -449,6 +682,97 @@ def extract_microdata_recipe(html: str, source_url: str | None = None) -> dict |
         "recipeInstructions": parser.instructions,
         "publisher": {"@type": "Organization", "name": parser.site_name or (urlparse(source_url or "").netloc or None)},
     }
+
+
+def extract_regex_article_recipe_schema(html: str, source_url: str) -> dict | None:
+    metadata = OpenGraphParser()
+    metadata.feed(html)
+    text = html_to_recipe_text(html)
+    ingredients_text = extract_labeled_section(
+        text,
+        start_labels=("ingredients", "what you'll need", "what you’ll need", "you'll need", "you’ll need"),
+        end_labels=("directions", "instructions", "method", "steps", "how to make it", "procedure"),
+    )
+    instructions_text = extract_labeled_section(
+        text,
+        start_labels=("directions", "instructions", "method", "steps", "how to make it", "procedure"),
+        end_labels=("nutrition", "notes", "serves", "servings", "storage"),
+    )
+    ingredients = split_regex_ingredients(ingredients_text or "")
+    instructions = split_regex_instructions(instructions_text or "")
+    if not ingredients or not instructions:
+        return None
+    confidence = 0.8 if len(ingredients) >= 3 and len(instructions) >= 2 else 0.68
+    return {
+        "@type": "Recipe",
+        "name": metadata.title,
+        "image": urljoin(source_url, metadata.og_image) if metadata.og_image else None,
+        "recipeIngredient": ingredients,
+        "recipeInstructions": instructions,
+        "publisher": {"@type": "Organization", "name": urlparse(source_url).netloc.lower() or None},
+        "_life_assistant_parser": "article_heuristic",
+        "_life_assistant_confidence_score": confidence,
+    }
+
+
+def html_to_recipe_text(html: str) -> str:
+    without_scripts = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", html)
+    with_breaks = re.sub(r"(?i)<\s*(br|/p|/li|/h[1-6]|/div|/section|/article)\s*[^>]*>", "\n", without_scripts)
+    with_breaks = re.sub(r"(?i)<\s*(p|li|h[1-6]|div|section|article)\b[^>]*>", "\n", with_breaks)
+    text = re.sub(r"(?s)<[^>]+>", " ", with_breaks)
+    text = unescape(text).replace("\xa0", " ").replace("\u202f", " ")
+    lines = [clean_text(line) for line in text.splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
+def extract_labeled_section(text: str, *, start_labels: tuple[str, ...], end_labels: tuple[str, ...]) -> str | None:
+    escaped_start = "|".join(re.escape(label) for label in start_labels)
+    start_match = re.search(rf"(?im)^\s*(?:{escaped_start})\s*:?\s*$", text)
+    if start_match is None:
+        start_match = re.search(rf"(?im)\b(?:{escaped_start})\s*:\s*", text)
+    if start_match is None:
+        return None
+    start = start_match.end()
+    escaped_end = "|".join(re.escape(label) for label in end_labels)
+    end_match = re.search(rf"(?im)^\s*(?:{escaped_end})\s*:?\s*$", text[start:])
+    if end_match is None:
+        end_match = re.search(rf"(?im)\b(?:{escaped_end})\s*:\s*", text[start:])
+    end = start + end_match.start() if end_match is not None else len(text)
+    return text[start:end].strip()
+
+
+def split_regex_ingredients(text: str) -> list[str]:
+    candidates = split_recipe_lines(text)
+    kept: list[str] = []
+    for candidate in candidates:
+        parsed = parse_ingredient_line(candidate)
+        if parsed.normalized_name and len(parsed.normalized_name) >= 2:
+            kept.append(candidate)
+    return kept
+
+
+def split_regex_instructions(text: str) -> list[str]:
+    return [candidate for candidate in split_recipe_lines(text) if len(candidate) >= 8]
+
+
+def split_recipe_lines(text: str) -> list[str]:
+    cleaned = clean_text(text)
+    if not cleaned:
+        return []
+    line_parts = [clean_text(part) for part in re.split(r"\s*(?:\n|\r|•|\u2022)\s*", text) if clean_text(part)]
+    if len(line_parts) > 1:
+        return line_parts
+    numbered = list(re.finditer(r"(?:^|\s)(\d+)[.)]\s*", cleaned))
+    if len(numbered) >= 2:
+        parts: list[str] = []
+        for index, match in enumerate(numbered):
+            start = match.end()
+            end = numbered[index + 1].start() if index + 1 < len(numbered) else len(cleaned)
+            part = clean_text(cleaned[start:end])
+            if part:
+                parts.append(part)
+        return parts
+    return [cleaned]
 
 
 def parse_recipe_json(recipe_json: dict, source_url: str) -> dict:

@@ -103,7 +103,7 @@ from ..models import (
 from ..assistant.openai_client import ai_assistant_available, generate_ai_response
 from .bulk_import_service import import_selected_recipes, parse_site_import_previews
 from .grocery import generate_grocery_list_from_meal_plan, grocery_list_as_text
-from .importer import approve_recipe_import, import_recipe_url, reject_recipe_import
+from .importer import RecipeListicleImportResult, approve_recipe_import, import_recipe_url, import_recipe_url_or_listicle, reject_recipe_import
 from .meal_planning import duplicate_meal_plan, filter_recipes, generate_simple_meal_plan, meal_plan_macro_rollup, pick_recipe, recently_planned_recipe_ids, recipe_tag_lookup
 from .normalization import GROCERY_CATEGORIES, normalize_ingredient_name, parse_ingredient_line
 from .pantry import (
@@ -133,6 +133,17 @@ RECIPE_IMPORT_SUGGESTION_THROTTLE = timedelta(hours=1)
 
 class BulkRecipeUrlImportRequest(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=100)
+
+
+class RecipeListicleOptionResponse(BaseModel):
+    title: str
+    url: str
+    image: str | None = None
+
+
+class RecipeListicleImportResponse(BaseModel):
+    listicle: Literal[True] = True
+    options: list[RecipeListicleOptionResponse] = Field(default_factory=list)
 
 
 class MealPlanEntryRatingRequest(BaseModel):
@@ -1252,9 +1263,19 @@ def remove_recipe_tag(recipe_id: int, tag_id: int, session: Session = Depends(ge
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/imports/url", response_model=RecipeImportRunRead, status_code=status.HTTP_201_CREATED)
-def import_recipe_from_url(request: RecipeImportUrlRequest, session: Session = Depends(get_session)) -> RecipeImportRun:
-    return import_recipe_url(session, request.source_url)
+@router.post("/imports/url", response_model=RecipeImportRunRead | RecipeListicleImportResponse)
+def import_recipe_from_url(request: RecipeImportUrlRequest, response: Response, session: Session = Depends(get_session)) -> RecipeImportRun | RecipeListicleImportResponse:
+    result = import_recipe_url_or_listicle(session, request.source_url)
+    if isinstance(result, RecipeListicleImportResult):
+        response.status_code = status.HTTP_200_OK
+        return RecipeListicleImportResponse(
+            options=[
+                RecipeListicleOptionResponse(title=option.title, url=option.url, image=option.image)
+                for option in result.options
+            ]
+        )
+    response.status_code = status.HTTP_201_CREATED
+    return result
 
 
 @router.post("/imports/bulk-urls", response_model=BulkRecipeUrlImportResponse)

@@ -140,6 +140,7 @@ import type {
   RecipeDetail,
   RecipeFeedback,
   RecipeImportDetail,
+  RecipeListicleImportOption,
   RecipeImportRun,
   RecipePossibleDuplicate,
   RecipeRecommendation,
@@ -657,6 +658,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [recipeTagIds, setRecipeTagIds] = useState<number[]>([]);
   const [recipeNewTagNames, setRecipeNewTagNames] = useState("");
   const [importUrl, setImportUrl] = useState("");
+  const [listicleImport, setListicleImport] = useState<{ sourceUrl: string; options: RecipeListicleImportOption[] } | null>(null);
   const [showBulkUrlPanel, setShowBulkUrlPanel] = useState(false);
   const [bulkUrlText, setBulkUrlText] = useState("");
   const [bulkUrlSummary, setBulkUrlSummary] = useState<BulkRecipeImportSummary | null>(null);
@@ -1189,12 +1191,12 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     }
   }
 
-  async function runRecipeImport(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!importUrl.trim()) return;
+  async function executeRecipeUrlImport(urlToImport: string, options: { clearInput?: boolean } = {}) {
+    if (!urlToImport.trim()) return;
     setIsSaving(true);
     setError(null);
     setView("imports");
+    setListicleImport(null);
     setImportProgress({
       operation: "single-url",
       state: "running",
@@ -1202,8 +1204,24 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       detail: "The app is looking for structured Recipe data and will stop waiting if the source takes too long.",
     });
     try {
-      const run = await importRecipeUrl(importUrl.trim());
-      setImportUrl("");
+      const result = await importRecipeUrl(urlToImport.trim());
+      if ("options" in result) {
+        setListicleImport({ sourceUrl: urlToImport.trim(), options: result.options });
+        if (options.clearInput) {
+          setImportUrl("");
+        }
+        setImportProgress({
+          operation: "single-url",
+          state: "success",
+          title: "Pick one recipe",
+          detail: `That page lists multiple recipes. Choose one of ${result.options.length} detected options to import the specific recipe.`,
+        });
+        return;
+      }
+      const run = result;
+      if (options.clearInput) {
+        setImportUrl("");
+      }
       if (run.recipe_id) {
         setSelectedRecipeId(run.recipe_id);
       }
@@ -1232,6 +1250,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     } finally {
       setIsSaving(false);
     }
+  }
+
+  async function runRecipeImport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await executeRecipeUrlImport(importUrl.trim(), { clearInput: true });
   }
 
   async function runBulkUrlImport(event?: FormEvent<HTMLFormElement>, urlsOverride?: string[]) {
@@ -3656,6 +3679,41 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
             />
           </Panel>
         </section>
+      ) : null}
+
+      {listicleImport ? (
+        <div className="fixed inset-0 z-50 flex items-end bg-slate-950/40 p-0 sm:items-center sm:justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="recipe-listicle-title">
+          <div className="max-h-[88vh] w-full overflow-auto rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-2xl sm:rounded-2xl sm:p-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-cyan-700">Multiple recipes found</p>
+                <h3 id="recipe-listicle-title" className="mt-1 text-xl font-semibold text-slate-950">
+                  Pick one recipe to import
+                </h3>
+                <p className="mt-1 text-sm leading-6 text-stone-600">
+                  This page looks like a roundup, so the app stopped before mixing several recipes together.
+                </p>
+              </div>
+              <button type="button" className={secondaryButtonClass} onClick={() => setListicleImport(null)}>
+                Close
+              </button>
+            </div>
+            <div className="mt-4 grid gap-3">
+              {listicleImport.options.map((option) => (
+                <div key={option.url} className="flex items-center gap-3 rounded-lg border border-stone-200 bg-stone-50 p-3">
+                  {option.image ? <img src={option.image} alt="" className="h-16 w-16 rounded-md object-cover" loading="lazy" /> : null}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-slate-950">{option.title}</p>
+                    <p className="truncate text-xs text-stone-500">{option.url}</p>
+                  </div>
+                  <button type="button" className={buttonClass} disabled={isSaving} onClick={() => void executeRecipeUrlImport(option.url, { clearInput: false })}>
+                    Import
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       ) : null}
 
       {showBootstrapModal ? (

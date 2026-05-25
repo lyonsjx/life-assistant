@@ -237,6 +237,7 @@ import type {
   RecipeFeedbackUpdate,
   RecipeImportDetail,
   RecipeImportRun,
+  RecipeImportUrlResponse,
   RecipeIngredient,
   RecipeIngredientUpdate,
   RecipeInstruction,
@@ -1964,8 +1965,8 @@ export function removeRecipeTag(recipeId: number, tagId: number): Promise<void> 
   });
 }
 
-export function importRecipeUrl(sourceUrl: string): Promise<RecipeImportRun> {
-  return request<RecipeImportRun>("/meals/imports/url", {
+export function importRecipeUrl(sourceUrl: string): Promise<RecipeImportUrlResponse> {
+  return request<RecipeImportUrlResponse>("/meals/imports/url", {
     method: "POST",
     body: JSON.stringify({ source_url: sourceUrl }),
     timeoutMs: 25_000,

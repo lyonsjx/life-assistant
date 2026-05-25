@@ -2348,6 +2348,19 @@ export type RecipeImportRun = {
   updated_at: string | null;
 };
 
+export type RecipeListicleImportOption = {
+  title: string;
+  url: string;
+  image: string | null;
+};
+
+export type RecipeListicleImportResponse = {
+  listicle: true;
+  options: RecipeListicleImportOption[];
+};
+
+export type RecipeImportUrlResponse = RecipeImportRun | RecipeListicleImportResponse;
+
 export type RecipeImportRaw = {
   id: number;
   import_run_id: number;

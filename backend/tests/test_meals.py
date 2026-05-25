@@ -293,7 +293,7 @@ def test_import_recipe_from_mocked_json_ld(client: TestClient, monkeypatch: pyte
     assert recipe["image_url"] == "https://example.com/quinoa.jpg"
 
 
-def test_import_recipe_chooses_json_ld_matching_source_url(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_import_recipe_json_ld_multiple_blocks_returns_listicle_picker(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     html = (FIXTURES / "recipe_multiple_jsonld_page.html").read_text()
 
     def fake_fetch(url: str) -> tuple[str, str]:
@@ -301,12 +301,50 @@ def test_import_recipe_chooses_json_ld_matching_source_url(client: TestClient, m
 
     monkeypatch.setattr("app.meals.importer.fetch_url", fake_fetch)
     response = client.post("/meals/imports/url", json={"source_url": "https://example.com/recipes/pan-seared-thick-cut-bone-in-pork-chops"})
-    import_run = response.json()
-    recipe = client.get(f"/meals/recipes/{import_run['recipe_id']}").json()["recipe"]
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["listicle"] is True
+    assert [option["title"] for option in payload["options"]] == ["Toaster-Oven Roasted Brussels Sprouts", "Pan-Seared Pork Chops"]
+
+
+def test_import_recipe_listicle_articles_return_picker(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = (FIXTURES / "recipe_eatingwell_listicle.html").read_text()
+    monkeypatch.setattr("app.meals.importer.fetch_url", lambda url: (html, "https://www.eatingwell.com/high-protein-dinner-recipes-12345"))
+
+    response = client.post("/meals/imports/url", json={"source_url": "https://www.eatingwell.com/high-protein-dinner-recipes-12345"})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["listicle"] is True
+    assert payload["options"][0]["title"] == "Chicken Rice Bowls"
+    assert payload["options"][0]["url"] == "https://www.eatingwell.com/recipe/801234/chicken-rice-bowls/"
+    assert payload["options"][0]["image"] == "https://www.eatingwell.com/images/chicken-rice.jpg"
+
+
+def test_import_recipe_retries_403_with_browser_user_agent(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = (FIXTURES / "recipe_allrecipes_single_after_403.html").read_text()
+    user_agents: list[str] = []
+
+    def fake_get(url: str, **kwargs) -> httpx.Response:  # type: ignore[no-untyped-def]
+        headers = kwargs.get("headers") or {}
+        user_agents.append(headers.get("User-Agent", ""))
+        request = httpx.Request("GET", url)
+        if len(user_agents) == 1:
+            return httpx.Response(403, request=request, text="blocked", headers={"content-type": "text/html"})
+        return httpx.Response(200, request=request, text=html, headers={"content-type": "text/html"})
+
+    monkeypatch.setattr("app.meals.importer.httpx.get", fake_get)
+    response = client.post("/meals/imports/url", json={"source_url": "https://www.allrecipes.com/recipe/12345/test-chili/"})
+    run = response.json()
 
     assert response.status_code == 201
-    assert import_run["status"] == "imported"
-    assert recipe["title"] == "Pan-Seared Pork Chops"
+    assert len(user_agents) == 2
+    assert user_agents[1].startswith("Mozilla/5.0")
+    assert run["status"] == "imported"
+    recipe = client.get(f"/meals/recipes/{run['recipe_id']}").json()["recipe"]
+    assert recipe["title"] == "Allrecipes Test Chili"
+    assert recipe["meal_type"] == "dinner"
 
 
 def test_import_recipe_rejects_mismatched_json_ld_candidate(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -399,6 +437,24 @@ def test_import_recipe_from_article_heuristic_fallback(client: TestClient, monke
     assert detail["recipe"]["title"] == "Weeknight Chickpea Stew"
     assert [ingredient["ingredient_name"] for ingredient in detail["ingredients"]][:2] == ["olive oil", "yellow onion, diced"]
     assert len(detail["instructions"]) == 3
+
+
+def test_import_recipe_from_regex_sections_without_json_ld(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = (FIXTURES / "recipe_no_jsonld_regex_sections.html").read_text()
+
+    monkeypatch.setattr("app.meals.importer.fetch_url", lambda url: (html, "https://example.com/overnight-oats-without-schema"))
+    response = client.post("/meals/imports/url", json={"source_url": "https://example.com/overnight-oats-without-schema"})
+    run = response.json()
+    detail = client.get(f"/meals/recipes/{run['recipe_id']}").json()
+
+    assert response.status_code == 201
+    assert run["status"] == "imported"
+    assert run["parser_name"] == "article_heuristic"
+    assert detail["recipe"]["title"] == "Overnight Oats Without Schema"
+    assert detail["recipe"]["image_url"] == "https://example.com/oats.jpg"
+    assert detail["recipe"]["meal_type"] == "breakfast"
+    assert [ingredient["ingredient_name"] for ingredient in detail["ingredients"]] == ["rolled oats", "Greek yogurt", "chia seeds"]
+    assert len(detail["instructions"]) == 2
 
 
 def test_imported_ingredient_parser_handles_real_world_fractions_and_units() -> None:
