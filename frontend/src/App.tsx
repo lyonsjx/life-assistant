@@ -60,6 +60,7 @@ import ReviewQueuePanel from "./ReviewQueuePanel";
 import PlannerCalendarPage from "./PlannerCalendarPage";
 import SettingsSection from "./SettingsSection";
 import SystemSection from "./SystemSection";
+import TodaysMealsWidget from "./TodaysMealsWidget";
 import WorkoutLoggerPage from "./WorkoutLoggerPage";
 import type {
   ActionItem,
@@ -314,11 +315,6 @@ function isStructuralTodayBlock(block: TimeBlock) {
 
 function isMealPlanEntryBlock(block: TimeBlock) {
   return block.source_type === "meal_plan_entry";
-}
-
-function mealText(meal: Record<string, unknown>, key: string, fallback = "") {
-  const value = meal[key];
-  return value === null || value === undefined || value === "" ? fallback : String(value);
 }
 
 function moneyValue(value: unknown) {
@@ -1745,11 +1741,14 @@ function AppContent() {
               onAction={handleNextActionTarget}
             />
 
+            <TodaysMealsWidget
+              onOpenFullPlan={() => navigate("meals", { mealsView: "plan" })}
+              onPickOne={() => navigate("meals", { mealsView: "plan" })}
+            />
+
             {todayDashboard?.daily_briefing ? (
               <BriefingCard briefing={todayDashboard.daily_briefing} isRefreshing={isRefreshingBriefing} onRefresh={() => void refreshDailyBriefing()} compactOnMobile />
             ) : null}
-
-            <TodayMealsCard meals={todayDashboard?.meals_today ?? []} onOpenMeals={() => navigate("meals", { mealsView: "plan" })} />
 
             <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
               <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -3735,52 +3734,6 @@ function BriefingCard({
         {fullCard}
       </div>
     </>
-  );
-}
-
-function mealTimeForSlot(slot: string) {
-  const normalized = slot.toLowerCase();
-  if (normalized === "breakfast") return "7:00 AM";
-  if (normalized === "lunch") return "12:00 PM";
-  return "6:30 PM";
-}
-
-function TodayMealsCard({ meals, onOpenMeals }: { meals: Record<string, unknown>[]; onOpenMeals: () => void }) {
-  return (
-    <section className="rounded-xl border border-stone-200 bg-white px-5 py-4 shadow-sm">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-cyan-700">Today&apos;s meals</p>
-          <h2 className="mt-1 text-lg font-semibold text-slate-950">What you&apos;re eating today</h2>
-        </div>
-        <button type="button" className="min-h-10 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-cyan-700 hover:text-cyan-800" onClick={onOpenMeals}>
-          {meals.length ? "Open meal plan" : "Plan today"}
-        </button>
-      </div>
-      {!meals.length ? (
-        <p className="mt-3 rounded-lg border border-dashed border-stone-300 bg-stone-50 px-4 py-4 text-sm text-stone-600">No meals planned for today.</p>
-      ) : (
-        <div className="mt-3 grid gap-2">
-          {meals.map((meal) => {
-            const id = mealText(meal, "id", `${mealText(meal, "meal_slot")}-${mealText(meal, "recipe")}`);
-            const slot = mealText(meal, "meal_slot", "meal").replace("_", " ");
-            const recipe = mealText(meal, "recipe", "Planned meal");
-            const status = mealText(meal, "status", "planned");
-            return (
-              <div key={id} className="flex items-center justify-between gap-3 rounded-lg bg-stone-50 px-3 py-2">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold capitalize text-slate-900">{slot}: {recipe}</p>
-                  <p className="mt-0.5 text-xs text-stone-500">{mealTimeForSlot(slot)} · {status}</p>
-                </div>
-                <span className="shrink-0 rounded-full border border-stone-200 bg-white px-2 py-1 text-xs font-medium text-stone-600">
-                  {mealText(meal, "servings_planned", "1")} serving{mealText(meal, "servings_planned", "1") === "1" ? "" : "s"}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </section>
   );
 }
 

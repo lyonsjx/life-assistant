@@ -786,6 +786,68 @@ def test_recipe_library_bootstrap_respects_ai_feature_flag(client: TestClient) -
     assert response.status_code == 403
 
 
+def test_today_meals_endpoint_returns_today_and_tomorrow_slots(client: TestClient) -> None:
+    today = date.today()
+    start = today - timedelta(days=today.weekday())
+    breakfast = client.post(
+        "/meals/recipes",
+        json={
+            "title": "Protein oats",
+            "servings": 2,
+            "meal_type": "breakfast",
+            "total_minutes": 12,
+            "image_url": "/static/recipe_images/oats.png",
+        },
+    ).json()
+    dinner = client.post(
+        "/meals/recipes",
+        json={"title": "Chicken bowl", "servings": 4, "meal_type": "dinner", "total_minutes": 35},
+    ).json()
+    lunch = client.post(
+        "/meals/recipes",
+        json={"title": "Turkey wrap", "servings": 1, "meal_type": "lunch", "total_minutes": 10},
+    ).json()
+    plan = client.post("/meals/plans", json={"week_start_date": start.isoformat(), "name": "Active week", "status": "active"}).json()
+    client.post(
+        f"/meals/plans/{plan['id']}/entries",
+        json={"meal_plan_id": plan["id"], "recipe_id": breakfast["id"], "date": today.isoformat(), "meal_slot": "breakfast"},
+    )
+    client.post(
+        f"/meals/plans/{plan['id']}/entries",
+        json={"meal_plan_id": plan["id"], "recipe_id": dinner["id"], "date": today.isoformat(), "meal_slot": "dinner"},
+    )
+    client.post(
+        f"/meals/plans/{plan['id']}/entries",
+        json={"meal_plan_id": plan["id"], "recipe_id": lunch["id"], "date": (today + timedelta(days=1)).isoformat(), "meal_slot": "lunch"},
+    )
+
+    response = client.get("/meals/today")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["today"]["breakfast"] == {
+        "recipe_id": breakfast["id"],
+        "recipe_title": "Protein oats",
+        "total_minutes": 12,
+        "image_url": "/static/recipe_images/oats.png",
+    }
+    assert payload["today"]["dinner"]["recipe_title"] == "Chicken bowl"
+    assert payload["today"]["lunch"] is None
+    assert payload["tomorrow"]["lunch"]["recipe_title"] == "Turkey wrap"
+    assert payload["tomorrow"]["breakfast"] is None
+
+
+def test_today_meals_endpoint_empty_plan_returns_null_slots(client: TestClient) -> None:
+    response = client.get("/meals/today")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload == {
+        "today": {"breakfast": None, "lunch": None, "dinner": None, "snack": None},
+        "tomorrow": {"breakfast": None, "lunch": None, "dinner": None, "snack": None},
+    }
+
+
 def test_generate_recipe_image_persists_url_and_timestamp(client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("LIFE_ASSISTANT_DATA_DIR", str(tmp_path))
     monkeypatch.setattr("app.meals.recipe_images.ai_assistant_available", lambda: True)

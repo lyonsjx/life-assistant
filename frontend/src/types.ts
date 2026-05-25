@@ -2590,6 +2590,25 @@ export type GroceryListGenerateRequest = {
   remove_pantry_items?: boolean;
 };
 
+export type TodayMealSlotSummary = {
+  recipe_id: number;
+  recipe_title: string;
+  total_minutes: number | null;
+  image_url: string | null;
+};
+
+export type TodayMealsDaySummary = {
+  breakfast: TodayMealSlotSummary | null;
+  lunch: TodayMealSlotSummary | null;
+  dinner: TodayMealSlotSummary | null;
+  snack: TodayMealSlotSummary | null;
+};
+
+export type TodayMealsSummary = {
+  today: TodayMealsDaySummary;
+  tomorrow: TodayMealsDaySummary;
+};
+
 export type MealsDashboardSummary = {
   week_start: string;
   active_meal_plan: MealPlan | null;

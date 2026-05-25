@@ -303,6 +303,7 @@ import type {
   TransactionCategory,
   TransactionCategoryUpdate,
   TodayDashboardSummary,
+  TodayMealsSummary,
   WeeklyReviewEntry,
   WeeklyReviewSetupSummary,
   WeeklyReviewSummary,
@@ -1838,6 +1839,10 @@ export function updateAccountImportAlias(aliasId: number, alias: AccountImportAl
 export function getMealsDashboard(weekStart?: string): Promise<MealsDashboardSummary> {
   const query = weekStart ? `?week_start=${encodeURIComponent(weekStart)}` : "";
   return request<MealsDashboardSummary>(`/meals/dashboard${query}`);
+}
+
+export function getTodaysMeals(): Promise<TodayMealsSummary> {
+  return request<TodayMealsSummary>("/meals/today");
 }
 
 export function getMealGroceryCategories(): Promise<string[]> {

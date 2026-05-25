@@ -197,6 +197,25 @@ class AIRecipeImportSuggestionResponse(BaseModel):
     generated_at: datetime = Field(default_factory=utc_now)
 
 
+class TodayMealSlotSummary(BaseModel):
+    recipe_id: int
+    recipe_title: str
+    total_minutes: int | None = None
+    image_url: str | None = None
+
+
+class TodayMealsDaySummary(BaseModel):
+    breakfast: TodayMealSlotSummary | None = None
+    lunch: TodayMealSlotSummary | None = None
+    dinner: TodayMealSlotSummary | None = None
+    snack: TodayMealSlotSummary | None = None
+
+
+class TodayMealsSummary(BaseModel):
+    today: TodayMealsDaySummary = Field(default_factory=TodayMealsDaySummary)
+    tomorrow: TodayMealsDaySummary = Field(default_factory=TodayMealsDaySummary)
+
+
 class RecipeReclassificationRequest(BaseModel):
     dry_run: bool = False
 
@@ -876,6 +895,74 @@ def get_meals_dashboard(week_start: date | None = None, session: Session = Depen
         schedule_requests=schedule_requests,
         shopping_trip_today=shopping_trip_today,
         meal_prep_today=meal_prep_today,
+    )
+
+
+MEAL_OVERVIEW_SLOTS = ("breakfast", "lunch", "dinner", "snack")
+
+
+def _active_meal_plan_covering(session: Session, target_date: date) -> MealPlan | None:
+    candidates = list(
+        session.exec(
+            select(MealPlan)
+            .where(MealPlan.week_start_date <= target_date, MealPlan.status.in_(["active", "draft"]))
+            .order_by(MealPlan.status, MealPlan.created_at.desc())
+        ).all()
+    )
+    active_candidates = [plan for plan in candidates if plan.status == "active"]
+    for plan in [*active_candidates, *[candidate for candidate in candidates if candidate.status != "active"]]:
+        if plan.week_start_date <= target_date <= plan.week_start_date + timedelta(days=6):
+            return plan
+    return None
+
+
+def _blank_today_meals_day() -> dict[str, TodayMealSlotSummary | None]:
+    return {slot: None for slot in MEAL_OVERVIEW_SLOTS}
+
+
+@router.get("/today", response_model=TodayMealsSummary)
+def get_today_meals(session: Session = Depends(get_session)) -> TodayMealsSummary:
+    today = date.today()
+    tomorrow = today + timedelta(days=1)
+    plan = _active_meal_plan_covering(session, today)
+    if plan is None or plan.id is None:
+        return TodayMealsSummary()
+
+    entries = list(
+        session.exec(
+            select(MealPlanEntry)
+            .where(MealPlanEntry.meal_plan_id == plan.id, MealPlanEntry.date.in_([today, tomorrow]))
+            .order_by(MealPlanEntry.date, MealPlanEntry.meal_slot, MealPlanEntry.created_at)
+        ).all()
+    )
+    recipe_ids = [entry.recipe_id for entry in entries if entry.recipe_id is not None]
+    recipes = {
+        recipe.id: recipe
+        for recipe in session.exec(select(Recipe).where(Recipe.id.in_(recipe_ids))).all()
+        if recipe.id is not None
+    } if recipe_ids else {}
+
+    days: dict[date, dict[str, TodayMealSlotSummary | None]] = {
+        today: _blank_today_meals_day(),
+        tomorrow: _blank_today_meals_day(),
+    }
+    for entry in entries:
+        slot = entry.meal_slot.lower().strip()
+        if slot not in MEAL_OVERVIEW_SLOTS or days[entry.date].get(slot) is not None:
+            continue
+        recipe = recipes.get(entry.recipe_id)
+        if recipe is None or recipe.id is None:
+            continue
+        days[entry.date][slot] = TodayMealSlotSummary(
+            recipe_id=recipe.id,
+            recipe_title=recipe.title,
+            total_minutes=recipe.total_minutes,
+            image_url=recipe.image_url,
+        )
+
+    return TodayMealsSummary(
+        today=TodayMealsDaySummary(**days[today]),
+        tomorrow=TodayMealsDaySummary(**days[tomorrow]),
     )
 
 
