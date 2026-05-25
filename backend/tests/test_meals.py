@@ -20,11 +20,12 @@ from app.meals.recipe_discovery import is_obvious_non_recipe_url, sitemap_is_lik
 from app.meals.recipe_dedupe import find_likely_duplicate_recipe, normalize_title, record_possible_duplicate_recipe
 from app.meals.importer import create_recipe_from_parsed, fetch_url
 from app.meals.meal_planning import generate_simple_meal_plan, meal_entry_swap_options, pick_recipe
+from app.meals.nutrition_review import generate_weekly_review
 from app.meals.sitemap_parser import parse_sitemap_xml
 from app.meals.seed import seed_default_meals_data
 from app.meals.normalization import format_grocery_quantity, parse_ingredient_line, round_grocery_quantity
 from app.meals.recipe_images import GeneratedRecipeImage
-from app.models import MealPlan, MealPlanEntry, MealPlanGenerateRequest, Recipe, RecipeImportRun, RecipePossibleDuplicate, ReviewItem
+from app.models import MealPlan, MealPlanEntry, MealPlanGenerateRequest, Recipe, RecipeImportRun, RecipePossibleDuplicate, ReviewItem, UserProfile
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -983,6 +984,142 @@ def test_meal_plan_detail_includes_macro_rollups_and_profile_targets(client: Tes
     assert weekly["vs_target"]["calories"]["percent_of_target"] == 103.57
     assert weekly["vs_target"]["calories"]["deficit_or_surplus"] == 50
     assert weekly["vs_target"]["fat_g"]["deficit_or_surplus"] == -7.5
+
+
+def test_generate_weekly_nutrition_review_summarizes_targets_and_patterns(db_session: Session) -> None:
+    week_start = date(2026, 5, 18)
+    db_session.add(
+        UserProfile(
+            display_name="Tester",
+            timezone="America/Toronto",
+            calories_target=2000,
+            protein_target_g=100,
+            carbs_target_g=200,
+            fat_target_g=70,
+        )
+    )
+    protein_hit = Recipe(
+        title="Protein Bowl",
+        servings=1,
+        calories_per_serving=2000,
+        protein_grams=110,
+        carbs_grams=210,
+        fat_grams=75,
+        meal_type="dinner",
+    )
+    protein_miss = Recipe(
+        title="Light Soup",
+        servings=1,
+        calories_per_serving=1600,
+        protein_grams=72,
+        carbs_grams=150,
+        fat_grams=50,
+        meal_type="dinner",
+    )
+    db_session.add(protein_hit)
+    db_session.add(protein_miss)
+    db_session.commit()
+    db_session.refresh(protein_hit)
+    db_session.refresh(protein_miss)
+    plan = MealPlan(week_start_date=week_start, name="Macro week", status="completed")
+    db_session.add(plan)
+    db_session.commit()
+    db_session.refresh(plan)
+    for offset in range(6):
+        db_session.add(
+            MealPlanEntry(
+                meal_plan_id=plan.id,
+                recipe_id=protein_hit.id,
+                date=week_start + timedelta(days=offset),
+                meal_slot="dinner",
+                servings_planned=1,
+            )
+        )
+    db_session.add(
+        MealPlanEntry(
+            meal_plan_id=plan.id,
+            recipe_id=protein_miss.id,
+            date=week_start + timedelta(days=6),
+            meal_slot="dinner",
+            servings_planned=1,
+        )
+    )
+    db_session.add(
+        MealPlanEntry(
+            meal_plan_id=plan.id,
+            recipe_id=None,
+            date=week_start + timedelta(days=2),
+            meal_slot="lunch",
+            servings_planned=1,
+            notes="No matching recipes for this slot - import more",
+        )
+    )
+    db_session.commit()
+
+    review = generate_weekly_review(db_session, week_start)
+
+    assert review is not None
+    assert review.source_object_type == "weekly_nutrition_review"
+    assert review.source_object_id == plan.id
+    assert review.severity == "info"
+    assert review.action_url == "/meals"
+    assert "Protein: 6/7 days at or above 90% of target" in (review.description or "")
+    assert "Calories: 6/7 days at or above 90% of target" in (review.description or "")
+    assert "Distinct recipes used: 2" in (review.description or "")
+    assert "Protein Bowl (6 times)" in (review.description or "")
+    assert "Needs-recipe gaps: 1" in (review.description or "")
+    assert "Protein hit target 6/7 days." in (review.description or "")
+
+
+def test_generate_weekly_nutrition_review_is_idempotent(db_session: Session) -> None:
+    week_start = date(2026, 5, 18)
+    db_session.add(
+        UserProfile(
+            display_name="Tester",
+            timezone="America/Toronto",
+            calories_target=2000,
+            protein_target_g=100,
+            carbs_target_g=200,
+            fat_target_g=70,
+        )
+    )
+    recipe = Recipe(
+        title="Simple Dinner",
+        servings=1,
+        calories_per_serving=2000,
+        protein_grams=100,
+        carbs_grams=200,
+        fat_grams=70,
+        meal_type="dinner",
+    )
+    db_session.add(recipe)
+    db_session.commit()
+    db_session.refresh(recipe)
+    plan = MealPlan(week_start_date=week_start, name="Macro week", status="completed")
+    db_session.add(plan)
+    db_session.commit()
+    db_session.refresh(plan)
+    db_session.add(
+        MealPlanEntry(
+            meal_plan_id=plan.id,
+            recipe_id=recipe.id,
+            date=week_start,
+            meal_slot="dinner",
+            servings_planned=1,
+        )
+    )
+    db_session.commit()
+
+    first = generate_weekly_review(db_session, week_start)
+    second = generate_weekly_review(db_session, week_start)
+
+    assert first is not None
+    assert second is not None
+    assert first.id == second.id
+    reviews = list(
+        db_session.exec(select(ReviewItem).where(ReviewItem.source_object_type == "weekly_nutrition_review")).all()
+    )
+    assert len(reviews) == 1
 
 
 def test_meal_entry_thumbs_down_updates_recipe_and_generator_avoids_it(client: TestClient) -> None:

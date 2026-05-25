@@ -106,6 +106,7 @@ from .grocery import generate_grocery_list_from_meal_plan, grocery_list_as_text
 from .grocery_list import PlanGroceryList, build_grocery_list, grocery_list_as_checklist
 from .importer import RecipeListicleImportResult, approve_recipe_import, import_recipe_url, import_recipe_url_or_listicle, reject_recipe_import
 from .meal_planning import duplicate_meal_plan, filter_recipes, generate_simple_meal_plan, meal_entry_swap_options, meal_plan_macro_rollup, pick_recipe, recently_planned_recipe_ids, recipe_tag_lookup
+from .nutrition_review import generate_weekly_review
 from .normalization import GROCERY_CATEGORIES, normalize_ingredient_name, parse_ingredient_line
 from .pantry import (
     add_low_stock_items_to_grocery_list,
@@ -964,6 +965,18 @@ def get_today_meals(session: Session = Depends(get_session)) -> TodayMealsSummar
         today=TodayMealsDaySummary(**days[today]),
         tomorrow=TodayMealsDaySummary(**days[tomorrow]),
     )
+
+
+@router.post("/weekly_review", response_model=ReviewItem)
+def create_weekly_nutrition_review(
+    week_start: date | None = Query(default=None),
+    session: Session = Depends(get_session),
+) -> ReviewItem:
+    target_week_start = week_start_for(week_start or (date.today() - timedelta(days=7)))
+    review = generate_weekly_review(session, target_week_start)
+    if review is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No meal plan found for that week.")
+    return review
 
 
 @router.get("/grocery-categories", response_model=list[str])

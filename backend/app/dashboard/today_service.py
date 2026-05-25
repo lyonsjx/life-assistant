@@ -13,6 +13,7 @@ from ..reminders.service import get_overdue_reminders, get_today_reminders
 from ..settings.setup_checks import run_setup_checks
 from ..fitness.garmin.sync import garmin_summary
 from ..insights.engine import active_insights
+from ..meals.nutrition_review import run_due_weekly_nutrition_review
 from ..models import (
     ActionItem,
     Bill,
@@ -56,6 +57,7 @@ def due_date_for_bill(bill: Bill, target: date) -> date:
 
 def get_today_dashboard(session: Session, target_date: date) -> TodayDashboardSummary:
     run_reminder_trigger_check(session)
+    run_due_weekly_nutrition_review(session)
     retire_summary = retire_unwanted_google_import_blocks(session)
     if retire_summary.get("events_filtered") or retire_summary.get("blocks_cancelled") or retire_summary.get("events_restored"):
         session.commit()
