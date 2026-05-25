@@ -50,6 +50,7 @@ from .insights.routes import router as insights_router
 from .insights.rules import seed_default_insight_rules
 from .meals.recipe_library_bootstrap import router as meal_library_bootstrap_router
 from .meals.nutrition_review import run_due_weekly_nutrition_review
+from .meals.pantry import run_pantry_expiry_review
 from .meals.routes import router as meals_router
 from .meals.seed import seed_default_meals_data
 from .reminders.routes import router as reminders_router
@@ -775,6 +776,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         if scheduler_enabled():
             run_reminder_trigger_check(session)
             run_due_weekly_nutrition_review(session)
+            run_pantry_expiry_review(session)
     if scheduler_enabled():
         start_finance_watcher(engine)
     yield

@@ -2113,6 +2113,8 @@ class PantryItemBase(SQLModel):
     unit: str | None = Field(default=None, max_length=40)
     grocery_category: str = Field(default="Other", max_length=80)
     expiration_date: Date | None = None
+    expires_on: Date | None = None
+    added_on: Date = Field(default_factory=Date.today, nullable=False)
     staple: bool = False
     low_stock_threshold: float | None = None
     active: bool = True
@@ -2141,6 +2143,8 @@ class PantryItemUpdate(SQLModel):
     unit: str | None = Field(default=None, max_length=40)
     grocery_category: str | None = Field(default=None, max_length=80)
     expiration_date: Date | None = None
+    expires_on: Date | None = None
+    added_on: Date | None = None
     staple: bool | None = None
     low_stock_threshold: float | None = None
     active: bool | None = None

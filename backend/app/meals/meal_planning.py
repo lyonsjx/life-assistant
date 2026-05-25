@@ -20,7 +20,8 @@ from ..models import (
     WeeklyMealMacroTotals,
     utc_now,
 )
-from .recipe_recommendations import score_recipe
+from .pantry import expiring_ingredient_names
+from .recipe_recommendations import recipe_ingredient_names_by_recipe, score_recipe
 
 
 MEAL_SLOT_ORDER = ["breakfast", "lunch", "dinner", "snack"]
@@ -295,9 +296,17 @@ def filter_recipes(session: Session, request: MealPlanGenerateRequest) -> list[R
         return True
 
     matched = [recipe for recipe in recipes if matches(recipe)]
+    expiring_names = expiring_ingredient_names(session)
+    ingredient_lookup = recipe_ingredient_names_by_recipe(session, {recipe.id for recipe in matched if recipe.id is not None})
     scored: list[tuple[Recipe, float]] = []
     for recipe in matched:
-        score, _ = score_recipe(recipe, max_cooking_time=request.max_cooking_time, exploration_ratio=request.exploration_ratio)
+        score, _ = score_recipe(
+            recipe,
+            max_cooking_time=request.max_cooking_time,
+            exploration_ratio=request.exploration_ratio,
+            expiring_names=expiring_names,
+            recipe_ingredient_names=ingredient_lookup.get(recipe.id or 0, set()),
+        )
         recipe.recommendation_score = score
         session.add(recipe)
         scored.append((recipe, score))

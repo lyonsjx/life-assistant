@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+from sqlalchemy import inspect
 from sqlmodel import Session, select
 
 from ..core.audit_log import record_audit_log
+from ..core.review_queue import create_review_item
 from ..core.system_log import record_system_log
-from ..models import GroceryList, GroceryListItem, MealPlanEntry, PantryItem, Recipe, RecipeIngredient, utc_now
+from ..models import GroceryList, GroceryListItem, MealPlanEntry, PantryItem, Recipe, RecipeIngredient, ReviewItem, utc_now
 from .normalization import normalize_ingredient_name, normalize_unit
 
 
@@ -40,6 +42,134 @@ def _find_pantry_item(session: Session, normalized_name: str, unit: str | None =
     return None
 
 
+def pantry_expiry_date(item: PantryItem) -> date | None:
+    return item.expires_on or item.expiration_date
+
+
+def sync_pantry_expiry_fields(item: PantryItem) -> None:
+    if item.expires_on is None and item.expiration_date is not None:
+        item.expires_on = item.expiration_date
+    elif item.expiration_date is None and item.expires_on is not None:
+        item.expiration_date = item.expires_on
+
+
+def expiring_soon(session: Session, days: int = 5, today: date | None = None) -> list[PantryItem]:
+    current = today or date.today()
+    limit = current + timedelta(days=days)
+    items = session.exec(select(PantryItem).where(PantryItem.active == True)).all()  # noqa: E712
+    return sorted(
+        [
+            item
+            for item in items
+            if (expiry := pantry_expiry_date(item)) is not None and expiry <= limit
+        ],
+        key=lambda item: (pantry_expiry_date(item) or limit, item.name.lower()),
+    )
+
+
+def expiring_ingredient_names(session: Session, days: int = 5, today: date | None = None) -> set[str]:
+    return {
+        item.normalized_name or normalize_ingredient_name(item.name)
+        for item in expiring_soon(session, days=days, today=today)
+        if item.normalized_name or item.name
+    }
+
+
+def _expiry_columns_ready(session: Session) -> bool:
+    try:
+        columns = {column["name"] for column in inspect(session.get_bind()).get_columns("pantryitem")}
+    except Exception:
+        return False
+    return {"expires_on", "added_on"}.issubset(columns)
+
+
+def _open_expiry_review(session: Session, item: PantryItem) -> ReviewItem | None:
+    if item.id is None:
+        return None
+    return session.exec(
+        select(ReviewItem).where(
+            ReviewItem.source_module == "meals",
+            ReviewItem.source_object_type == "pantry_expiry",
+            ReviewItem.source_object_id == item.id,
+            ReviewItem.status == "open",
+        )
+    ).first()
+
+
+def _close_expiry_review(session: Session, review: ReviewItem | None, reason: str) -> None:
+    if review is None:
+        return
+    review.status = "resolved"
+    review.resolved_reason = reason
+    review.resolved_at = utc_now()
+    session.add(review)
+    session.commit()
+
+
+def sync_pantry_expiry_review_item(session: Session, item: PantryItem, *, days: int = 5, today: date | None = None) -> ReviewItem | None:
+    if item.id is None:
+        return None
+    current = today or date.today()
+    expiry = pantry_expiry_date(item)
+    existing = _open_expiry_review(session, item)
+    if not item.active or expiry is None or expiry > current + timedelta(days=days):
+        _close_expiry_review(session, existing, "Pantry item no longer expires soon.")
+        return None
+
+    title = f"Use soon: {item.name} (expires {expiry.isoformat()})"
+    description = f"{item.name} is in the pantry and expires on {expiry.isoformat()}. Consider using it in this week's meal plan."
+    if existing is not None:
+        existing.title = title
+        existing.description = description
+        existing.severity = "warning"
+        existing.action_url = "/meals/pantry"
+        session.add(existing)
+        session.commit()
+        session.refresh(existing)
+        return existing
+    return create_review_item(
+        session,
+        source_module="meals",
+        source_object_type="pantry_expiry",
+        source_object_id=item.id,
+        title=title,
+        description=description,
+        severity="warning",
+        action_url="/meals/pantry",
+    )
+
+
+def run_pantry_expiry_review(session: Session, *, days: int = 5, today: date | None = None) -> list[ReviewItem]:
+    if not _expiry_columns_ready(session):
+        return []
+    created_or_updated: list[ReviewItem] = []
+    open_reviews = list(
+        session.exec(
+            select(ReviewItem).where(
+                ReviewItem.source_module == "meals",
+                ReviewItem.source_object_type == "pantry_expiry",
+                ReviewItem.status == "open",
+            )
+        ).all()
+    )
+    for review in open_reviews:
+        item = session.get(PantryItem, review.source_object_id) if review.source_object_id is not None else None
+        if item is None:
+            _close_expiry_review(session, review, "Pantry item was removed.")
+        else:
+            synced = sync_pantry_expiry_review_item(session, item, days=days, today=today)
+            if synced is not None:
+                created_or_updated.append(synced)
+    reviewed_ids = {review.source_object_id for review in open_reviews}
+    for item in expiring_soon(session, days=days, today=today):
+        if item.id in reviewed_ids:
+            continue
+        synced = sync_pantry_expiry_review_item(session, item, days=days, today=today)
+        if synced is not None:
+            created_or_updated.append(synced)
+    return created_or_updated
+
+
 def apply_purchase_to_pantry(session: Session, grocery_item: GroceryListItem) -> PantryItem | None:
     if grocery_item.pantry_synced:
         grocery_item.updated_at = utc_now()
@@ -57,6 +187,7 @@ def apply_purchase_to_pantry(session: Session, grocery_item: GroceryListItem) ->
             quantity=grocery_item.quantity,
             unit=unit,
             grocery_category=grocery_item.grocery_category or "Other",
+            added_on=date.today(),
             active=True,
         )
     elif grocery_item.quantity is not None:

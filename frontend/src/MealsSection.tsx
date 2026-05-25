@@ -211,6 +211,26 @@ function formatDate(value: string | null) {
   return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(new Date(`${value}T00:00:00`));
 }
 
+function daysUntil(dateKey: string | null) {
+  if (!dateKey) return null;
+  const today = new Date(`${localDate()}T00:00:00`);
+  const target = new Date(`${dateKey}T00:00:00`);
+  return Math.round((target.getTime() - today.getTime()) / 86_400_000);
+}
+
+function pantryExpiryDate(item: PantryItem) {
+  return item.expires_on ?? item.expiration_date;
+}
+
+function pantryExpiryBadge(item: PantryItem) {
+  const expiry = pantryExpiryDate(item);
+  const days = daysUntil(expiry);
+  if (days === null) return null;
+  if (days < 0) return { label: `Expired ${formatDate(expiry)}`, className: "bg-rose-100 text-rose-800 ring-rose-200" };
+  if (days <= 5) return { label: days === 0 ? "Expires today" : `${days}d left`, className: "bg-amber-100 text-amber-900 ring-amber-200" };
+  return null;
+}
+
 function compactDate(value: string | null) {
   if (!value) return "";
   return new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date(`${value}T00:00:00`));
@@ -507,6 +527,8 @@ const initialPantryItem: NewPantryItem = {
   unit: "",
   grocery_category: "Pantry",
   expiration_date: null,
+  expires_on: null,
+  added_on: localDate(),
   staple: false,
   low_stock_threshold: null,
   active: true,
@@ -711,6 +733,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   const [pantryForm, setPantryForm] = useState(initialPantryItem);
   const [editingPantryId, setEditingPantryId] = useState<number | null>(null);
   const [pantryFilter, setPantryFilter] = useState("all");
+  const [pantrySort, setPantrySort] = useState("category");
   const [storeForm, setStoreForm] = useState(initialStore);
   const [shoppingForm, setShoppingForm] = useState(initialShoppingTrip);
   const [mealPrepForm, setMealPrepForm] = useState(initialMealPrep);
@@ -921,14 +944,28 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
   }, [initialView]);
 
   const filteredPantry = useMemo(() => {
-    if (pantryFilter === "staples") return pantry.filter((item) => item.staple);
-    if (pantryFilter === "low") return lowStock;
+    let items = pantry;
+    if (pantryFilter === "staples") items = pantry.filter((item) => item.staple);
+    if (pantryFilter === "low") items = lowStock;
     if (pantryFilter === "expiring") {
-      const limit = addDays(localDate(), 7);
-      return pantry.filter((item) => item.expiration_date && item.expiration_date <= limit);
+      const limit = addDays(localDate(), 5);
+      items = pantry.filter((item) => {
+        const expiry = pantryExpiryDate(item);
+        return expiry !== null && expiry <= limit;
+      });
     }
-    return pantry;
-  }, [lowStock, pantry, pantryFilter]);
+    const sorted = [...items];
+    if (pantrySort === "expiring") {
+      sorted.sort((a, b) => {
+        const aExpiry = pantryExpiryDate(a) ?? "9999-12-31";
+        const bExpiry = pantryExpiryDate(b) ?? "9999-12-31";
+        return aExpiry.localeCompare(bExpiry) || a.name.localeCompare(b.name);
+      });
+    } else {
+      sorted.sort((a, b) => a.grocery_category.localeCompare(b.grocery_category) || a.name.localeCompare(b.name));
+    }
+    return sorted;
+  }, [lowStock, pantry, pantryFilter, pantrySort]);
 
   async function selectRecipe(recipeId: number) {
     setSelectedRecipeId(recipeId);
@@ -3253,7 +3290,12 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                   </option>
                 ))}
               </select>
-              <input className={inputClass} type="date" value={pantryForm.expiration_date ?? ""} onChange={(event) => setPantryForm({ ...pantryForm, expiration_date: event.target.value || null })} />
+              <input
+                className={inputClass}
+                type="date"
+                value={pantryForm.expires_on ?? pantryForm.expiration_date ?? ""}
+                onChange={(event) => setPantryForm({ ...pantryForm, expiration_date: event.target.value || null, expires_on: event.target.value || null })}
+              />
               <input className={inputClass} type="number" step="0.01" placeholder="Low-stock threshold" value={pantryForm.low_stock_threshold ?? ""} onChange={(event) => setPantryForm({ ...pantryForm, low_stock_threshold: asNullableNumber(event.target.value) })} />
               <Checkbox label="Staple" checked={pantryForm.staple} onChange={(checked) => setPantryForm({ ...pantryForm, staple: checked })} />
               <SaveButton isSaving={isSaving} label={editingPantryId ? "Save pantry item" : "Add pantry item"} />
@@ -3290,31 +3332,43 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 </div>
               </div>
             ) : null}
-            <div className="mb-4 flex flex-wrap gap-2">
+            <div className="mb-4 flex flex-wrap items-center gap-2">
               {["all", "staples", "low", "expiring"].map((filter) => (
                 <button key={filter} type="button" className={pantryFilter === filter ? buttonClass : secondaryButtonClass} onClick={() => setPantryFilter(filter)}>
-                  {filter === "low" ? "Low stock" : filter}
+                  {filter === "low" ? "Low stock" : filter === "expiring" ? "Expiring" : filter}
                 </button>
               ))}
+              <label className="flex min-h-11 items-center gap-2 rounded-md border border-stone-200 bg-white px-3 text-sm text-stone-700">
+                Sort
+                <select className="bg-transparent font-semibold text-slate-900 outline-none" value={pantrySort} onChange={(event) => setPantrySort(event.target.value)}>
+                  <option value="category">Category</option>
+                  <option value="expiring">Expiring soon</option>
+                </select>
+              </label>
             </div>
             <SimpleList
               empty="No pantry items yet."
-              rows={filteredPantry.map((item) => ({
-                key: String(item.id),
-                title: item.name,
-                meta: `${maybePlural(item.quantity, item.unit)} - ${item.grocery_category}${item.expiration_date ? ` - expires ${formatDate(item.expiration_date)}` : ""}${item.staple ? " - staple" : ""}`,
-                actionLabel: "Edit",
-                action: () => {
-                  setEditingPantryId(item.id);
-                  const { id, created_at, updated_at, ...editable } = item;
-                  void id;
-                  void created_at;
-                  void updated_at;
-                  setPantryForm(editable);
-                },
-                secondaryActionLabel: "Remove",
-                secondaryAction: () => removePantry(item.id),
-              }))}
+              rows={filteredPantry.map((item) => {
+                const expiry = pantryExpiryDate(item);
+                const badge = pantryExpiryBadge(item);
+                return {
+                  key: String(item.id),
+                  title: item.name,
+                  badge,
+                  meta: `${maybePlural(item.quantity, item.unit)} - ${item.grocery_category}${expiry ? ` - expires ${formatDate(expiry)}` : ""}${item.staple ? " - staple" : ""}`,
+                  actionLabel: "Edit",
+                  action: () => {
+                    setEditingPantryId(item.id);
+                    const { id, created_at, updated_at, ...editable } = item;
+                    void id;
+                    void created_at;
+                    void updated_at;
+                    setPantryForm({ ...editable, expires_on: editable.expires_on ?? editable.expiration_date });
+                  },
+                  secondaryActionLabel: "Remove",
+                  secondaryAction: () => removePantry(item.id),
+                };
+              })}
             />
           </Panel>
         </section>
@@ -4671,6 +4725,7 @@ function SimpleList({
   rows: Array<{
     key: string;
     title: string;
+    badge?: { label: string; className: string } | null;
     meta: string;
     actionLabel?: string;
     action?: () => void;
@@ -4686,7 +4741,10 @@ function SimpleList({
       {rows.map((row) => (
         <div key={row.key} className="flex flex-col gap-3 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <p className="font-medium text-slate-900">{row.title}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-medium text-slate-900">{row.title}</p>
+              {row.badge ? <span className={`rounded-full px-2 py-1 text-xs font-semibold ring-1 ${row.badge.className}`}>{row.badge.label}</span> : null}
+            </div>
             <p className="mt-1 text-sm text-stone-500">{row.meta}</p>
           </div>
           <div className="flex shrink-0 flex-wrap gap-2">

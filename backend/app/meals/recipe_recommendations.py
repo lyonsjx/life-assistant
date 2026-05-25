@@ -6,10 +6,32 @@ from datetime import date, timedelta
 from sqlmodel import Session, select
 
 from ..core.audit_log import record_audit_log
-from ..models import Recipe, RecipeRecommendation, RecipeRecommendationGenerateRequest, RecipeRecommendationRun, utc_now
+from ..models import Recipe, RecipeIngredient, RecipeRecommendation, RecipeRecommendationGenerateRequest, RecipeRecommendationRun, utc_now
+from .normalization import normalize_ingredient_name
+from .pantry import expiring_ingredient_names
 
 
-def score_recipe(recipe: Recipe, *, meal_type: str | None = None, max_cooking_time: int | None = None, exploration_ratio: float = 0.25) -> tuple[float, dict[str, list[str]]]:
+def recipe_ingredient_names_by_recipe(session: Session, recipe_ids: set[int]) -> dict[int, set[str]]:
+    if not recipe_ids:
+        return {}
+    lookup: dict[int, set[str]] = {}
+    ingredients = session.exec(select(RecipeIngredient).where(RecipeIngredient.recipe_id.in_(recipe_ids))).all()
+    for ingredient in ingredients:
+        name = ingredient.normalized_ingredient_name or normalize_ingredient_name(ingredient.ingredient_name)
+        if name:
+            lookup.setdefault(ingredient.recipe_id, set()).add(name)
+    return lookup
+
+
+def score_recipe(
+    recipe: Recipe,
+    *,
+    meal_type: str | None = None,
+    max_cooking_time: int | None = None,
+    exploration_ratio: float = 0.25,
+    expiring_names: set[str] | None = None,
+    recipe_ingredient_names: set[str] | None = None,
+) -> tuple[float, dict[str, list[str]]]:
     positive: list[str] = []
     negative: list[str] = []
     if recipe.do_not_suggest or not recipe.active or recipe.user_status == "archived":
@@ -69,6 +91,16 @@ def score_recipe(recipe: Recipe, *, meal_type: str | None = None, max_cooking_ti
     if recipe.total_minutes is not None and recipe.total_minutes <= 30:
         score += 4
         positive.append("quick meal")
+    if expiring_names and recipe_ingredient_names:
+        matches = {
+            ingredient_name
+            for ingredient_name in recipe_ingredient_names
+            for expiring_name in expiring_names
+            if ingredient_name == expiring_name or ingredient_name in expiring_name or expiring_name in ingredient_name
+        }
+        if matches:
+            score += 25 * len(matches)
+            positive.append(f"uses {len(matches)} expiring pantry item{'s' if len(matches) != 1 else ''}")
     if recipe.needs_modification:
         score -= 4
         negative.append("needs modification notes")
@@ -78,11 +110,20 @@ def score_recipe(recipe: Recipe, *, meal_type: str | None = None, max_cooking_ti
 def generate_recipe_recommendations(session: Session, request: RecipeRecommendationGenerateRequest) -> RecipeRecommendationRun:
     filters = request.model_dump(mode="json")
     recipes = list(session.exec(select(Recipe).where(Recipe.active == True).order_by(Recipe.title)).all())  # noqa: E712
+    expiring_names = expiring_ingredient_names(session)
+    ingredient_lookup = recipe_ingredient_names_by_recipe(session, {recipe.id for recipe in recipes if recipe.id is not None})
     scored: list[tuple[Recipe, float, dict[str, list[str]]]] = []
     for recipe in recipes:
         if not request.include_untried_recipes and recipe.times_made == 0:
             continue
-        score, reasons = score_recipe(recipe, meal_type=request.meal_type, max_cooking_time=request.max_cooking_time, exploration_ratio=request.exploration_ratio)
+        score, reasons = score_recipe(
+            recipe,
+            meal_type=request.meal_type,
+            max_cooking_time=request.max_cooking_time,
+            exploration_ratio=request.exploration_ratio,
+            expiring_names=expiring_names,
+            recipe_ingredient_names=ingredient_lookup.get(recipe.id or 0, set()),
+        )
         recipe.recommendation_score = score
         recipe.updated_at = utc_now()
         session.add(recipe)

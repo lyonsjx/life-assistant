@@ -2180,6 +2180,8 @@ export type PantryItem = {
   unit: string | null;
   grocery_category: string;
   expiration_date: string | null;
+  expires_on: string | null;
+  added_on: string;
   staple: boolean;
   low_stock_threshold: number | null;
   active: boolean;

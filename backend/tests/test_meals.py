@@ -21,11 +21,13 @@ from app.meals.recipe_dedupe import find_likely_duplicate_recipe, normalize_titl
 from app.meals.importer import create_recipe_from_parsed, fetch_url
 from app.meals.meal_planning import generate_simple_meal_plan, meal_entry_swap_options, pick_recipe
 from app.meals.nutrition_review import generate_weekly_review
+from app.meals.pantry import expiring_ingredient_names
+from app.meals.recipe_recommendations import recipe_ingredient_names_by_recipe, score_recipe
 from app.meals.sitemap_parser import parse_sitemap_xml
 from app.meals.seed import seed_default_meals_data
 from app.meals.normalization import format_grocery_quantity, parse_ingredient_line, round_grocery_quantity
 from app.meals.recipe_images import GeneratedRecipeImage
-from app.models import MealPlan, MealPlanEntry, MealPlanGenerateRequest, Recipe, RecipeImportRun, RecipePossibleDuplicate, ReviewItem, UserProfile
+from app.models import MealPlan, MealPlanEntry, MealPlanGenerateRequest, PantryItem, Recipe, RecipeImportRun, RecipeIngredient, RecipePossibleDuplicate, ReviewItem, UserProfile
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -1641,6 +1643,93 @@ def test_low_stock_detection_and_add_to_next_grocery_list_dedupes(client: TestCl
     assert len(first_add) == 1
     assert second_add == []
     assert len([item for item in detail["items"] if item["normalized_ingredient_name"] == "olive oil"]) == 1
+
+
+def test_expiring_pantry_item_creates_review_item(client: TestClient) -> None:
+    expiry = date.today() + timedelta(days=3)
+
+    pantry = client.post(
+        "/meals/pantry",
+        json={
+            "name": "Spinach",
+            "normalized_name": "spinach",
+            "quantity": 1,
+            "unit": "bag",
+            "grocery_category": "Produce",
+            "expires_on": expiry.isoformat(),
+            "active": True,
+        },
+    )
+
+    assert pantry.status_code == 201
+    reviews = client.get("/core/review", params={"source_module": "meals"}).json()
+    review = next(item for item in reviews if item["source_object_type"] == "pantry_expiry")
+    assert review["title"] == f"Use soon: Spinach (expires {expiry.isoformat()})"
+    assert review["severity"] == "warning"
+    assert review["source_object_id"] == pantry.json()["id"]
+
+    later_expiry = (date.today() + timedelta(days=10)).isoformat()
+    client.patch(f"/meals/pantry/{pantry.json()['id']}", json={"expires_on": later_expiry})
+    open_reviews = client.get("/core/review", params={"source_module": "meals"}).json()
+    assert all(item["source_object_type"] != "pantry_expiry" for item in open_reviews)
+
+
+def test_expiring_pantry_item_boosts_recipe_score(db_session: Session) -> None:
+    db_session.add(
+        PantryItem(
+            name="Spinach",
+            normalized_name="spinach",
+            quantity=1,
+            unit="bag",
+            grocery_category="Produce",
+            expires_on=date.today() + timedelta(days=3),
+            active=True,
+        )
+    )
+    using_recipe = Recipe(title="Spinach Pasta", servings=1, meal_type="dinner", active=True)
+    other_recipe = Recipe(title="Tomato Pasta", servings=1, meal_type="dinner", active=True)
+    db_session.add(using_recipe)
+    db_session.add(other_recipe)
+    db_session.commit()
+    db_session.refresh(using_recipe)
+    db_session.refresh(other_recipe)
+    db_session.add(
+        RecipeIngredient(
+            recipe_id=using_recipe.id or 0,
+            ingredient_name="spinach",
+            normalized_ingredient_name="spinach",
+            quantity=1,
+            unit="bag",
+            grocery_category="Produce",
+        )
+    )
+    db_session.add(
+        RecipeIngredient(
+            recipe_id=other_recipe.id or 0,
+            ingredient_name="tomato",
+            normalized_ingredient_name="tomato",
+            quantity=1,
+            unit=None,
+            grocery_category="Produce",
+        )
+    )
+    db_session.commit()
+
+    expiring_names = expiring_ingredient_names(db_session)
+    ingredient_lookup = recipe_ingredient_names_by_recipe(db_session, {using_recipe.id or 0, other_recipe.id or 0})
+    using_score, using_reasons = score_recipe(
+        using_recipe,
+        expiring_names=expiring_names,
+        recipe_ingredient_names=ingredient_lookup.get(using_recipe.id or 0, set()),
+    )
+    other_score, _ = score_recipe(
+        other_recipe,
+        expiring_names=expiring_names,
+        recipe_ingredient_names=ingredient_lookup.get(other_recipe.id or 0, set()),
+    )
+
+    assert using_score > other_score
+    assert "uses 1 expiring pantry item" in using_reasons["positive"]
 
 
 def test_grocery_text_export_includes_source_recipe_names(client: TestClient) -> None:

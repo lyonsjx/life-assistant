@@ -113,8 +113,11 @@ from .pantry import (
     apply_meal_to_pantry,
     apply_purchase_to_pantry,
     clear_pantry_items,
+    run_pantry_expiry_review,
     list_low_stock_items,
     reverse_purchase_from_pantry,
+    sync_pantry_expiry_fields,
+    sync_pantry_expiry_review_item,
 )
 from .planner import complete_meal_entry_block, create_meal_entry_blocks_for_plan
 from .recipe_dedupe import find_recipe_duplicate_or_likely, record_possible_duplicate_recipe
@@ -2065,8 +2068,11 @@ def create_pantry_item(item: PantryItemCreate, session: Session = Depends(get_se
     db_item = PantryItem.model_validate(item)
     if not db_item.normalized_name:
         db_item.normalized_name = normalize_ingredient_name(db_item.name)
+    sync_pantry_expiry_fields(db_item)
     session.add(db_item)
     session.commit()
+    session.refresh(db_item)
+    sync_pantry_expiry_review_item(session, db_item)
     session.refresh(db_item)
     return db_item
 
@@ -2081,9 +2087,16 @@ def update_pantry_item(pantry_item_id: int, item_update: PantryItemUpdate, sessi
         setattr(item, field, value)
     if "name" in update_data and "normalized_name" not in update_data:
         item.normalized_name = normalize_ingredient_name(item.name)
+    if "expiration_date" in update_data and "expires_on" not in update_data:
+        item.expires_on = item.expiration_date
+    elif "expires_on" in update_data and "expiration_date" not in update_data:
+        item.expiration_date = item.expires_on
+    sync_pantry_expiry_fields(item)
     item.updated_at = utc_now()
     session.add(item)
     session.commit()
+    session.refresh(item)
+    sync_pantry_expiry_review_item(session, item)
     session.refresh(item)
     return item
 
@@ -2097,6 +2110,7 @@ def delete_pantry_item(pantry_item_id: int, session: Session = Depends(get_sessi
     item.updated_at = utc_now()
     session.add(item)
     session.commit()
+    sync_pantry_expiry_review_item(session, item)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -2115,7 +2129,9 @@ def add_low_stock_pantry_to_next_list(session: Session = Depends(get_session)) -
 
 @router.post("/pantry/reset", response_model=PantryResetResult)
 def reset_pantry(session: Session = Depends(get_session)) -> PantryResetResult:
-    return PantryResetResult(cleared=clear_pantry_items(session))
+    cleared = clear_pantry_items(session)
+    run_pantry_expiry_review(session)
+    return PantryResetResult(cleared=cleared)
 
 
 @router.get("/stores", response_model=list[GroceryStoreRead])
