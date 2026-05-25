@@ -5,6 +5,7 @@ from datetime import date
 from sqlmodel import Session, select
 
 from ..core.audit_log import record_audit_log
+from ..core.review_queue import create_review_item
 from ..models import MealPlanEntry, Recipe, RecipeFeedback, RecipeFeedbackCreate, RecipeFeedbackUpdate, utc_now
 
 
@@ -16,6 +17,11 @@ RATING_FIELDS = [
     "meal_prep_rating",
     "cost_rating",
 ]
+
+
+def _entry_rating_timestamp(entry: MealPlanEntry):
+    value = entry.updated_at or entry.created_at
+    return value.replace(tzinfo=None) if value is not None else utc_now().replace(tzinfo=None)
 
 
 def create_recipe_feedback(session: Session, payload: RecipeFeedbackCreate) -> RecipeFeedback:
@@ -81,6 +87,60 @@ def update_recipe_feedback_aggregates(session: Session, recipe_id: int) -> Recip
     session.commit()
     session.refresh(recipe)
     return recipe
+
+
+def update_recipe_rating_aggregates(session: Session, recipe_id: int) -> Recipe:
+    recipe = session.get(Recipe, recipe_id)
+    if recipe is None:
+        raise ValueError("Recipe not found.")
+    entries = list(session.exec(select(MealPlanEntry).where(MealPlanEntry.recipe_id == recipe_id, MealPlanEntry.rating != None)).all())  # noqa: E711
+    recipe.thumbs_up_count = len([entry for entry in entries if entry.rating == 1])
+    recipe.thumbs_down_count = len([entry for entry in entries if entry.rating == -1])
+    last_entry = max(entries, key=_entry_rating_timestamp, default=None)
+    recipe.last_rated_at = (last_entry.updated_at or last_entry.created_at) if last_entry is not None else None
+    recipe.updated_at = utc_now()
+    session.add(recipe)
+    session.flush()
+    if recipe.thumbs_down_count >= 3:
+        create_review_item(
+            session,
+            source_module="meals",
+            source_object_type="recipe_rating",
+            source_object_id=recipe.id,
+            title=f"Consider deactivating: {recipe.title} — rated down {recipe.thumbs_down_count} times",
+            description="This recipe keeps getting thumbs-down feedback. Archive it or edit the notes so meal autopilot stops leaning on it.",
+            severity="warning",
+            action_url="/meals/recipes",
+        )
+    return recipe
+
+
+def rate_meal_entry(session: Session, meal_plan_id: int, entry_id: int, rating: int) -> MealPlanEntry:
+    entry = session.get(MealPlanEntry, entry_id)
+    if entry is None or entry.meal_plan_id != meal_plan_id:
+        raise ValueError("Meal plan entry not found.")
+    if entry.recipe_id is None:
+        raise ValueError("Meal plan entry has no recipe.")
+    if rating not in {-1, 0, 1}:
+        raise ValueError("Rating must be -1, 0, or 1.")
+    before = entry.model_dump()
+    entry.rating = rating
+    entry.updated_at = utc_now()
+    session.add(entry)
+    update_recipe_rating_aggregates(session, entry.recipe_id)
+    session.commit()
+    session.refresh(entry)
+    record_audit_log(
+        session,
+        actor="user",
+        module="meals",
+        action="rate_meal_entry",
+        object_type="meal_plan_entry",
+        object_id=entry.id,
+        before=before,
+        after=entry.model_dump(),
+    )
+    return entry
 
 
 def mark_meal_entry_made(session: Session, entry_id: int, feedback_payload: RecipeFeedbackCreate | None = None) -> MealPlanEntry:

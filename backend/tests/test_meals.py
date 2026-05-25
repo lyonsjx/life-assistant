@@ -824,6 +824,56 @@ def test_meal_plan_detail_includes_macro_rollups_and_profile_targets(client: Tes
     assert weekly["vs_target"]["fat_g"]["deficit_or_surplus"] == -7.5
 
 
+def test_meal_entry_thumbs_down_updates_recipe_and_generator_avoids_it(client: TestClient) -> None:
+    week_start = date(2026, 5, 18)
+    plan = client.post("/meals/plans", json={"week_start_date": week_start.isoformat(), "name": "Rating week"}).json()
+    disliked = client.post(
+        "/meals/recipes",
+        json={"title": "Sad Snack", "servings": 1, "meal_type": "snack", "source_type": "manual"},
+    ).json()
+    liked_alternative = client.post(
+        "/meals/recipes",
+        json={"title": "Bright Snack", "servings": 1, "meal_type": "snack", "source_type": "manual"},
+    ).json()
+    for offset in range(3):
+        entry = client.post(
+            f"/meals/plans/{plan['id']}/entries",
+            json={
+                "meal_plan_id": plan["id"],
+                "recipe_id": disliked["id"],
+                "date": (week_start + timedelta(days=offset)).isoformat(),
+                "meal_slot": "snack",
+                "servings_planned": 1,
+            },
+        ).json()
+        response = client.patch(f"/meals/plans/{plan['id']}/entries/{entry['id']}/rating", json={"rating": -1})
+        assert response.status_code == 200
+        assert response.json()["rating"] == -1
+
+    disliked_detail = client.get(f"/meals/recipes/{disliked['id']}").json()["recipe"]
+    assert disliked_detail["thumbs_down_count"] == 3
+    assert disliked_detail["thumbs_up_count"] == 0
+    assert disliked_detail["last_rated_at"] is not None
+
+    reviews = client.get("/core/review", params={"source_module": "meals"}).json()
+    assert any(item["source_object_type"] == "recipe_rating" and "Consider deactivating: Sad Snack" in item["title"] for item in reviews)
+
+    next_plan = client.post(
+        "/meals/plans/generate",
+        json={
+            "week_start_date": (week_start + timedelta(days=7)).isoformat(),
+            "breakfasts": 0,
+            "lunches": 0,
+            "dinners": 0,
+            "snacks": 1,
+        },
+    ).json()
+    generated = client.get(f"/meals/plans/{next_plan['id']}").json()
+    recipe_ids = {entry["recipe_id"] for entry in generated["entries"]}
+    assert liked_alternative["id"] in recipe_ids
+    assert disliked["id"] not in recipe_ids
+
+
 def test_meal_plan_slot_gap_creates_placeholder_and_review_item(db_session: Session) -> None:
     add_test_recipe(db_session, "Reliable Dinner", meal_type="dinner")
 

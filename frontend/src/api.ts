@@ -2177,6 +2177,13 @@ export function updateMealPlanEntry(entryId: number, entry: MealPlanEntryUpdate)
   });
 }
 
+export function rateMealPlanEntry(planId: number, entryId: number, rating: -1 | 0 | 1): Promise<MealPlanEntry> {
+  return request<MealPlanEntry>(`/meals/plans/${planId}/entries/${entryId}/rating`, {
+    method: "PATCH",
+    body: JSON.stringify({ rating }),
+  });
+}
+
 export function deleteMealPlanEntry(entryId: number): Promise<void> {
   return request<void>(`/meals/plans/entries/${entryId}`, {
     method: "DELETE",

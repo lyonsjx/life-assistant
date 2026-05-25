@@ -38,6 +38,15 @@ def score_recipe(recipe: Recipe, *, meal_type: str | None = None, max_cooking_ti
         elif recipe.would_make_again_score <= 0.25:
             negative.append("low make-again feedback")
             score -= 15
+    if recipe.thumbs_up_count or recipe.thumbs_down_count:
+        days_since_rating = (date.today() - recipe.last_rated_at.date()).days if recipe.last_rated_at is not None else 0
+        rating_decay = max(0.0, 1 - (max(0, days_since_rating) / 90))
+        rating_bonus = ((recipe.thumbs_up_count * 15) - (recipe.thumbs_down_count * 40)) * rating_decay
+        score += rating_bonus
+        if recipe.thumbs_up_count:
+            positive.append(f"{recipe.thumbs_up_count} thumbs-up")
+        if recipe.thumbs_down_count:
+            negative.append(f"{recipe.thumbs_down_count} thumbs-down")
     if recipe.user_status in {"candidate", "imported"} and recipe.times_made == 0:
         score += max(0, min(20, exploration_ratio * 40))
         positive.append("untried candidate")

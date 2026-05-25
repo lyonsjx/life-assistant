@@ -1819,6 +1819,9 @@ class RecipeBase(SQLModel):
     average_meal_prep_rating: float | None = Field(default=None, ge=0, le=5)
     average_cost_rating: float | None = Field(default=None, ge=0, le=5)
     would_make_again_score: float | None = Field(default=None, ge=0, le=1)
+    thumbs_up_count: int = Field(default=0, ge=0)
+    thumbs_down_count: int = Field(default=0, ge=0)
+    last_rated_at: datetime | None = None
     recommendation_score: float = Field(default=0, ge=0)
     do_not_suggest: bool = False
     needs_modification: bool = False
@@ -2058,6 +2061,7 @@ class MealPlanEntryBase(SQLModel):
     made_at: datetime | None = None
     skipped_at: datetime | None = None
     pantry_synced: bool = False
+    rating: int | None = Field(default=None, ge=-1, le=1)
 
 
 class MealPlanEntry(MealPlanEntryBase, table=True):

@@ -2023,6 +2023,9 @@ export type Recipe = {
   average_meal_prep_rating: number | null;
   average_cost_rating: number | null;
   would_make_again_score: number | null;
+  thumbs_up_count: number;
+  thumbs_down_count: number;
+  last_rated_at: string | null;
   recommendation_score: number;
   do_not_suggest: boolean;
   needs_modification: boolean;
@@ -2120,6 +2123,7 @@ export type MealPlanEntry = {
   made_at: string | null;
   skipped_at: string | null;
   pantry_synced: boolean;
+  rating: -1 | 0 | 1 | null;
   created_at: string;
   updated_at: string | null;
 };

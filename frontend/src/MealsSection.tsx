@@ -87,6 +87,7 @@ import {
   markRecipeNeedsModification,
   parseRecipeSiteImportPreviews,
   planRecipeRecommendation,
+  rateMealPlanEntry,
   rejectRecipeImport,
   resetPantry,
   removeRecipeTag,
@@ -453,6 +454,9 @@ const initialRecipe: NewRecipe = {
   average_meal_prep_rating: null,
   average_cost_rating: null,
   would_make_again_score: null,
+  thumbs_up_count: 0,
+  thumbs_down_count: 0,
+  last_rated_at: null,
   recommendation_score: 0,
   do_not_suggest: false,
   needs_modification: false,
@@ -482,6 +486,7 @@ const initialEntry: NewMealPlanEntry = {
   made_at: null,
   skipped_at: null,
   pantry_synced: false,
+  rating: null,
 };
 
 const initialPantryItem: NewPantryItem = {
@@ -1797,6 +1802,38 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     }
   }
 
+  function patchMealEntryLocally(entryId: number, patch: Partial<MealPlanEntry>) {
+    setSelectedPlan((current) =>
+      current
+        ? { ...current, entries: current.entries.map((entry) => (entry.id === entryId ? { ...entry, ...patch } : entry)) }
+        : current,
+    );
+    setDashboard((current) =>
+      current
+        ? {
+            ...current,
+            todays_meals: current.todays_meals.map((entry) => (entry.id === entryId ? { ...entry, ...patch } : entry)),
+            upcoming_planned_meals: current.upcoming_planned_meals.map((entry) => (entry.id === entryId ? { ...entry, ...patch } : entry)),
+          }
+        : current,
+    );
+  }
+
+  async function rateEntry(entry: MealPlanEntry, nextRating: -1 | 1) {
+    if (!entry.meal_plan_id || entry.recipe_id == null) return;
+    const rating: -1 | 0 | 1 = entry.rating === nextRating ? 0 : nextRating;
+    const previous = entry.rating;
+    patchMealEntryLocally(entry.id, { rating });
+    try {
+      const updated = await rateMealPlanEntry(entry.meal_plan_id, entry.id, rating);
+      patchMealEntryLocally(entry.id, updated);
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId, { showError: false });
+    } catch (caught) {
+      patchMealEntryLocally(entry.id, { rating: previous });
+      setError(friendlyErrorMessage(caught, "Unable to rate meal"));
+    }
+  }
+
   function togglePrepRecipe(recipeId: number, checked: boolean) {
     const nextIds = checked ? Array.from(new Set([...prepRecipeIds, recipeId])) : prepRecipeIds.filter((id) => id !== recipeId);
     setMealPrepForm({ ...mealPrepForm, recipes_to_prep: JSON.stringify(nextIds) });
@@ -2322,6 +2359,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 entries={dashboard?.todays_meals ?? []}
                 recipeName={recipeName}
                 empty="No meals planned today."
+                onRate={rateEntry}
                 onStatus={(entry, status) =>
                   status === "cooked"
                     ? markMealPlanEntryMade(entry.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId))
@@ -2866,6 +2904,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                               </div>
                               {entry.recipe_id == null && entry.notes ? <p className="mt-1 text-xs text-amber-700">{entry.notes}</p> : null}
                               <p className="mt-1 text-xs text-stone-500">{entry.status} - {entry.servings_planned} serving{entry.servings_planned === 1 ? "" : "s"}</p>
+                              {entry.recipe_id != null ? <MealRatingButtons entry={entry} onRate={rateEntry} /> : null}
                               <div className="mt-2 flex flex-wrap gap-1">
                                 {(entry.recipe_id == null ? ["skipped", "moved"] : ["cooked", "skipped", "moved"]).map((status) => (
                                   <button
@@ -3983,11 +4022,13 @@ function MealEntryList({
   entries,
   recipeName,
   empty,
+  onRate,
   onStatus,
 }: {
   entries: MealPlanEntry[];
   recipeName: (recipeId: number | null) => string;
   empty: string;
+  onRate: (entry: MealPlanEntry, rating: -1 | 1) => void;
   onStatus: (entry: MealPlanEntry, status: string) => void;
 }) {
   if (entries.length === 0) return <p className="text-sm text-stone-500">{empty}</p>;
@@ -4000,6 +4041,7 @@ function MealEntryList({
           <p className="mt-1 text-sm capitalize text-stone-500">
             {entry.meal_slot.replace("_", " ")} - {entry.status}
           </p>
+          {entry.recipe_id != null ? <MealRatingButtons entry={entry} onRate={onRate} /> : null}
           <div className="mt-2 flex flex-wrap gap-1">
             {(entry.recipe_id == null ? ["skipped", "moved"] : ["cooked", "skipped", "moved"]).map((status) => (
               <button key={status} type="button" className="rounded border border-stone-300 bg-white px-2 py-1 text-xs capitalize" onClick={() => onStatus(entry, status)}>
@@ -4009,6 +4051,31 @@ function MealEntryList({
           </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+function MealRatingButtons({ entry, onRate }: { entry: MealPlanEntry; onRate: (entry: MealPlanEntry, rating: -1 | 1) => void }) {
+  return (
+    <div className="mt-2 flex items-center gap-1" aria-label={`Meal rating for entry ${entry.id}`}>
+      <button
+        type="button"
+        className={`min-h-11 min-w-11 rounded border px-2 text-xs font-semibold ${entry.rating === 1 ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-stone-300 bg-white text-stone-600"}`}
+        aria-label="Thumbs up this meal"
+        aria-pressed={entry.rating === 1}
+        onClick={() => onRate(entry, 1)}
+      >
+        👍
+      </button>
+      <button
+        type="button"
+        className={`min-h-11 min-w-11 rounded border px-2 text-xs font-semibold ${entry.rating === -1 ? "border-rose-300 bg-rose-50 text-rose-800" : "border-stone-300 bg-white text-stone-600"}`}
+        aria-label="Thumbs down this meal"
+        aria-pressed={entry.rating === -1}
+        onClick={() => onRate(entry, -1)}
+      >
+        👎
+      </button>
     </div>
   );
 }

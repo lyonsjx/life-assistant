@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, time, timedelta, timezone
+from typing import Literal
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -116,7 +117,7 @@ from .pantry import (
 from .planner import complete_meal_entry_block, create_meal_entry_blocks_for_plan
 from .recipe_dedupe import find_recipe_duplicate_or_likely, record_possible_duplicate_recipe
 from .recipe_discovery import create_site_import_run, discover_recipe_candidates
-from .recipe_feedback import create_recipe_feedback, mark_meal_entry_made, mark_meal_entry_skipped, update_recipe_feedback
+from .recipe_feedback import create_recipe_feedback, mark_meal_entry_made, mark_meal_entry_skipped, rate_meal_entry, update_recipe_feedback, update_recipe_rating_aggregates
 from .recipe_recommendations import generate_recipe_recommendations
 from .recommended_sources import RECIPE_DOMAINS_TO_AVOID, RECIPE_IMPORT_SUGGESTION_ALLOWED_DOMAINS, RECIPE_SITE_KNOWN_WORKING
 from .reclassification import MealTypeReclassificationResult, reclassify_existing_recipes
@@ -132,6 +133,10 @@ RECIPE_IMPORT_SUGGESTION_THROTTLE = timedelta(hours=1)
 
 class BulkRecipeUrlImportRequest(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=100)
+
+
+class MealPlanEntryRatingRequest(BaseModel):
+    rating: Literal[-1, 0, 1]
 
 
 class BulkRecipeImportSuccess(BaseModel):
@@ -1498,12 +1503,24 @@ def update_meal_plan_entry(entry_id: int, entry_update: MealPlanEntryUpdate, ses
     return entry
 
 
+@router.patch("/plans/{meal_plan_id}/entries/{entry_id}/rating", response_model=MealPlanEntryRead)
+def rate_plan_entry(meal_plan_id: int, entry_id: int, request: MealPlanEntryRatingRequest, session: Session = Depends(get_session)) -> MealPlanEntry:
+    try:
+        return rate_meal_entry(session, meal_plan_id, entry_id, request.rating)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
 @router.delete("/plans/entries/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_meal_plan_entry(entry_id: int, session: Session = Depends(get_session)) -> Response:
     entry = session.get(MealPlanEntry, entry_id)
     if entry is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meal plan entry not found")
+    recipe_id = entry.recipe_id
     session.delete(entry)
+    session.flush()
+    if recipe_id is not None:
+        update_recipe_rating_aggregates(session, recipe_id)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
