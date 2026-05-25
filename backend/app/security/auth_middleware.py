@@ -29,6 +29,7 @@ OPEN_PREFIXES = (
     "/docs",
     "/redoc",
     "/openapi.json",
+    "/static/",
 )
 
 SENSITIVE_RULES: tuple[tuple[str | None, str], ...] = (

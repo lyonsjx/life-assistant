@@ -1991,6 +1991,7 @@ export type Recipe = {
   source_site_name: string | null;
   source_import_run_id: number | null;
   image_url: string | null;
+  image_generated_at: string | null;
   servings: number;
   prep_minutes: number | null;
   cook_minutes: number | null;
@@ -2037,6 +2038,15 @@ export type Recipe = {
 
 export type NewRecipe = Omit<Recipe, "id" | "created_at" | "updated_at">;
 export type RecipeUpdate = Partial<NewRecipe>;
+
+export type RecipeImageBatchResult = {
+  generated: number;
+  failed: number;
+  skipped_existing: number;
+  capped_at: number;
+  recipe_ids: number[];
+  errors: string[];
+};
 
 export type RecipeIngredient = {
   id: number;

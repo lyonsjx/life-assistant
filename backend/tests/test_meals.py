@@ -23,6 +23,7 @@ from app.meals.meal_planning import generate_simple_meal_plan, meal_entry_swap_o
 from app.meals.sitemap_parser import parse_sitemap_xml
 from app.meals.seed import seed_default_meals_data
 from app.meals.normalization import format_grocery_quantity, parse_ingredient_line, round_grocery_quantity
+from app.meals.recipe_images import GeneratedRecipeImage
 from app.models import MealPlan, MealPlanEntry, MealPlanGenerateRequest, Recipe, RecipeImportRun, RecipePossibleDuplicate, ReviewItem
 
 
@@ -783,6 +784,48 @@ def test_recipe_library_bootstrap_respects_ai_feature_flag(client: TestClient) -
     response = client.post("/meals/library/bootstrap-suggest", json={})
 
     assert response.status_code == 403
+
+
+def test_generate_recipe_image_persists_url_and_timestamp(client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("LIFE_ASSISTANT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("app.meals.recipe_images.ai_assistant_available", lambda: True)
+
+    def fake_image_call(prompt: str, *, model: str | None = None) -> GeneratedRecipeImage:
+        assert "Overhead photo of Test Curry" in prompt
+        return GeneratedRecipeImage(image_bytes=b"fake-png")
+
+    monkeypatch.setattr("app.meals.recipe_images._call_openai_recipe_image", fake_image_call)
+    created = client.post("/meals/recipes", json={"title": "Test Curry", "servings": 4}).json()
+
+    response = client.post(f"/meals/recipes/{created['id']}/generate_image")
+
+    assert response.status_code == 200
+    recipe = response.json()
+    assert recipe["image_url"] == f"/static/recipe_images/{created['id']}.png"
+    assert recipe["image_generated_at"] is not None
+    assert (tmp_path / "static" / "recipe_images" / f"{created['id']}.png").read_bytes() == b"fake-png"
+
+
+def test_generate_missing_recipe_images_caps_batch_at_25(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    recipe_ids: list[int] = []
+    for index in range(30):
+        created = client.post("/meals/recipes", json={"title": f"000 Batch Image Recipe {index:02d}", "servings": 4}).json()
+        recipe_ids.append(created["id"])
+
+    def fake_generate(session: Session, recipe: Recipe) -> str:
+        return f"/static/recipe_images/{recipe.id}.png"
+
+    monkeypatch.setattr("app.meals.routes.generate_recipe_image", fake_generate)
+
+    response = client.post("/meals/recipes/generate_missing_images")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["generated"] == 25
+    assert payload["capped_at"] == 25
+    assert len(payload["recipe_ids"]) == 25
+    recipes = {recipe["id"]: recipe for recipe in client.get("/meals/recipes").json() if recipe["id"] in recipe_ids}
+    assert sum(1 for recipe in recipes.values() if recipe["image_url"]) == 25
 
 
 def test_fetch_url_reports_blocked_sites_honestly(monkeypatch: pytest.MonkeyPatch) -> None:

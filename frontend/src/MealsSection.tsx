@@ -50,8 +50,10 @@ import {
   discoverRecipeSiteImport,
   dismissRecipeRecommendation,
   exportPlanGroceryList,
+  generateMissingRecipeImages,
   generateGroceryList,
   generateMealPlan,
+  generateRecipeImage,
   generateRecipeRecommendations,
   getGroceryList,
   getGroceryLists,
@@ -94,6 +96,7 @@ import {
   rejectRecipeImport,
   resetPantry,
   removeRecipeTag,
+  resolveApiAssetUrl,
   suggestRecipeImportUrls,
   setupWeeklyNutritionAutopilot,
   suggestRecipeLibraryBootstrap,
@@ -378,7 +381,8 @@ function recipeImportItemSortRank(status: string) {
 }
 
 function RecipeThumbnail({ src, title, className = "" }: { src: string | null | undefined; title: string; className?: string }) {
-  if (!src) {
+  const resolvedSrc = resolveApiAssetUrl(src);
+  if (!resolvedSrc) {
     return (
       <div className={`flex items-center justify-center rounded-md border border-stone-200 bg-stone-100 text-xs font-semibold text-stone-400 ${className}`}>
         No image
@@ -387,7 +391,7 @@ function RecipeThumbnail({ src, title, className = "" }: { src: string | null | 
   }
   return (
     <img
-      src={src}
+      src={resolvedSrc}
       alt=""
       loading="lazy"
       referrerPolicy="no-referrer"
@@ -428,6 +432,7 @@ const initialRecipe: NewRecipe = {
   source_site_name: null,
   source_import_run_id: null,
   image_url: null,
+  image_generated_at: null,
   servings: 4,
   prep_minutes: 15,
   cook_minutes: 30,
@@ -682,6 +687,8 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
     quick: false,
     favorites: false,
   });
+  const [generatingRecipeImageIds, setGeneratingRecipeImageIds] = useState<number[]>([]);
+  const [isGeneratingMissingRecipeImages, setIsGeneratingMissingRecipeImages] = useState(false);
   const [planForm, setPlanForm] = useState(initialPlan);
   const [entryForm, setEntryForm] = useState(initialEntry);
   const [generatorForm, setGeneratorForm] = useState({
@@ -867,6 +874,7 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       return matchesSearch && matchesType && matchesTag && matchesTime && matchesProtein && matchesFiber && matchesQuick && matchesFavorite;
     });
   }, [recipeDetails, recipeFilters, recipes]);
+  const missingRecipeImageCount = useMemo(() => recipes.filter((recipe) => recipe.active && !recipe.image_url).length, [recipes]);
 
   const weekDays = useMemo(() => {
     const start = selectedPlan?.meal_plan.week_start_date ?? weekStart();
@@ -1028,6 +1036,55 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
       setError(friendlyErrorMessage(caught, "Unable to save recipe"));
     } finally {
       setIsSaving(false);
+    }
+  }
+
+  function mergeUpdatedRecipe(updated: Recipe) {
+    setRecipes((current) => current.map((recipe) => (recipe.id === updated.id ? updated : recipe)));
+    setSelectedRecipe((current) => (current && current.recipe.id === updated.id ? { ...current, recipe: updated } : current));
+  }
+
+  async function generateImageForRecipe(recipe: Recipe) {
+    setGeneratingRecipeImageIds((current) => Array.from(new Set([...current, recipe.id])));
+    setError(null);
+    setMessage(null);
+    try {
+      const updated = await generateRecipeImage(recipe.id);
+      mergeUpdatedRecipe(updated);
+      setMessage(`Generated an image for ${updated.title}.`);
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to generate recipe image"));
+    } finally {
+      setGeneratingRecipeImageIds((current) => current.filter((id) => id !== recipe.id));
+    }
+  }
+
+  async function generateAllMissingRecipeImages() {
+    const missingCount = recipes.filter((recipe) => !recipe.image_url && recipe.active).length;
+    if (missingCount === 0) {
+      setMessage("Every active recipe already has an image.");
+      return;
+    }
+    const batchCount = Math.min(25, missingCount);
+    const estimatedCost = batchCount * 0.04;
+    const confirmed = await confirm({
+      title: "Generate missing recipe images?",
+      description: `This will generate up to ${batchCount} image${batchCount === 1 ? "" : "s"} now. Estimated OpenAI image cost: about $${estimatedCost.toFixed(2)}.`,
+      confirmLabel: "Generate images",
+    });
+    if (!confirmed) return;
+    setIsGeneratingMissingRecipeImages(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await generateMissingRecipeImages();
+      await loadMeals(selectedPlanId, selectedGroceryListId, selectedRecipeId, { showError: false });
+      const failureNote = result.failed ? ` ${result.failed} failed.` : "";
+      setMessage(`Generated ${result.generated} recipe image${result.generated === 1 ? "" : "s"}.${failureNote}`);
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to generate missing recipe images"));
+    } finally {
+      setIsGeneratingMissingRecipeImages(false);
     }
   }
 
@@ -2761,6 +2818,14 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                 <Checkbox label="Quick meals" checked={recipeFilters.quick} onChange={(checked) => setRecipeFilters({ ...recipeFilters, quick: checked })} />
                 <Checkbox label="Favorites" checked={recipeFilters.favorites} onChange={(checked) => setRecipeFilters({ ...recipeFilters, favorites: checked })} />
               </div>
+              <div className="mb-4 flex flex-col gap-2 rounded-lg border border-stone-200 bg-white p-3 text-sm text-stone-600 sm:flex-row sm:items-center sm:justify-between">
+                <p>
+                  {missingRecipeImageCount} active recipe{missingRecipeImageCount === 1 ? "" : "s"} missing image{missingRecipeImageCount === 1 ? "" : "s"}. Batch generation is capped at 25 at a time.
+                </p>
+                <button type="button" className={secondaryButtonClass} disabled={isGeneratingMissingRecipeImages || missingRecipeImageCount === 0} onClick={() => void generateAllMissingRecipeImages()}>
+                  {isGeneratingMissingRecipeImages ? "Generating..." : "Generate all missing"}
+                </button>
+              </div>
               {filteredRecipes.length === 0 ? (
                 <p className="text-sm text-stone-500">No recipes match these filters.</p>
               ) : (
@@ -2799,6 +2864,11 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
                           <button type="button" className={secondaryButtonClass} onClick={() => beginRecipeEdit(recipe)}>
                             Edit
                           </button>
+                          {!recipe.image_url ? (
+                            <button type="button" className={secondaryButtonClass} disabled={generatingRecipeImageIds.includes(recipe.id)} onClick={() => void generateImageForRecipe(recipe)}>
+                              {generatingRecipeImageIds.includes(recipe.id) ? "Generating..." : "Generate image"}
+                            </button>
+                          ) : null}
                           <button type="button" className={secondaryButtonClass} onClick={() => markRecipeDoNotSuggest(recipe.id).then(() => loadMeals(selectedPlanId, selectedGroceryListId, recipe.id))}>
                             Do not suggest
                           </button>

@@ -75,6 +75,14 @@ def recipe_import_dir() -> Path:
     return Path(env("RECIPE_IMPORT_DIR", str(data_dir() / "recipe-imports")) or str(data_dir() / "recipe-imports")).expanduser()
 
 
+def static_dir() -> Path:
+    return Path(env("STATIC_DIR", str(data_dir() / "static")) or str(data_dir() / "static")).expanduser()
+
+
+def recipe_image_dir() -> Path:
+    return Path(env("RECIPE_IMAGE_DIR", str(static_dir() / "recipe_images")) or str(static_dir() / "recipe_images")).expanduser()
+
+
 def scheduler_enabled() -> bool:
     return bool_env("SCHEDULER_ENABLED", True)
 
@@ -148,6 +156,8 @@ class StoragePaths:
     housework_thumbnails: Path
     backups: Path
     recipe_imports: Path
+    static_files: Path
+    recipe_images: Path
 
 
 def storage_paths() -> StoragePaths:
@@ -164,6 +174,8 @@ def storage_paths() -> StoragePaths:
         housework_thumbnails=housework_thumbnail_dir(),
         backups=backup_dir(),
         recipe_imports=recipe_import_dir(),
+        static_files=static_dir(),
+        recipe_images=recipe_image_dir(),
     )
 
 
@@ -180,6 +192,8 @@ def ensure_storage_dirs() -> StoragePaths:
         paths.housework_thumbnails,
         paths.backups,
         paths.recipe_imports,
+        paths.static_files,
+        paths.recipe_images,
     ]:
         folder.mkdir(parents=True, exist_ok=True)
     return paths

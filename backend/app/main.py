@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi.staticfiles import StaticFiles
 from sqlmodel import Session, select
 
 from .assistant.command_registry import seed_command_registry
@@ -20,7 +21,7 @@ from .core.feature_flags import seed_default_feature_flags
 from .core.production import validate_production_configuration
 from .core.system_log import record_system_log
 from .core.routes import router as core_router
-from .config import app_env, ensure_storage_dirs, is_production, scheduler_enabled
+from .config import app_env, ensure_storage_dirs, is_production, scheduler_enabled, static_dir
 from .dashboard.routes import router as dashboard_router
 from .database import create_db_and_tables, engine, get_session
 from .finance_imports.cleanup import cleanup_archives
@@ -801,6 +802,7 @@ def request_session_context(request: Request):
 app.add_middleware(AuthMiddleware, session_factory=request_session_context)
 app.add_middleware(DynamicCORSMiddleware, session_factory=request_session_context)
 app.add_middleware(SecurityHeadersMiddleware)
+app.mount("/static", StaticFiles(directory=str(static_dir()), check_dir=False), name="static")
 
 app.include_router(auth_router)
 app.include_router(security_router)

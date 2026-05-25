@@ -1787,6 +1787,7 @@ class RecipeBase(SQLModel):
     source_site_name: str | None = Field(default=None, max_length=200)
     source_import_run_id: int | None = Field(default=None, foreign_key="recipesiteimportrun.id")
     image_url: str | None = Field(default=None, max_length=1000)
+    image_generated_at: datetime | None = Field(default=None)
     servings: float = Field(default=1, gt=0)
     prep_minutes: int | None = Field(default=None, ge=0)
     cook_minutes: int | None = Field(default=None, ge=0)
@@ -1873,6 +1874,7 @@ class RecipeUpdate(SQLModel):
     source_site_name: str | None = Field(default=None, max_length=200)
     source_import_run_id: int | None = None
     image_url: str | None = Field(default=None, max_length=1000)
+    image_generated_at: datetime | None = Field(default=None)
     servings: float | None = Field(default=None, gt=0)
     prep_minutes: int | None = Field(default=None, ge=0)
     cook_minutes: int | None = Field(default=None, ge=0)

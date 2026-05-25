@@ -237,6 +237,7 @@ import type {
   RecipeDetail,
   RecipeFeedback,
   RecipeFeedbackUpdate,
+  RecipeImageBatchResult,
   RecipeImportDetail,
   RecipeImportRun,
   RecipeImportUrlResponse,
@@ -348,6 +349,12 @@ export function getApiConfigurationIssue(): string | null {
 
 export function getApiBaseUrl() {
   return API_BASE_URL;
+}
+
+export function resolveApiAssetUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
+  if (value.startsWith("/")) return `${API_BASE_URL}${value}`;
+  return value;
 }
 
 function likelyCorsOrNetworkMessage() {
@@ -1894,6 +1901,22 @@ export function createRecipe(recipe: NewRecipe): Promise<Recipe> {
 
 export function getRecipe(recipeId: number): Promise<RecipeDetail> {
   return request<RecipeDetail>(`/meals/recipes/${recipeId}`);
+}
+
+export function generateRecipeImage(recipeId: number): Promise<Recipe> {
+  return request<Recipe>(`/meals/recipes/${recipeId}/generate_image`, {
+    method: "POST",
+    timeoutMs: 120_000,
+    timeoutMessage: "Recipe image generation timed out. Refresh Meals before trying again.",
+  });
+}
+
+export function generateMissingRecipeImages(): Promise<RecipeImageBatchResult> {
+  return request<RecipeImageBatchResult>("/meals/recipes/generate_missing_images", {
+    method: "POST",
+    timeoutMs: 300_000,
+    timeoutMessage: "Recipe image batch generation timed out. Refresh Meals before trying again; some images may have saved.",
+  });
 }
 
 export function updateRecipe(recipeId: number, recipe: RecipeUpdate): Promise<Recipe> {

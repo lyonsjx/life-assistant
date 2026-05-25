@@ -119,6 +119,7 @@ from .planner import complete_meal_entry_block, create_meal_entry_blocks_for_pla
 from .recipe_dedupe import find_recipe_duplicate_or_likely, record_possible_duplicate_recipe
 from .recipe_discovery import create_site_import_run, discover_recipe_candidates
 from .recipe_feedback import create_recipe_feedback, mark_meal_entry_made, mark_meal_entry_skipped, rate_meal_entry, update_recipe_feedback, update_recipe_rating_aggregates
+from .recipe_images import generate_recipe_image
 from .recipe_recommendations import generate_recipe_recommendations
 from .recommended_sources import RECIPE_DOMAINS_TO_AVOID, RECIPE_IMPORT_SUGGESTION_ALLOWED_DOMAINS, RECIPE_SITE_KNOWN_WORKING
 from .reclassification import MealTypeReclassificationResult, reclassify_existing_recipes
@@ -198,6 +199,15 @@ class AIRecipeImportSuggestionResponse(BaseModel):
 
 class RecipeReclassificationRequest(BaseModel):
     dry_run: bool = False
+
+
+class RecipeImageBatchResult(BaseModel):
+    generated: int = 0
+    failed: int = 0
+    skipped_existing: int = 0
+    capped_at: int = 25
+    recipe_ids: list[int] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
 
 
 class NutritionWeeklyAutopilotRequest(BaseModel):
@@ -622,6 +632,7 @@ def copy_missing_recipe_fields(kept: Recipe, candidate: Recipe) -> None:
         "source_site_name",
         "source_import_run_id",
         "image_url",
+        "image_generated_at",
         "servings",
         "prep_minutes",
         "cook_minutes",
@@ -988,6 +999,87 @@ def list_recipes(
     if max_time is not None:
         recipes = [recipe for recipe in recipes if (recipe.total_minutes or 999) <= max_time]
     return recipes
+
+
+def _apply_generated_recipe_image(recipe: Recipe, image_url: str) -> None:
+    recipe.image_url = image_url
+    recipe.image_generated_at = utc_now()
+    recipe.updated_at = utc_now()
+
+
+@router.post("/recipes/generate_missing_images", response_model=RecipeImageBatchResult)
+def generate_missing_recipe_images(session: Session = Depends(get_session)) -> RecipeImageBatchResult:
+    skipped_existing = len(
+        list(
+            session.exec(
+                select(Recipe.id).where(Recipe.active == True, Recipe.image_url != None)  # noqa: E712
+            ).all()
+        )
+    )
+    recipes = list(
+        session.exec(
+            select(Recipe)
+            .where(Recipe.active == True, Recipe.image_url == None)  # noqa: E712
+            .order_by(Recipe.title)
+            .limit(25)
+        ).all()
+    )
+    result = RecipeImageBatchResult(capped_at=25, skipped_existing=skipped_existing)
+    for recipe in recipes:
+        try:
+            generated_url = generate_recipe_image(session, recipe)
+            if not generated_url:
+                result.failed += 1
+                result.errors.append(f"{recipe.title}: image generation is unavailable.")
+                continue
+            _apply_generated_recipe_image(recipe, generated_url)
+            session.add(recipe)
+            session.commit()
+            session.refresh(recipe)
+            result.generated += 1
+            if recipe.id is not None:
+                result.recipe_ids.append(recipe.id)
+        except Exception as exc:  # pragma: no cover - exercised through API behavior.
+            session.rollback()
+            result.failed += 1
+            result.errors.append(f"{recipe.title}: {exc}")
+    record_audit_log(
+        session,
+        actor="user",
+        module="meals",
+        action="generate_missing_recipe_images",
+        object_type="recipe",
+        object_id=None,
+        after=result.model_dump(),
+    )
+    return result
+
+
+@router.post("/recipes/{recipe_id}/generate_image", response_model=RecipeRead)
+def generate_recipe_image_for_recipe(recipe_id: int, session: Session = Depends(get_session)) -> Recipe:
+    recipe = get_recipe_or_404(session, recipe_id)
+    generated_url = generate_recipe_image(session, recipe)
+    if not generated_url:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Recipe image generation requires ai_assistant_enabled and OPENAI_API_KEY.",
+        )
+    before = recipe.model_dump()
+    _apply_generated_recipe_image(recipe, generated_url)
+    session.add(recipe)
+    session.commit()
+    session.refresh(recipe)
+    record_audit_log(
+        session,
+        actor="user",
+        module="meals",
+        action="generate_recipe_image",
+        object_type="recipe",
+        object_id=recipe.id,
+        before=before,
+        after={"image_url": recipe.image_url, "image_generated_at": recipe.image_generated_at},
+    )
+    return recipe
 
 
 @router.post("/recipes", response_model=RecipeRead, status_code=status.HTTP_201_CREATED)
