@@ -205,6 +205,10 @@ function firstTabForCategory(categoryKey: SettingsCategoryKey): SettingsView {
   return categoryByKey.get(categoryKey)?.keys[0] ?? "dashboard";
 }
 
+function optionalNumber(value: string) {
+  return value.trim() === "" ? null : Number(value);
+}
+
 function initialCategoryForTab(initialTab: SettingsView): SettingsCategoryKey {
   if (initialTab !== "dashboard") return categoryForTab(initialTab);
   const stored = window.localStorage.getItem(settingsCategoryStorageKey);
@@ -238,7 +242,18 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
   const [loginAttempts, setLoginAttempts] = useState<LoginAttempt[]>([]);
   const [localNetwork, setLocalNetwork] = useState<LocalNetworkSettings | null>(null);
   const [allowedOrigins, setAllowedOrigins] = useState<AllowedOrigin[]>([]);
-  const [profileForm, setProfileForm] = useState({ display_name: "", timezone: "America/Toronto", default_week_start_day: "0", preferred_units_distance: "mi", preferred_units_weight: "lb", preferred_currency: "CAD" });
+  const [profileForm, setProfileForm] = useState({
+    display_name: "",
+    timezone: "America/Toronto",
+    default_week_start_day: "0",
+    preferred_units_distance: "mi",
+    preferred_units_weight: "lb",
+    preferred_currency: "CAD",
+    calories_target: "",
+    protein_target_g: "",
+    carbs_target_g: "",
+    fat_target_g: "",
+  });
   const [anchorForm, setAnchorForm] = useState({ title: "", anchor_type: "work", day_of_week: "0", start_time: "09:00", end_time: "17:00", recurrence_rule: "weekly", rigidity: "fixed", notes: "" });
   const [passwordForm, setPasswordForm] = useState({ current_password: "", new_password: "", reauth_password: "" });
   const [originForm, setOriginForm] = useState({ origin: "", description: "" });
@@ -331,6 +346,10 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
         preferred_units_distance: userProfile.preferred_units_distance,
         preferred_units_weight: userProfile.preferred_units_weight,
         preferred_currency: userProfile.preferred_currency,
+        calories_target: userProfile.calories_target == null ? "" : String(userProfile.calories_target),
+        protein_target_g: userProfile.protein_target_g == null ? "" : String(userProfile.protein_target_g),
+        carbs_target_g: userProfile.carbs_target_g == null ? "" : String(userProfile.carbs_target_g),
+        fat_target_g: userProfile.fat_target_g == null ? "" : String(userProfile.fat_target_g),
       });
       onModulesChange?.(moduleRows);
     } catch (caught) {
@@ -416,6 +435,10 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
         preferred_units_distance: profileForm.preferred_units_distance,
         preferred_units_weight: profileForm.preferred_units_weight,
         preferred_currency: profileForm.preferred_currency,
+        calories_target: optionalNumber(profileForm.calories_target),
+        protein_target_g: optionalNumber(profileForm.protein_target_g),
+        carbs_target_g: optionalNumber(profileForm.carbs_target_g),
+        fat_target_g: optionalNumber(profileForm.fat_target_g),
       });
       setProfile(updated);
       setMessage("Profile saved.");
@@ -792,6 +815,16 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
             <label className="grid gap-1 text-sm font-semibold text-slate-700">Distance unit<select className="rounded-md border border-stone-300 px-3 py-2 font-normal" value={profileForm.preferred_units_distance} onChange={(event) => setProfileForm((current) => ({ ...current, preferred_units_distance: event.target.value }))}><option value="mi">Miles</option><option value="km">Kilometers</option></select></label>
             <label className="grid gap-1 text-sm font-semibold text-slate-700">Weight unit<select className="rounded-md border border-stone-300 px-3 py-2 font-normal" value={profileForm.preferred_units_weight} onChange={(event) => setProfileForm((current) => ({ ...current, preferred_units_weight: event.target.value }))}><option value="lb">Pounds</option><option value="kg">Kilograms</option></select></label>
             <label className="grid gap-1 text-sm font-semibold text-slate-700">Currency<input className="rounded-md border border-stone-300 px-3 py-2 font-normal" value={profileForm.preferred_currency} onChange={(event) => setProfileForm((current) => ({ ...current, preferred_currency: event.target.value.toUpperCase() }))} /></label>
+          </div>
+          <div className="mt-5 rounded-lg border border-stone-200 bg-stone-50 p-4">
+            <h3 className="text-sm font-semibold text-slate-900">Nutrition targets</h3>
+            <p className="mt-1 text-sm text-stone-600">Meals uses these daily targets to show whether a weekly plan is on track.</p>
+            <div className="mt-3 grid gap-3 md:grid-cols-4">
+              <label className="grid gap-1 text-sm font-semibold text-slate-700">Calories<input className="rounded-md border border-stone-300 px-3 py-2 font-normal" type="number" min="0" step="1" value={profileForm.calories_target} onChange={(event) => setProfileForm((current) => ({ ...current, calories_target: event.target.value }))} /></label>
+              <label className="grid gap-1 text-sm font-semibold text-slate-700">Protein grams<input className="rounded-md border border-stone-300 px-3 py-2 font-normal" type="number" min="0" step="1" value={profileForm.protein_target_g} onChange={(event) => setProfileForm((current) => ({ ...current, protein_target_g: event.target.value }))} /></label>
+              <label className="grid gap-1 text-sm font-semibold text-slate-700">Carbs grams<input className="rounded-md border border-stone-300 px-3 py-2 font-normal" type="number" min="0" step="1" value={profileForm.carbs_target_g} onChange={(event) => setProfileForm((current) => ({ ...current, carbs_target_g: event.target.value }))} /></label>
+              <label className="grid gap-1 text-sm font-semibold text-slate-700">Fat grams<input className="rounded-md border border-stone-300 px-3 py-2 font-normal" type="number" min="0" step="1" value={profileForm.fat_target_g} onChange={(event) => setProfileForm((current) => ({ ...current, fat_target_g: event.target.value }))} /></label>
+            </div>
           </div>
           <button type="submit" className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" disabled={activeJob === "profile"}>{activeJob === "profile" ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Save Profile</button>
         </form>

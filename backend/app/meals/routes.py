@@ -103,7 +103,7 @@ from ..assistant.openai_client import ai_assistant_available, generate_ai_respon
 from .bulk_import_service import import_selected_recipes, parse_site_import_previews
 from .grocery import generate_grocery_list_from_meal_plan, grocery_list_as_text
 from .importer import approve_recipe_import, import_recipe_url, reject_recipe_import
-from .meal_planning import duplicate_meal_plan, filter_recipes, generate_simple_meal_plan, pick_recipe, recently_planned_recipe_ids, recipe_tag_lookup
+from .meal_planning import duplicate_meal_plan, filter_recipes, generate_simple_meal_plan, meal_plan_macro_rollup, pick_recipe, recently_planned_recipe_ids, recipe_tag_lookup
 from .normalization import GROCERY_CATEGORIES, normalize_ingredient_name, parse_ingredient_line
 from .pantry import (
     add_low_stock_items_to_grocery_list,
@@ -752,7 +752,8 @@ def build_meal_plan_detail(session: Session, meal_plan: MealPlan) -> MealPlanDet
             .order_by(MealPlanEntry.date, MealPlanEntry.meal_slot, MealPlanEntry.created_at)
         ).all()
     )
-    return MealPlanDetail(meal_plan=meal_plan, entries=entries)
+    daily_macros, weekly_macro_totals = meal_plan_macro_rollup(session, meal_plan, entries)
+    return MealPlanDetail(meal_plan=meal_plan, entries=entries, daily_macros=daily_macros, weekly_macro_totals=weekly_macro_totals)
 
 
 def build_grocery_list_detail(session: Session, grocery_list: GroceryList) -> GroceryListDetail:

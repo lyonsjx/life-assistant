@@ -762,6 +762,68 @@ def test_generate_meal_plan_from_favorite_recipes(client: TestClient) -> None:
     assert len(detail.json()["entries"]) == 3
 
 
+def test_meal_plan_detail_includes_macro_rollups_and_profile_targets(client: TestClient) -> None:
+    week_start = date(2026, 5, 18)
+    plan = client.post("/meals/plans", json={"week_start_date": week_start.isoformat(), "name": "Macro week"}).json()
+    first_recipe = client.post(
+        "/meals/recipes",
+        json={
+            "title": "Macro Chicken Bowl",
+            "servings": 2,
+            "meal_type": "dinner",
+            "calories_per_serving": 500,
+            "protein_grams": 40,
+            "carbs_grams": 50,
+            "fat_grams": 10,
+        },
+    ).json()
+    second_recipe = client.post(
+        "/meals/recipes",
+        json={
+            "title": "Macro Yogurt Lunch",
+            "servings": 1,
+            "meal_type": "lunch",
+            "calories_per_serving": 300,
+            "protein_grams": 20,
+            "carbs_grams": 30,
+            "fat_grams": 5,
+        },
+    ).json()
+    target_date = week_start + timedelta(days=1)
+    client.post(
+        f"/meals/plans/{plan['id']}/entries",
+        json={"meal_plan_id": plan["id"], "recipe_id": first_recipe["id"], "date": target_date.isoformat(), "meal_slot": "dinner", "servings_planned": 2},
+    )
+    client.post(
+        f"/meals/plans/{plan['id']}/entries",
+        json={"meal_plan_id": plan["id"], "recipe_id": second_recipe["id"], "date": target_date.isoformat(), "meal_slot": "lunch", "servings_planned": 1.5},
+    )
+    client.post(
+        f"/meals/plans/{plan['id']}/entries",
+        json={"meal_plan_id": plan["id"], "recipe_id": None, "date": target_date.isoformat(), "meal_slot": "breakfast", "servings_planned": 1, "status": "needs_recipe"},
+    )
+
+    detail_without_targets = client.get(f"/meals/plans/{plan['id']}").json()
+    assert detail_without_targets["daily_macros"][target_date.isoformat()] == {"calories": 1450, "protein_g": 110, "carbs_g": 145, "fat_g": 27.5}
+    assert detail_without_targets["weekly_macro_totals"]["calories"] == 1450
+    assert detail_without_targets["weekly_macro_totals"]["protein_g"] == 110
+    assert detail_without_targets["weekly_macro_totals"]["targets_configured"] is False
+    assert detail_without_targets["weekly_macro_totals"]["vs_target"] == {}
+
+    client.patch(
+        "/settings/profile",
+        json={"calories_target": 200, "protein_target_g": 10, "carbs_target_g": 20, "fat_target_g": 5},
+    )
+    detail = client.get(f"/meals/plans/{plan['id']}").json()
+    weekly = detail["weekly_macro_totals"]
+    assert weekly["targets_configured"] is True
+    assert weekly["vs_target"]["calories"]["target"] == 1400
+    assert weekly["vs_target"]["calories"]["actual"] == 1450
+    assert weekly["vs_target"]["calories"]["percent_of_target"] == 103.57
+    assert weekly["vs_target"]["calories"]["deficit_or_surplus"] == 50
+    assert weekly["vs_target"]["fat_g"]["deficit_or_surplus"] == -7.5
+
+
 def test_meal_plan_slot_gap_creates_placeholder_and_review_item(db_session: Session) -> None:
     add_test_recipe(db_session, "Reliable Dinner", meal_type="dinner")
 

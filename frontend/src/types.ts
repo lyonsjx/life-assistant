@@ -1524,11 +1524,15 @@ export type UserProfile = {
   preferred_units_distance: string;
   preferred_units_weight: string;
   preferred_currency: string;
+  calories_target: number | null;
+  protein_target_g: number | null;
+  carbs_target_g: number | null;
+  fat_target_g: number | null;
   created_at: string;
   updated_at: string | null;
 };
 
-export type UserProfileUpdate = Partial<Pick<UserProfile, "display_name" | "timezone" | "default_week_start_day" | "preferred_units_distance" | "preferred_units_weight" | "preferred_currency">>;
+export type UserProfileUpdate = Partial<Pick<UserProfile, "display_name" | "timezone" | "default_week_start_day" | "preferred_units_distance" | "preferred_units_weight" | "preferred_currency" | "calories_target" | "protein_target_g" | "carbs_target_g" | "fat_target_g">>;
 
 export type OnboardingState = {
   id: number;
@@ -2123,9 +2127,30 @@ export type MealPlanEntry = {
 export type NewMealPlanEntry = Omit<MealPlanEntry, "id" | "created_at" | "updated_at">;
 export type MealPlanEntryUpdate = Partial<Omit<NewMealPlanEntry, "meal_plan_id">>;
 
+export type MealMacroTotals = {
+  calories: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+};
+
+export type MealMacroTargetComparison = {
+  actual: number;
+  target: number;
+  percent_of_target: number;
+  deficit_or_surplus: number;
+};
+
+export type WeeklyMealMacroTotals = MealMacroTotals & {
+  targets_configured: boolean;
+  vs_target: Record<string, MealMacroTargetComparison>;
+};
+
 export type MealPlanDetail = {
   meal_plan: MealPlan;
   entries: MealPlanEntry[];
+  daily_macros: Record<string, MealMacroTotals>;
+  weekly_macro_totals: WeeklyMealMacroTotals;
 };
 
 export type PantryItem = {

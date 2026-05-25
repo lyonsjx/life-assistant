@@ -6,13 +6,104 @@ from sqlmodel import Session, select
 
 from ..core.audit_log import record_audit_log
 from ..core.review_queue import create_review_item
-from ..models import MealPlan, MealPlanEntry, MealPlanGenerateRequest, Recipe, RecipeTag, RecipeTagLink, ReviewItem, utc_now
+from ..models import (
+    MealMacroTargetComparison,
+    MealMacroTotals,
+    MealPlan,
+    MealPlanEntry,
+    MealPlanGenerateRequest,
+    Recipe,
+    RecipeTag,
+    RecipeTagLink,
+    ReviewItem,
+    UserProfile,
+    WeeklyMealMacroTotals,
+    utc_now,
+)
 from .recipe_recommendations import score_recipe
 
 
 MEAL_SLOT_ORDER = ["breakfast", "lunch", "dinner", "snack"]
 MEAL_SLOT_TARGETS = {"breakfast": 7, "lunch": 7, "dinner": 7, "snack": 7}
 RECENT_PLAN_PENALTY = 50
+MACRO_KEYS = ("calories", "protein_g", "carbs_g", "fat_g")
+
+
+def _rounded_macro(value: float) -> float:
+    return round(value, 2)
+
+
+def _add_macro_amount(totals: MealMacroTotals, key: str, amount: float) -> None:
+    setattr(totals, key, _rounded_macro(float(getattr(totals, key)) + amount))
+
+
+def _recipe_macro_amounts(recipe: Recipe, servings_planned: float) -> dict[str, float]:
+    return {
+        "calories": (recipe.calories_per_serving or 0) * servings_planned,
+        "protein_g": (recipe.protein_grams or 0) * servings_planned,
+        "carbs_g": (recipe.carbs_grams or 0) * servings_planned,
+        "fat_g": (recipe.fat_grams or 0) * servings_planned,
+    }
+
+
+def _profile_macro_targets(profile: UserProfile | None) -> dict[str, float] | None:
+    if profile is None:
+        return None
+    raw_targets = {
+        "calories": profile.calories_target,
+        "protein_g": profile.protein_target_g,
+        "carbs_g": profile.carbs_target_g,
+        "fat_g": profile.fat_target_g,
+    }
+    if any(value is None or value <= 0 for value in raw_targets.values()):
+        return None
+    return {key: float(value) * 7 for key, value in raw_targets.items() if value is not None}
+
+
+def macro_target_comparison(actual: float, target: float) -> MealMacroTargetComparison:
+    return MealMacroTargetComparison(
+        actual=_rounded_macro(actual),
+        target=_rounded_macro(target),
+        percent_of_target=_rounded_macro((actual / target) * 100) if target else 0,
+        deficit_or_surplus=_rounded_macro(actual - target),
+    )
+
+
+def meal_plan_macro_rollup(
+    session: Session,
+    meal_plan: MealPlan,
+    entries: list[MealPlanEntry] | None = None,
+) -> tuple[dict[str, MealMacroTotals], WeeklyMealMacroTotals]:
+    if entries is None:
+        entries = list(session.exec(select(MealPlanEntry).where(MealPlanEntry.meal_plan_id == meal_plan.id)).all())
+    daily_macros = {str(meal_plan.week_start_date + timedelta(days=offset)): MealMacroTotals() for offset in range(7)}
+    recipe_ids = {entry.recipe_id for entry in entries if entry.recipe_id is not None}
+    recipes = {
+        recipe.id: recipe
+        for recipe in session.exec(select(Recipe).where(Recipe.id.in_(recipe_ids))).all()
+    } if recipe_ids else {}
+    weekly = WeeklyMealMacroTotals()
+    for entry in entries:
+        if entry.recipe_id is None:
+            continue
+        recipe = recipes.get(entry.recipe_id)
+        if recipe is None:
+            continue
+        day_key = str(entry.date)
+        day_totals = daily_macros.setdefault(day_key, MealMacroTotals())
+        for key, amount in _recipe_macro_amounts(recipe, entry.servings_planned).items():
+            _add_macro_amount(day_totals, key, amount)
+            _add_macro_amount(weekly, key, amount)
+
+    profile = session.exec(select(UserProfile).order_by(UserProfile.id)).first()
+    targets = _profile_macro_targets(profile)
+    if targets is not None:
+        weekly.targets_configured = True
+        weekly.vs_target = {
+            key: macro_target_comparison(float(getattr(weekly, key)), target)
+            for key, target in targets.items()
+        }
+    return daily_macros, weekly
 
 
 def append_plan_warning(meal_plan: MealPlan, warning: str) -> None:

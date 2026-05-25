@@ -2024,6 +2024,25 @@ class MealPlanUpdate(SQLModel):
     notes: str | None = Field(default=None, max_length=3000)
 
 
+class MealMacroTotals(SQLModel):
+    calories: float = 0
+    protein_g: float = 0
+    carbs_g: float = 0
+    fat_g: float = 0
+
+
+class MealMacroTargetComparison(SQLModel):
+    actual: float = 0
+    target: float
+    percent_of_target: float
+    deficit_or_surplus: float
+
+
+class WeeklyMealMacroTotals(MealMacroTotals):
+    targets_configured: bool = False
+    vs_target: dict[str, MealMacroTargetComparison] = Field(default_factory=dict)
+
+
 class MealPlanEntryBase(SQLModel):
     meal_plan_id: int = Field(foreign_key="mealplan.id", index=True)
     recipe_id: int | None = Field(default=None, foreign_key="recipe.id")
@@ -2076,6 +2095,8 @@ class MealPlanEntryUpdate(SQLModel):
 class MealPlanDetail(SQLModel):
     meal_plan: MealPlanRead
     entries: list[MealPlanEntryRead]
+    daily_macros: dict[str, MealMacroTotals] = Field(default_factory=dict)
+    weekly_macro_totals: WeeklyMealMacroTotals = Field(default_factory=WeeklyMealMacroTotals)
 
 
 class PantryItemBase(SQLModel):
@@ -4638,6 +4659,10 @@ class UserProfileBase(SQLModel):
     preferred_units_distance: str = Field(default="mi", max_length=8)
     preferred_units_weight: str = Field(default="lb", max_length=8)
     preferred_currency: str = Field(default="CAD", max_length=8)
+    calories_target: float | None = Field(default=None, ge=0)
+    protein_target_g: float | None = Field(default=None, ge=0)
+    carbs_target_g: float | None = Field(default=None, ge=0)
+    fat_target_g: float | None = Field(default=None, ge=0)
 
 
 class UserProfile(UserProfileBase, table=True):
@@ -4659,6 +4684,10 @@ class UserProfileUpdate(SQLModel):
     preferred_units_distance: str | None = Field(default=None, max_length=8)
     preferred_units_weight: str | None = Field(default=None, max_length=8)
     preferred_currency: str | None = Field(default=None, max_length=8)
+    calories_target: float | None = Field(default=None, ge=0)
+    protein_target_g: float | None = Field(default=None, ge=0)
+    carbs_target_g: float | None = Field(default=None, ge=0)
+    fat_target_g: float | None = Field(default=None, ge=0)
 
 
 class OnboardingStateBase(SQLModel):

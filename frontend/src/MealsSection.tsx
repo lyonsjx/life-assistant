@@ -219,6 +219,24 @@ function maybePlural(value: number | null, unit: string | null) {
   return `${value}${unit ? ` ${unit}` : ""}`;
 }
 
+const macroMetrics = [
+  { key: "calories", label: "Calories", unit: "cal" },
+  { key: "protein_g", label: "Protein", unit: "g" },
+  { key: "carbs_g", label: "Carbs", unit: "g" },
+  { key: "fat_g", label: "Fat", unit: "g" },
+] as const;
+
+function formatMacroAmount(value: number, unit: string) {
+  const rounded = Math.round(value);
+  return `${rounded.toLocaleString()} ${unit}`;
+}
+
+function macroBarColor(percent: number) {
+  if (percent >= 90) return "bg-emerald-600";
+  if (percent >= 70) return "bg-amber-500";
+  return "bg-rose-500";
+}
+
 function parseRecipeIdList(value: string): number[] {
   try {
     const parsed = JSON.parse(value || "[]");
@@ -2787,10 +2805,52 @@ export default function MealsSection({ initialView = "dashboard" }: { initialVie
               </button>
               <Checkbox label="Remove pantry items" checked={removePantryItems} onChange={setRemovePantryItems} />
             </div>
+            {selectedPlan ? (
+              <section className="mb-4 rounded-lg border border-stone-200 bg-white p-3">
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-950">Macros this week</h3>
+                    <p className="text-xs text-stone-500">Totals are based on planned servings and recipe macro data.</p>
+                  </div>
+                  {!selectedPlan.weekly_macro_totals.targets_configured ? (
+                    <a href="/settings" className="text-sm font-semibold text-cyan-800 underline underline-offset-2">
+                      Set nutrition targets
+                    </a>
+                  ) : null}
+                </div>
+                {selectedPlan.weekly_macro_totals.targets_configured ? (
+                  <div className="mt-3 grid gap-3 md:grid-cols-4">
+                    {macroMetrics.map((metric) => {
+                      const comparison = selectedPlan.weekly_macro_totals.vs_target[metric.key];
+                      const percent = comparison?.percent_of_target ?? 0;
+                      return (
+                        <div key={metric.key} className="rounded-md border border-stone-200 bg-stone-50 p-3">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold text-slate-800">{metric.label}</span>
+                            <span className="text-stone-500">{Math.round(percent)}%</span>
+                          </div>
+                          <div className="mt-2 h-2 rounded-full bg-stone-200">
+                            <div className={`h-2 rounded-full ${macroBarColor(percent)}`} style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} />
+                          </div>
+                          <p className="mt-2 text-xs text-stone-600">
+                            {comparison ? `${formatMacroAmount(comparison.actual, metric.unit)} / ${formatMacroAmount(comparison.target, metric.unit)}` : "No target"}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
             <div className="grid gap-4 xl:grid-cols-7">
               {weekDays.map((day) => (
                 <article key={day} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
                   <h3 className="mb-3 text-sm font-semibold text-slate-900">{compactDate(day)}</h3>
+                  {selectedPlan?.daily_macros[day] ? (
+                    <p className="mb-3 rounded-md bg-white px-2 py-1 text-[11px] font-medium text-stone-600">
+                      {formatMacroAmount(selectedPlan.daily_macros[day].calories, "cal")} · P {Math.round(selectedPlan.daily_macros[day].protein_g)}g · C {Math.round(selectedPlan.daily_macros[day].carbs_g)}g · F {Math.round(selectedPlan.daily_macros[day].fat_g)}g
+                    </p>
+                  ) : null}
                   <div className="grid gap-2">
                     {mealSlots.map((slot) => {
                       const slotEntries = (entriesByDate[day] ?? []).filter((entry) => entry.meal_slot === slot);
