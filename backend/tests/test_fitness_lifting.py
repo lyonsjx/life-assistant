@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,12 +9,12 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
-from app.fitness.plan_import import ImportSummary, ParsedWorkoutTemplate, schedule_upcoming_workouts, strip_day_prefix
+from app.fitness.plan_import import ImportSummary, ParsedWorkoutTemplate, cleanup_duplicate_workouts, schedule_upcoming_workouts, strip_day_prefix
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
 from app.meals.seed import seed_default_meals_data
 from app.housework.seed import seed_default_housework_data
 from app.fitness.seed import seed_default_fitness_data
-from app.models import LiftingWorkout, LiftingWorkoutTemplate
+from app.models import LiftingWorkout, LiftingWorkoutTemplate, TimeBlock
 from app.scheduling.seed import seed_default_scheduling_data
 from app.scheduling.time_utils import week_start_for
 
@@ -30,6 +30,7 @@ def client() -> Generator[TestClient, None, None]:
         seed_default_meals_data(session)
         seed_default_housework_data(session)
         seed_default_fitness_data(session)
+    app.state.test_engine = test_engine
 
     def get_test_session() -> Generator[Session, None, None]:
         with Session(test_engine) as session:
@@ -107,6 +108,73 @@ def test_reschedule_cleans_up_dupes_in_target_week(client: TestClient) -> None:
     loser_after = next(workout for workout in workouts if workout["id"] == loser["id"])
     assert loser_after["status"] == "cancelled"
     assert "dedup_cleanup_2026_05" in (loser_after["notes"] or "")
+
+
+def test_reschedule_updates_block_title_to_clean_template_name(client: TestClient) -> None:
+    template = _create_template(client, name="Mon — Upper A", focus="upper")
+    original_date = week_start_for(date.today() + timedelta(days=63))
+    new_date = original_date + timedelta(days=1)
+    workout = _create_workout_from_template(client, template_id=template["id"], planned_date=original_date, start="10:00", end="11:00")
+
+    with Session(client.app.state.test_engine) as session:
+        block = session.get(TimeBlock, workout["planner_time_block_id"])
+        assert block is not None
+        block.title = "Mon — Upper A"
+        session.add(block)
+        session.commit()
+
+    response = client.post(
+        f"/fitness/lifting/workouts/{workout['id']}/reschedule",
+        json={"planned_date": new_date.isoformat(), "start_time": "12:00", "end_time": "13:00"},
+    )
+
+    assert response.status_code == 200, response.text
+    moved = response.json()
+    assert moved["title"] == "Upper A"
+    with Session(client.app.state.test_engine) as session:
+        block = session.get(TimeBlock, moved["planner_time_block_id"])
+        assert block is not None
+        assert block.title == "Upper A"
+
+
+def test_cleanup_duplicate_workouts_syncs_block_titles() -> None:
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        template = LiftingWorkoutTemplate(name="Upper A", focus="upper", active=True)
+        session.add(template)
+        session.commit()
+        session.refresh(template)
+        workout = LiftingWorkout(
+            workout_template_id=template.id,
+            title="Upper A",
+            planned_date=date(2026, 6, 1),
+            planned_duration_minutes=60,
+            focus="upper",
+            status="scheduled",
+        )
+        session.add(workout)
+        session.commit()
+        session.refresh(workout)
+        block = TimeBlock(
+            title="Tue — Upper A",
+            category="fitness",
+            date=workout.planned_date,
+            day_of_week=workout.planned_date.weekday(),
+            start_time=time(10, 0),
+            end_time=time(11, 0),
+            source_type="LiftingWorkout",
+            source_id=workout.id,
+        )
+        session.add(block)
+        session.commit()
+        session.refresh(block)
+
+        summary = cleanup_duplicate_workouts(session)
+
+        session.refresh(block)
+        assert summary["blocks_cleaned"] == 1
+        assert block.title == "Upper A"
 
 
 def test_schedule_upcoming_workouts_dedups_by_focus_not_template_id() -> None:

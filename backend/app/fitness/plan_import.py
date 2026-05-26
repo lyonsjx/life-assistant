@@ -892,6 +892,7 @@ def cancel_lifting_workout_triplet(session: Session, workout: LiftingWorkout, *,
 def cleanup_duplicate_workouts(session: Session) -> dict[str, int]:
     templates_cleaned = 0
     workouts_cleaned = 0
+    blocks_cleaned = 0
     workouts_cancelled = 0
     template_by_id: dict[int, LiftingWorkoutTemplate] = {}
     for template in session.exec(select(LiftingWorkoutTemplate)).all():
@@ -932,6 +933,17 @@ def cleanup_duplicate_workouts(session: Session) -> dict[str, int]:
             workouts_cleaned += 1
     session.flush()
 
+    for block in session.exec(select(TimeBlock).where(TimeBlock.source_type == "LiftingWorkout")).all():
+        workout = session.get(LiftingWorkout, block.source_id) if block.source_id is not None else None
+        if workout is None:
+            continue
+        if block.title != workout.title:
+            block.title = workout.title
+            block.updated_at = utc_now()
+            session.add(block)
+            blocks_cleaned += 1
+    session.flush()
+
     grouped: dict[tuple[date, str], list[LiftingWorkout]] = defaultdict(list)
     for workout in session.exec(select(LiftingWorkout).where(LiftingWorkout.status.in_(["planned", "scheduled"]))).all():
         grouped[(week_start_for(workout.planned_date), workout.focus)].append(workout)
@@ -945,4 +957,9 @@ def cleanup_duplicate_workouts(session: Session) -> dict[str, int]:
             cancel_lifting_workout_triplet(session, workout, reason=CANCELLED_DUPLICATE_NOTE)
             workouts_cancelled += 1
     session.commit()
-    return {"templates_cleaned": templates_cleaned, "workouts_cleaned": workouts_cleaned, "workouts_cancelled": workouts_cancelled}
+    return {
+        "templates_cleaned": templates_cleaned,
+        "workouts_cleaned": workouts_cleaned,
+        "blocks_cleaned": blocks_cleaned,
+        "workouts_cancelled": workouts_cancelled,
+    }

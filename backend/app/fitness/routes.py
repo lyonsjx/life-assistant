@@ -903,6 +903,7 @@ def create_lifting_workout(workout: LiftingWorkoutCreate, session: Session = Dep
 @router.post("/lifting/workouts/from-template", response_model=LiftingWorkoutRead, status_code=status.HTTP_201_CREATED)
 def create_lifting_workout_from_template(payload: LiftingWorkoutFromTemplateRequest, session: Session = Depends(get_session)) -> dict:
     template = get_template_or_404(session, payload.workout_template_id)
+    target_title = clean_template_title(template.name)
     existing = session.exec(
         select(LiftingWorkout)
         .where(
@@ -929,7 +930,7 @@ def create_lifting_workout_from_template(payload: LiftingWorkoutFromTemplateRequ
 
     workout = LiftingWorkout(
         workout_template_id=template.id,
-        title=template.name,
+        title=target_title,
         planned_date=payload.planned_date,
         planned_duration_minutes=estimate_template_duration(template),
         focus=template.focus,
@@ -1019,6 +1020,7 @@ def reschedule_lifting_workout(workout_id: int, payload: LiftingWorkoutReschedul
         "time_block": block.model_dump() if block else None,
     }
     old_date = workout.planned_date
+    request.title = target_title
     request.earliest_date = payload.planned_date
     request.latest_date = payload.planned_date
     request.preferred_days = str(payload.planned_date.weekday())
@@ -1051,6 +1053,7 @@ def reschedule_lifting_workout(workout_id: int, payload: LiftingWorkoutReschedul
         block.day_of_week = payload.planned_date.weekday()
         block.start_time = start_time
         block.end_time = end_time
+        block.title = target_title
         block.status = "scheduled"
         block.updated_at = utc_now()
         if block.sync_to_google_calendar:
