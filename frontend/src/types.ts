@@ -3091,6 +3091,31 @@ export type LiftingProgressExercise = {
   weekly: LiftingProgressWeek[];
 };
 
+export type ExerciseHistoryPoint = {
+  log_id: number;
+  workout_id: number | null;
+  date: string;
+  exercise_name: string;
+  set_number: number;
+  weight: number | null;
+  reps: number | null;
+  e1rm: number | null;
+  rpe: number | null;
+  is_pr: boolean;
+};
+
+export type PRRecord = {
+  log_id: number;
+  workout_id: number | null;
+  date: string;
+  exercise_name: string;
+  set_number: number;
+  weight: number | null;
+  reps: number | null;
+  weight_unit: string;
+  e1rm: number | null;
+};
+
 export type FitnessMetricSnapshot = {
   id: number;
   week_start_date: string;

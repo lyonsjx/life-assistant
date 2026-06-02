@@ -76,7 +76,7 @@ from .plan_import import (
     linked_time_block_for_lifting_workout,
     parse_workout_plan_xlsx,
 )
-from .progress import exercise_history, exercise_weekly_summary, list_tracked_exercises, recent_prs, workout_summary
+from .progress import exercise_history, exercise_weekly_summary, list_tracked_exercises, recent_prs, total_weekly_tonnage, workout_summary
 from .scheduling_hooks import (
     create_lifting_schedule_request,
     create_next_week_fitness_requests,
@@ -1196,6 +1196,14 @@ def lifting_recent_prs(
     session: Session = Depends(get_session),
 ) -> list[PRRecord]:
     return recent_prs(session, since=since or (date.today() - timedelta(days=30)))
+
+
+@router.get("/lifting/weekly-tonnage", response_model=list[WeeklyExerciseSummary])
+def lifting_weekly_tonnage(
+    weeks: int = Query(default=12, ge=1, le=52),
+    session: Session = Depends(get_session),
+) -> list[WeeklyExerciseSummary]:
+    return total_weekly_tonnage(session, weeks=weeks)
 
 
 @router.get("/lifting/workouts/{workout_id}/summary", response_model=WorkoutSummary)

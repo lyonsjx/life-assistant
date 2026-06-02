@@ -90,6 +90,7 @@ import type {
   FitnessPlanUpdate,
   FitnessSettings,
   FitnessSettingsUpdate,
+  ExerciseHistoryPoint,
   CalendarIntegration,
   CalendarSyncMapping,
   CategoryLoadLimit,
@@ -203,6 +204,7 @@ import type {
   LiftingSetLog,
   LiftingSetLogUpdate,
   LiftingProgressExercise,
+  LiftingProgressWeek,
   LiftingWorkout,
   LiftingWorkoutFromTemplateRequest,
   LiftingWorkoutRescheduleRequest,
@@ -230,6 +232,7 @@ import type {
   PantryItem,
   PantryResetResult,
   PantryItemUpdate,
+  PRRecord,
   PlanGroceryList,
   ProductionHealthSummary,
   Recipe,
@@ -3121,6 +3124,30 @@ export function getLiftingWorkoutSummary(workoutId: number): Promise<LiftingWork
 export function getLiftingProgress(weeks = 4, exercises = ["Back Squat", "Deadlift", "Bench Press"]): Promise<LiftingProgressExercise[]> {
   const params = new URLSearchParams({ weeks: String(weeks), exercises: exercises.join(",") });
   return request<LiftingProgressExercise[]>(`/fitness/lifting/progress?${params.toString()}`);
+}
+
+export function getLiftingExercises(): Promise<string[]> {
+  return request<string[]>("/fitness/lifting/exercises");
+}
+
+export function getLiftingExerciseHistory(exerciseName: string, weeks = 12): Promise<ExerciseHistoryPoint[]> {
+  const params = new URLSearchParams({ weeks: String(weeks) });
+  return request<ExerciseHistoryPoint[]>(`/fitness/lifting/exercises/${encodeURIComponent(exerciseName)}/history?${params.toString()}`);
+}
+
+export function getLiftingExerciseWeekly(exerciseName: string, weeks = 12): Promise<LiftingProgressWeek[]> {
+  const params = new URLSearchParams({ weeks: String(weeks) });
+  return request<LiftingProgressWeek[]>(`/fitness/lifting/exercises/${encodeURIComponent(exerciseName)}/weekly?${params.toString()}`);
+}
+
+export function getLiftingWeeklyTonnage(weeks = 12): Promise<LiftingProgressWeek[]> {
+  const params = new URLSearchParams({ weeks: String(weeks) });
+  return request<LiftingProgressWeek[]>(`/fitness/lifting/weekly-tonnage?${params.toString()}`);
+}
+
+export function getRecentLiftingPrs(since?: string): Promise<PRRecord[]> {
+  const params = since ? `?${new URLSearchParams({ since }).toString()}` : "";
+  return request<PRRecord[]>(`/fitness/lifting/prs${params}`);
 }
 
 export function createLiftingWorkout(workout: NewLiftingWorkout): Promise<LiftingWorkout> {

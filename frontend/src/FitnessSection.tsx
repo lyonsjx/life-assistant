@@ -26,11 +26,14 @@ import {
   getGarminSyncRuns,
   getGarminVo2Max,
   getLiftingLogs,
+  getLiftingExercises,
   getLiftingProgress,
   getLiftingWorkoutSummary,
+  getLiftingWeeklyTonnage,
   getLiftingTemplate,
   getLiftingTemplates,
   getLiftingWorkouts,
+  getRecentLiftingPrs,
   getRunLogs,
   getRunningWorkouts,
   recalculateFitnessMetrics,
@@ -49,6 +52,7 @@ import { DataCardList, DataToolbar } from "./components/data";
 import { FormField, fieldDescribedBy } from "./components/forms";
 import { EmptyState, ErrorState, LoadingState, RetryButton, StatusBadge, useConfirmDialog } from "./components/ui";
 import ModuleInsightsPanel from "./ModuleInsightsPanel";
+import ExerciseProgressDrawer from "./ExerciseProgressDrawer";
 import PostWorkoutSummary from "./PostWorkoutSummary";
 import type {
   FitnessDashboardSummary,
@@ -65,6 +69,7 @@ import type {
   LiftingWorkoutFromTemplateRequest,
   LiftingWorkoutRescheduleRequest,
   LiftingProgressExercise,
+  LiftingProgressWeek,
   LiftingSetLog,
   LiftingWorkout,
   LiftingWorkoutSummary,
@@ -74,6 +79,7 @@ import type {
   NewLiftingWorkout,
   NewRunLog,
   NewRunningWorkout,
+  PRRecord,
   RunLog,
   RunningWorkout,
   WorkoutPlanImportSummary,
@@ -217,6 +223,10 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
   const [runLogs, setRunLogs] = useState<RunLog[]>([]);
   const [liftingLogs, setLiftingLogs] = useState<LiftingSetLog[]>([]);
   const [liftingProgress, setLiftingProgress] = useState<LiftingProgressExercise[]>([]);
+  const [trackedExercises, setTrackedExercises] = useState<string[]>([]);
+  const [recentPrs, setRecentPrs] = useState<PRRecord[]>([]);
+  const [weeklyTonnage, setWeeklyTonnage] = useState<LiftingProgressWeek[]>([]);
+  const [selectedExercise, setSelectedExercise] = useState<string | null>(null);
   const [garminStatus, setGarminStatus] = useState<GarminStatus | null>(null);
   const [garminSummary, setGarminSummary] = useState<GarminSummary | null>(null);
   const [garminSyncRuns, setGarminSyncRuns] = useState<GarminSyncRun[]>([]);
@@ -289,7 +299,7 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
       setRunLogs(runLogData);
       setLiftingLogs(liftLogData);
 
-      const [garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData, placementData, liftingProgressData] = await Promise.allSettled([
+      const [garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData, placementData, liftingProgressData, trackedExerciseData, recentPrData, weeklyTonnageData] = await Promise.allSettled([
         getGarminStatus(),
         getGarminSummary(),
         getGarminSyncRuns(),
@@ -298,7 +308,10 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
         getGarminVo2Max(),
         getGarminSleep(),
         getFitnessPlacementSmoke(),
-        getLiftingProgress(),
+        getLiftingProgress(12, ["Back Squat", "Deadlift", "Bench Press", "Overhead Press"]),
+        getLiftingExercises(),
+        getRecentLiftingPrs(),
+        getLiftingWeeklyTonnage(12),
       ]);
       setGarminStatus(settledValue(garminStatusData, null));
       setGarminSummary(settledValue(garminSummaryData, null));
@@ -309,8 +322,11 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
       setGarminSleep(settledValue(sleepData, []));
       setPlacementSmoke(settledValue(placementData, null));
       setLiftingProgress(settledValue(liftingProgressData, []));
+      setTrackedExercises(settledValue(trackedExerciseData, []));
+      setRecentPrs(settledValue(recentPrData, []));
+      setWeeklyTonnage(settledValue(weeklyTonnageData, []));
 
-      if ([garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData, placementData, liftingProgressData].some((result) => result.status === "rejected")) {
+      if ([garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData, placementData, liftingProgressData, trackedExerciseData, recentPrData, weeklyTonnageData].some((result) => result.status === "rejected")) {
         setWarning("Some optional Garmin or placement panels could not load. Workouts, logs, and saved data that did load are still usable.");
       }
     } catch (caught) {
@@ -554,12 +570,14 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
         <PostWorkoutSummary
           summary={completedLiftSummary}
           onClose={() => setCompletedLiftSummary(null)}
-          onViewProgress={() => {
+          onViewProgress={(exerciseName) => {
             setCompletedLiftSummary(null);
-            setActiveTab("progress");
+            setActiveTab("lifting");
+            setSelectedExercise(exerciseName);
           }}
         />
       ) : null}
+      {selectedExercise ? <ExerciseProgressDrawer exerciseName={selectedExercise} onClose={() => setSelectedExercise(null)} /> : null}
       {error ? <ErrorState title="Fitness could not refresh" message={error} actions={<RetryButton onRetry={() => void loadFitness()} isLoading={isLoading} />} /> : null}
       {warning && !error ? (
         <div className="flex w-fit max-w-3xl items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" role="status" aria-live="polite">
@@ -763,7 +781,13 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
           </div>
           {planImportResult ? <WorkoutPlanImportResult result={planImportResult} /> : null}
         </section>
-        <RecentLiftingProgress progress={liftingProgress} />
+        <LiftingProgressOverview
+          progress={liftingProgress}
+          weeklyTonnage={weeklyTonnage}
+          recentPrs={recentPrs}
+          trackedExercises={trackedExercises}
+          onSelectExercise={setSelectedExercise}
+        />
         <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -1222,19 +1246,64 @@ function ListPanel<T>({ title, items, empty, render }: { title: string; items: T
   );
 }
 
-function RecentLiftingProgress({ progress }: { progress: LiftingProgressExercise[] }) {
+function LiftingProgressOverview({
+  progress,
+  weeklyTonnage,
+  recentPrs,
+  trackedExercises,
+  onSelectExercise,
+}: {
+  progress: LiftingProgressExercise[];
+  weeklyTonnage: LiftingProgressWeek[];
+  recentPrs: PRRecord[];
+  trackedExercises: string[];
+  onSelectExercise: (exerciseName: string) => void;
+}) {
+  const mainLifts = ["Back Squat", "Deadlift", "Bench Press", "Overhead Press"];
+  const progressByName = new Map(progress.map((item) => [item.exercise_name.toLowerCase(), item]));
   return (
-    <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-      <div className="mb-4">
-        <h2 className="text-lg font-semibold text-slate-950">Recent progress</h2>
-        <p className="mt-1 text-sm text-stone-600">Top sets for your main lifts over the last 4 weeks.</p>
+    <section className="grid gap-5 rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+      <div>
+        <h2 className="text-lg font-semibold text-slate-950">Lifting progress</h2>
+        <p className="mt-1 text-sm text-stone-600">e1RM, PRs, tonnage, and exercise history across all logged lifts.</p>
       </div>
-      {!progress.length ? (
-        <EmptyState title="No recent main-lift history yet." description="Finish a few lifting workouts and your squat, deadlift, and bench trends will show up here." className="py-5" />
+      <section className="rounded-xl border border-stone-200 bg-stone-50 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold uppercase tracking-wide text-stone-500">Weekly tonnage</h3>
+          <p className="text-sm font-semibold text-slate-700">{Math.round((weeklyTonnage[weeklyTonnage.length - 1]?.tonnage ?? 0)).toLocaleString()} lb this week</p>
+        </div>
+        {weeklyTonnage.some((week) => week.tonnage > 0) ? <TonnageLineChart weekly={weeklyTonnage} /> : <EmptyState title="No lifting tonnage yet." description="Complete a few logged sets and the weekly workload trend will appear." className="py-5" />}
+      </section>
+      <RecentPrsStrip prs={recentPrs} onSelectExercise={onSelectExercise} />
+      <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+        {mainLifts.map((name) => {
+          const item = progressByName.get(name.toLowerCase()) ?? { exercise_name: name, weekly: [] };
+          return <MainLiftCard key={name} progress={item} onSelectExercise={onSelectExercise} />;
+        })}
+      </section>
+      <AllTrackedExercises exercises={trackedExercises} onSelectExercise={onSelectExercise} />
+    </section>
+  );
+}
+
+function TonnageLineChart({ weekly }: { weekly: LiftingProgressWeek[] }) {
+  return <MiniLineChart weekly={weekly} value={(week) => week.tonnage} label="Weekly lifting tonnage trend" suffix=" lb" />;
+}
+
+function RecentPrsStrip({ prs, onSelectExercise }: { prs: PRRecord[]; onSelectExercise: (exerciseName: string) => void }) {
+  return (
+    <section>
+      <h3 className="text-sm font-semibold uppercase tracking-wide text-stone-500">Recent PRs</h3>
+      {!prs.length ? (
+        <p className="mt-2 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-stone-600">No recent PRs yet. The next one will stand out here.</p>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-3">
-          {progress.map((exercise) => (
-            <ProgressCard key={exercise.exercise_name} progress={exercise} />
+        <div className="mt-3 flex gap-3 overflow-x-auto pb-2">
+          {prs.slice(0, 10).map((pr) => (
+            <button key={pr.log_id} type="button" className="min-w-48 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-left" onClick={() => onSelectExercise(pr.exercise_name)}>
+              <p className="font-semibold text-emerald-950">{pr.exercise_name}</p>
+              <p className="mt-1 text-sm text-emerald-800">{formatWhole(pr.weight ?? 0)} {pr.weight_unit} x {pr.reps ?? "?"}</p>
+              <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-emerald-700">{formatDate(pr.date)} · e1RM {formatWhole(pr.e1rm ?? 0)}</p>
+            </button>
           ))}
         </div>
       )}
@@ -1242,35 +1311,78 @@ function RecentLiftingProgress({ progress }: { progress: LiftingProgressExercise
   );
 }
 
-function ProgressCard({ progress }: { progress: LiftingProgressExercise }) {
-  const maxWeight = Math.max(...progress.weekly.map((week) => week.top_weight ?? 0), 1);
-  const chartWidth = 280;
-  const chartHeight = 120;
-  const barGap = 12;
-  const barWidth = (chartWidth - barGap * (progress.weekly.length - 1)) / Math.max(progress.weekly.length, 1);
+function MainLiftCard({ progress, onSelectExercise }: { progress: LiftingProgressExercise; onSelectExercise: (exerciseName: string) => void }) {
+  const latest = [...progress.weekly].reverse().find((week) => week.top_weight !== null || week.top_e1rm !== null);
   return (
-    <article className="rounded-lg border border-stone-200 bg-stone-50 p-4">
-      <h3 className="font-semibold text-slate-950">{progress.exercise_name}</h3>
-      <svg className="mt-4 h-32 w-full overflow-visible" viewBox={`0 0 ${chartWidth} ${chartHeight}`} role="img" aria-label={`${progress.exercise_name} top sets over the last four weeks`}>
-        {progress.weekly.map((week, index) => {
-          const weight = week.top_weight ?? 0;
-          const height = weight ? Math.max(10, (weight / maxWeight) * 86) : 4;
-          const x = index * (barWidth + barGap);
-          const y = 92 - height;
-          return (
-            <g key={week.week_start}>
-              <rect x={x} y={y} width={barWidth} height={height} rx="6" className={weight ? "fill-cyan-700" : "fill-stone-300"} />
-              <text x={x + barWidth / 2} y={y - 6} textAnchor="middle" className="fill-slate-700 text-[11px] font-semibold">
-                {weight ? `${formatWhole(weight)}x${week.top_reps ?? "?"}` : ""}
-              </text>
-              <text x={x + barWidth / 2} y={112} textAnchor="middle" className="fill-stone-500 text-[10px] font-semibold">
-                {formatWeekLabel(week.week_start)}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-    </article>
+    <button type="button" className="rounded-xl border border-stone-200 bg-stone-50 p-4 text-left transition hover:border-cyan-700" onClick={() => onSelectExercise(progress.exercise_name)}>
+      <p className="font-semibold text-slate-950">{progress.exercise_name}</p>
+      <p className="mt-1 text-sm text-stone-600">Top this week: {latest?.top_weight ? `${formatWhole(latest.top_weight)} x ${latest.top_reps ?? "?"}` : "No set yet"}</p>
+      <MiniLineChart weekly={progress.weekly} value={(week) => week.top_e1rm ?? 0} label={`${progress.exercise_name} e1RM trend`} compact />
+    </button>
+  );
+}
+
+function AllTrackedExercises({ exercises, onSelectExercise }: { exercises: string[]; onSelectExercise: (exerciseName: string) => void }) {
+  const [query, setQuery] = useState("");
+  const filtered = exercises.filter((exercise) => exercise.toLowerCase().includes(query.toLowerCase()));
+  return (
+    <details className="rounded-xl border border-stone-200 bg-stone-50 p-4">
+      <summary className="cursor-pointer text-sm font-semibold uppercase tracking-wide text-stone-600">All tracked exercises ({exercises.length})</summary>
+      <div className="mt-4 grid gap-3">
+        <FormField id="fitness-exercise-search" label="Search exercises" optional>
+          <input id="fitness-exercise-search" className={inputClass} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Bench, row, carry..." />
+        </FormField>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {filtered.map((exercise) => (
+            <button key={exercise} type="button" className="min-h-11 rounded-lg border border-stone-200 bg-white px-3 py-2 text-left text-sm font-semibold text-slate-800" onClick={() => onSelectExercise(exercise)}>
+              {exercise}
+            </button>
+          ))}
+        </div>
+      </div>
+    </details>
+  );
+}
+
+function MiniLineChart({
+  weekly,
+  value,
+  label,
+  suffix = "",
+  compact = false,
+}: {
+  weekly: LiftingProgressWeek[];
+  value: (week: LiftingProgressWeek) => number;
+  label: string;
+  suffix?: string;
+  compact?: boolean;
+}) {
+  const values = weekly.map(value);
+  const max = Math.max(...values, 1);
+  const minNonZero = Math.min(...values.filter(Boolean), max);
+  const min = minNonZero === max ? 0 : minNonZero * 0.95;
+  const width = 320;
+  const height = compact ? 90 : 130;
+  const points = weekly.map((week, index) => {
+    const x = weekly.length <= 1 ? width / 2 : (index / (weekly.length - 1)) * width;
+    const raw = value(week) || min;
+    const y = height - ((raw - min) / Math.max(1, max - min)) * (height - 34) - 18;
+    return { x, y, week, raw };
+  });
+  const path = points.map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`).join(" ");
+  return (
+    <svg className={compact ? "mt-3 h-24 w-full overflow-visible" : "mt-4 h-36 w-full overflow-visible"} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label}>
+      <path d={path} fill="none" stroke="#0e7490" strokeWidth="3" strokeLinecap="round" />
+      {points.map((point) => (
+        <g key={point.week.week_start}>
+          <circle cx={point.x} cy={point.y} r={compact ? 3 : 4} className={value(point.week) ? "fill-cyan-800" : "fill-stone-300"} />
+          {!compact && value(point.week) ? (
+            <text x={point.x} y={point.y - 7} textAnchor="middle" className="fill-slate-700 text-[10px] font-semibold">{formatWhole(value(point.week))}{suffix}</text>
+          ) : null}
+          <text x={point.x} y={height - 2} textAnchor="middle" className="fill-stone-500 text-[10px] font-semibold">{formatWeekLabel(point.week.week_start)}</text>
+        </g>
+      ))}
+    </svg>
   );
 }
 
