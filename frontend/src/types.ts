@@ -3039,19 +3039,51 @@ export type LiftingTopSet = {
   weight_unit: string;
 };
 
+export type WorkoutExerciseRollup = {
+  exercise_name: string;
+  top_weight: number | null;
+  top_reps: number | null;
+  weight_unit: string;
+  e1rm: number | null;
+  rpe: number | null;
+  pr_flags: string[];
+};
+
+export type PrescriptionDelta = {
+  exercise_name: string;
+  set_number: number;
+  actual_weight: number | null;
+  prescribed_weight: number | null;
+  delta_lbs: number | null;
+  delta_pct: number | null;
+};
+
 export type LiftingWorkoutSummary = {
+  workout_id: number;
+  title: string;
+  planned_date: string;
+  completed_at: string | null;
+  total_tonnage: number;
   total_volume: number;
-  top_sets: LiftingTopSet[];
   elapsed_seconds: number;
   set_count: number;
   exercise_count: number;
+  top_sets: LiftingTopSet[];
   pr_hits: string[];
+  per_exercise: WorkoutExerciseRollup[];
+  prescription_deltas: PrescriptionDelta[];
+  tonnage_vs_last_week: number | null;
+  top_e1rm_vs_last_week: Record<string, number | null>;
 };
 
 export type LiftingProgressWeek = {
   week_start: string;
   top_weight: number | null;
   top_reps: number | null;
+  top_e1rm: number | null;
+  tonnage: number;
+  session_count: number;
+  pr_count: number;
 };
 
 export type LiftingProgressExercise = {

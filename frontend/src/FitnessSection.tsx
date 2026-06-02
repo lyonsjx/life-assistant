@@ -27,6 +27,7 @@ import {
   getGarminVo2Max,
   getLiftingLogs,
   getLiftingProgress,
+  getLiftingWorkoutSummary,
   getLiftingTemplate,
   getLiftingTemplates,
   getLiftingWorkouts,
@@ -48,6 +49,7 @@ import { DataCardList, DataToolbar } from "./components/data";
 import { FormField, fieldDescribedBy } from "./components/forms";
 import { EmptyState, ErrorState, LoadingState, RetryButton, StatusBadge, useConfirmDialog } from "./components/ui";
 import ModuleInsightsPanel from "./ModuleInsightsPanel";
+import PostWorkoutSummary from "./PostWorkoutSummary";
 import type {
   FitnessDashboardSummary,
   FitnessPlacementSmokeResult,
@@ -65,6 +67,7 @@ import type {
   LiftingProgressExercise,
   LiftingSetLog,
   LiftingWorkout,
+  LiftingWorkoutSummary,
   LiftingWorkoutTemplate,
   LiftingWorkoutTemplateDetail,
   NewLiftingSetLog,
@@ -234,6 +237,7 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
   const [adhocLiftForm, setAdhocLiftForm] = useState<LiftingWorkoutFromTemplateRequest>(initialAdhocLift);
   const [movingLiftId, setMovingLiftId] = useState<number | null>(null);
   const [moveLiftForm, setMoveLiftForm] = useState<LiftingWorkoutRescheduleRequest>({ planned_date: localTomorrow, start_time: null, end_time: null, notes_for_change: null });
+  const [completedLiftSummary, setCompletedLiftSummary] = useState<LiftingWorkoutSummary | null>(null);
   const [runLogForm, setRunLogForm] = useState<NewRunLog>(initialRunLog);
   const [liftLogForm, setLiftLogForm] = useState<NewLiftingSetLog>(initialLiftLog);
   const [planImportMode, setPlanImportMode] = useState<"merge" | "replace">("merge");
@@ -332,6 +336,24 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
     } catch (caught) {
       setMessage(null);
       setError(friendlyErrorMessage(caught, "Fitness could not finish that"));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function completeLiftWithSummary(workoutId: number) {
+    setIsSaving(true);
+    setError(null);
+    setWarning(null);
+    setMessage(null);
+    try {
+      await completeLiftingWorkout(workoutId);
+      const summary = await getLiftingWorkoutSummary(workoutId);
+      await loadFitness();
+      setCompletedLiftSummary(summary);
+      setMessage("Lift marked complete.");
+    } catch (caught) {
+      setError(friendlyErrorMessage(caught, "Unable to complete this lift."));
     } finally {
       setIsSaving(false);
     }
@@ -528,6 +550,16 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
   return (
     <section className="grid gap-6">
       {confirmationDialog}
+      {completedLiftSummary ? (
+        <PostWorkoutSummary
+          summary={completedLiftSummary}
+          onClose={() => setCompletedLiftSummary(null)}
+          onViewProgress={() => {
+            setCompletedLiftSummary(null);
+            setActiveTab("progress");
+          }}
+        />
+      ) : null}
       {error ? <ErrorState title="Fitness could not refresh" message={error} actions={<RetryButton onRetry={() => void loadFitness()} isLoading={isLoading} />} /> : null}
       {warning && !error ? (
         <div className="flex w-fit max-w-3xl items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" role="status" aria-live="polite">
@@ -801,7 +833,7 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
             workouts={plannedLifts}
             type="lift"
             onSchedule={(id) => runAction(() => requestLiftingWorkoutSchedule(id), "Lift sent to Planner. If it cannot fit, Planner will show the conflict.")}
-            onComplete={(id) => runAction(() => completeLiftingWorkout(id), "Lift marked complete.")}
+            onComplete={completeLiftWithSummary}
             onSkip={(id) => runAction(() => skipLiftingWorkout(id), "Lift skipped.")}
             onStart={onStartLiftingWorkout}
             onMove={(workout) => beginMoveLift(workout)}
