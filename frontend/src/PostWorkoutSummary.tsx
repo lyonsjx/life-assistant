@@ -17,14 +17,14 @@ export default function PostWorkoutSummary({ summary, closeLabel = "Close", onCl
   const tonnageDelta = summary.tonnage_vs_last_week ?? 0;
   const previousTonnage = summary.total_tonnage - tonnageDelta;
   const tonnagePct = previousTonnage > 0 ? (tonnageDelta / previousTonnage) * 100 : null;
-  const toneClass = tonnagePct === null || Math.abs(tonnagePct) <= 2 ? "text-amber-700" : tonnagePct > 2 ? "text-emerald-700" : "text-rose-700";
+  const toneClass = tonnagePct === null || Math.abs(tonnagePct) <= 2 ? "text-stone-600" : tonnagePct > 2 ? "text-emerald-700" : "text-rose-700";
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/40 px-3 py-5 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="post-workout-summary-title">
-      <article className="mx-auto grid w-full max-w-3xl gap-5 rounded-2xl border border-emerald-200 bg-white p-5 shadow-2xl sm:p-7">
+      <article className="mx-auto grid w-full max-w-3xl gap-5 rounded-2xl border border-stone-200 bg-white p-5 shadow-2xl sm:p-7">
         <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <p className="text-sm font-semibold uppercase tracking-wide text-emerald-700">Workout complete</p>
+            <p className="text-sm font-semibold uppercase tracking-wide text-cyan-700">Workout complete</p>
             <h2 id="post-workout-summary-title" className="mt-2 text-3xl font-bold text-slate-950">{summary.title}</h2>
             <p className="mt-1 text-sm text-stone-600">{formatDate(summary.planned_date)} · completed {formatDateTime(summary.completed_at)}</p>
           </div>
@@ -32,8 +32,8 @@ export default function PostWorkoutSummary({ summary, closeLabel = "Close", onCl
         </header>
 
         {prExercises.length ? (
-          <section className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-950">
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-emerald-700">New PRs</h3>
+          <section className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-950">
+            <h3 className="text-sm font-semibold uppercase tracking-wide text-amber-700">New PRs</h3>
             <p className="mt-1 text-base font-semibold">
               {prExercises.map((exercise) => `${exercise.exercise_name} ${exercise.pr_flags.slice(0, 2).join(", ")}`).join(" · ")}
             </p>

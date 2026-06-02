@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { Loader2, X } from "lucide-react";
 
-import { getLiftingExerciseHistory, getLiftingExerciseWeekly } from "./api";
+import { getLiftingAllTimePrs, getLiftingExerciseHistory, getLiftingExerciseWeekly } from "./api";
 import { friendlyErrorMessage } from "./errorHandling";
-import type { ExerciseHistoryPoint, LiftingProgressWeek } from "./types";
+import type { AllTimePR, ExerciseHistoryPoint, LiftingProgressWeek } from "./types";
 
 type Props = {
   exerciseName: string;
@@ -17,6 +17,7 @@ export default function ExerciseProgressDrawer({ exerciseName, onClose }: Props)
   const [weeks, setWeeks] = useState(12);
   const [weekly, setWeekly] = useState<LiftingProgressWeek[]>([]);
   const [history, setHistory] = useState<ExerciseHistoryPoint[]>([]);
+  const [allTimePrs, setAllTimePrs] = useState<AllTimePR[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,11 +25,13 @@ export default function ExerciseProgressDrawer({ exerciseName, onClose }: Props)
     let isMounted = true;
     setIsLoading(true);
     setError(null);
-    Promise.all([getLiftingExerciseWeekly(exerciseName, weeks), getLiftingExerciseHistory(exerciseName, weeks)])
-      .then(([weeklyData, historyData]) => {
+    const rangeWeeks = Math.max(weeks, 8);
+    Promise.all([getLiftingExerciseWeekly(exerciseName, rangeWeeks), getLiftingExerciseHistory(exerciseName, rangeWeeks), getLiftingAllTimePrs(50)])
+      .then(([weeklyData, historyData, allTimeData]) => {
         if (!isMounted) return;
         setWeekly(weeklyData);
         setHistory(historyData);
+        setAllTimePrs(allTimeData);
       })
       .catch((caught) => {
         if (!isMounted) return;
@@ -41,6 +44,18 @@ export default function ExerciseProgressDrawer({ exerciseName, onClose }: Props)
       isMounted = false;
     };
   }, [exerciseName, weeks]);
+
+  const displayWeekly = useMemo(() => weekly.slice(-weeks), [weekly, weeks]);
+  const allTimePr = useMemo(() => allTimePrs.find((pr) => pr.exercise_name.toLowerCase() === exerciseName.toLowerCase()) ?? allTimePrs.find((pr) => sameExerciseFamily(pr.exercise_name, exerciseName)) ?? null, [allTimePrs, exerciseName]);
+  const comparison = useMemo(() => {
+    const last4 = weekly.slice(-4);
+    const prior4 = weekly.slice(-8, -4);
+    return {
+      e1rm: compareNumber(maxValue(last4.map((week) => week.top_e1rm ?? 0)), maxValue(prior4.map((week) => week.top_e1rm ?? 0))),
+      tonnage: compareNumber(sum(last4.map((week) => week.tonnage)), sum(prior4.map((week) => week.tonnage))),
+      sessions: compareNumber(sum(last4.map((week) => week.session_count)), sum(prior4.map((week) => week.session_count))),
+    };
+  }, [weekly]);
 
   const recentSessions = useMemo(() => {
     const grouped = new Map<string, ExerciseHistoryPoint[]>();
@@ -93,13 +108,33 @@ export default function ExerciseProgressDrawer({ exerciseName, onClose }: Props)
             <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-900">{error}</div>
           ) : (
             <>
+              <section className="grid gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-950 md:grid-cols-[1fr_auto] md:items-center">
+                <div>
+                  <h3 className="text-sm font-semibold uppercase tracking-wide text-amber-700">All-time PR</h3>
+                  <p className="mt-1 text-xl font-bold text-slate-950">
+                    {allTimePr ? `${formatNumber(allTimePr.weight)} × ${allTimePr.reps}` : "No PR yet"}
+                  </p>
+                  <p className="mt-1 text-sm font-semibold text-amber-800">
+                    {allTimePr ? `${formatDate(allTimePr.achieved_on)} · e1RM ${formatNumber(allTimePr.e1rm)} lb` : "Complete a few sets and the top mark will appear here."}
+                  </p>
+                </div>
+                {allTimePr ? <span className="rounded-full bg-white px-3 py-2 text-sm font-bold text-amber-700">{allTimePr.weeks_since}w ago</span> : null}
+              </section>
+              <section className="rounded-xl border border-stone-200 bg-stone-50 p-4">
+                <h3 className="text-sm font-semibold uppercase tracking-wide text-stone-500">Compare: last 4w vs prior 4w</h3>
+                <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                  <CompareMetric label="e1RM" comparison={comparison.e1rm} suffix=" lb" />
+                  <CompareMetric label="Tonnage" comparison={comparison.tonnage} suffix=" lb" />
+                  <CompareMetric label="Sessions" comparison={comparison.sessions} suffix="" />
+                </div>
+              </section>
               <section className="rounded-xl border border-stone-200 bg-white p-4">
                 <h3 className="text-sm font-semibold uppercase tracking-wide text-stone-500">e1RM trend</h3>
-                <LineChart weekly={weekly} valueKey="top_e1rm" label={`${exerciseName} e1RM trend`} />
+                <MetricAreaChart weekly={displayWeekly} values={displayWeekly.map((week) => week.top_e1rm ?? 0)} label={`${exerciseName} e1RM trend`} />
               </section>
               <section className="rounded-xl border border-stone-200 bg-white p-4">
                 <h3 className="text-sm font-semibold uppercase tracking-wide text-stone-500">Weekly tonnage</h3>
-                <BarChart weekly={weekly} />
+                <MetricAreaChart weekly={displayWeekly} values={displayWeekly.map((week) => week.tonnage)} label={`${exerciseName} weekly tonnage trend`} />
               </section>
               <section className="rounded-xl border border-stone-200 bg-white p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -137,53 +172,54 @@ export default function ExerciseProgressDrawer({ exerciseName, onClose }: Props)
   );
 }
 
-function LineChart({ weekly, valueKey, label }: { weekly: LiftingProgressWeek[]; valueKey: "top_e1rm"; label: string }) {
-  const values = weekly.map((week) => week[valueKey] ?? 0);
+function CompareMetric({ label, comparison, suffix }: { label: string; comparison: Comparison; suffix: string }) {
+  const tone = comparison.deltaPct === null || Math.abs(comparison.deltaPct) <= 2 ? "text-stone-600" : comparison.deltaPct > 0 ? "text-emerald-700" : "text-rose-700";
+  return (
+    <div className="rounded-lg border border-stone-200 bg-white px-3 py-3">
+      <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">{label}</p>
+      <p className="mt-1 text-xl font-bold text-slate-950">{formatNumber(comparison.current)}{suffix}</p>
+      <p className={`mt-1 text-sm font-semibold ${tone}`}>{formatComparison(comparison.deltaPct)}</p>
+    </div>
+  );
+}
+
+type Comparison = {
+  current: number;
+  prior: number;
+  deltaPct: number | null;
+};
+
+function MetricAreaChart({ weekly, values, label }: { weekly: LiftingProgressWeek[]; values: number[]; label: string }) {
   const max = Math.max(...values, 1);
   const minNonZero = Math.min(...values.filter(Boolean), max);
   const min = minNonZero === max ? 0 : minNonZero * 0.95;
   const width = 560;
   const height = 150;
+  const gradientId = `drawer-gradient-${label.replace(/[^a-z0-9]/gi, "-")}`;
   const points = weekly.map((week, index) => {
     const x = weekly.length <= 1 ? width / 2 : (index / (weekly.length - 1)) * width;
-    const raw = week[valueKey] ?? min;
+    const raw = values[index] || min;
     const y = height - ((raw - min) / Math.max(1, max - min)) * 110 - 20;
     return { x, y, week, raw };
   });
   const path = points.map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`).join(" ");
+  const areaPath = points.length ? `${path} L${points[points.length - 1].x},${height - 18} L${points[0].x},${height - 18} Z` : "";
   return (
     <svg className="mt-4 h-44 w-full overflow-visible" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label}>
-      <path d={path} fill="none" stroke="#0e7490" strokeWidth="3" strokeLinecap="round" />
+      <defs>
+        <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0%" stopColor="#bae6fd" stopOpacity="0.85" />
+          <stop offset="100%" stopColor="#bae6fd" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <path d={areaPath} fill={`url(#${gradientId})`} />
+      <path d={path} fill="none" stroke="#0e7490" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
       {points.map((point) => (
         <g key={point.week.week_start}>
-          <circle cx={point.x} cy={point.y} r="4" className={point.week[valueKey] ? "fill-cyan-800" : "fill-stone-300"} />
+          <circle cx={point.x} cy={point.y} r="4" className={point.raw > min ? "fill-cyan-800" : "fill-stone-300"} />
           <text x={point.x} y={height - 2} textAnchor="middle" className="fill-stone-500 text-[10px] font-semibold">{formatWeekLabel(point.week.week_start)}</text>
         </g>
       ))}
-    </svg>
-  );
-}
-
-function BarChart({ weekly }: { weekly: LiftingProgressWeek[] }) {
-  const max = Math.max(...weekly.map((week) => week.tonnage), 1);
-  const width = 560;
-  const height = 150;
-  const gap = 8;
-  const barWidth = (width - gap * (weekly.length - 1)) / Math.max(weekly.length, 1);
-  return (
-    <svg className="mt-4 h-44 w-full overflow-visible" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Weekly tonnage bars">
-      {weekly.map((week, index) => {
-        const barHeight = week.tonnage ? Math.max(6, (week.tonnage / max) * 108) : 3;
-        const x = index * (barWidth + gap);
-        const y = 122 - barHeight;
-        return (
-          <g key={week.week_start}>
-            <rect x={x} y={y} width={barWidth} height={barHeight} rx="5" className={week.tonnage ? "fill-cyan-700" : "fill-stone-300"} />
-            <text x={x + barWidth / 2} y={y - 5} textAnchor="middle" className="fill-slate-700 text-[10px] font-semibold">{week.tonnage ? `${Math.round(week.tonnage / 100) / 10}k` : ""}</text>
-            <text x={x + barWidth / 2} y={height - 2} textAnchor="middle" className="fill-stone-500 text-[10px] font-semibold">{formatWeekLabel(week.week_start)}</text>
-          </g>
-        );
-      })}
     </svg>
   );
 }
@@ -203,4 +239,32 @@ function formatNumber(value: number | null | undefined) {
 
 function formatSet(weight: number | null, reps: number | null) {
   return `${formatNumber(weight)} x ${reps ?? "?"}`;
+}
+
+function sameExerciseFamily(left: string, right: string) {
+  const a = left.toLowerCase();
+  const b = right.toLowerCase();
+  return a.includes(b) || b.includes(a);
+}
+
+function sum(values: number[]) {
+  return values.reduce((total, value) => total + value, 0);
+}
+
+function maxValue(values: number[]) {
+  return values.length ? Math.max(...values) : 0;
+}
+
+function compareNumber(current: number, prior: number): Comparison {
+  return {
+    current,
+    prior,
+    deltaPct: prior > 0 ? ((current - prior) / prior) * 100 : null,
+  };
+}
+
+function formatComparison(value: number | null) {
+  if (value === null) return "No prior data";
+  const arrow = value > 2 ? "↑" : value < -2 ? "↓" : "→";
+  return `${arrow} ${value > 0 ? "+" : ""}${Math.round(value)}% vs prior`;
 }
