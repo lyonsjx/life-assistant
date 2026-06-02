@@ -24,6 +24,7 @@ from ..models import (
     FitnessSettings,
     FitnessSettingsRead,
     FitnessSettingsUpdate,
+    ExerciseHistoryPoint,
     LiftingExerciseTemplate,
     LiftingExerciseTemplateCreate,
     LiftingExerciseTemplateRead,
@@ -42,6 +43,7 @@ from ..models import (
     LiftingWorkoutTemplateRead,
     LiftingWorkoutTemplateUpdate,
     LiftingWorkoutUpdate,
+    PRRecord,
     ReviewItem,
     RunLog,
     RunLogCreate,
@@ -55,6 +57,8 @@ from ..models import (
     ScheduleRequest,
     ScheduleRequestRead,
     TimeBlock,
+    WeeklyExerciseSummary,
+    WorkoutSummary,
     utc_now,
 )
 from ..scheduling.planner_engine import process_pending_requests
@@ -72,6 +76,7 @@ from .plan_import import (
     linked_time_block_for_lifting_workout,
     parse_workout_plan_xlsx,
 )
+from .progress import exercise_history, exercise_weekly_summary, list_tracked_exercises, recent_prs, workout_summary
 from .scheduling_hooks import (
     create_lifting_schedule_request,
     create_next_week_fitness_requests,
@@ -108,6 +113,10 @@ class LiftingProgressWeekRead(BaseModel):
     week_start: date
     top_weight: float | None = None
     top_reps: int | None = None
+    top_e1rm: float | None = None
+    tonnage: float = 0
+    session_count: int = 0
+    pr_count: int = 0
 
 
 class LiftingProgressExerciseRead(BaseModel):
@@ -1158,110 +1167,64 @@ def skip_lifting_workout(workout_id: int, session: Session = Depends(get_session
     return workout
 
 
-@router.get("/lifting/workouts/{workout_id}/summary", response_model=LiftingWorkoutSummaryRead)
-def lifting_workout_summary(workout_id: int, session: Session = Depends(get_session)) -> LiftingWorkoutSummaryRead:
+@router.get("/lifting/exercises", response_model=list[str])
+def lifting_exercises(session: Session = Depends(get_session)) -> list[str]:
+    return list_tracked_exercises(session)
+
+
+@router.get("/lifting/exercises/{name}/history", response_model=list[ExerciseHistoryPoint])
+def lifting_exercise_history(
+    name: str,
+    weeks: int = Query(default=12, ge=1, le=52),
+    session: Session = Depends(get_session),
+) -> list[ExerciseHistoryPoint]:
+    return exercise_history(session, name, weeks=weeks)
+
+
+@router.get("/lifting/exercises/{name}/weekly", response_model=list[WeeklyExerciseSummary])
+def lifting_exercise_weekly(
+    name: str,
+    weeks: int = Query(default=12, ge=1, le=52),
+    session: Session = Depends(get_session),
+) -> list[WeeklyExerciseSummary]:
+    return exercise_weekly_summary(session, name, weeks=weeks)
+
+
+@router.get("/lifting/prs", response_model=list[PRRecord])
+def lifting_recent_prs(
+    since: date | None = Query(default=None),
+    session: Session = Depends(get_session),
+) -> list[PRRecord]:
+    return recent_prs(session, since=since or (date.today() - timedelta(days=30)))
+
+
+@router.get("/lifting/workouts/{workout_id}/summary", response_model=WorkoutSummary)
+def lifting_workout_summary(workout_id: int, session: Session = Depends(get_session)) -> WorkoutSummary:
     workout = get_lift_workout_or_404(session, workout_id)
-    current_logs = list(session.exec(select(LiftingSetLog).where(LiftingSetLog.lifting_workout_id == workout.id, LiftingSetLog.completed == True)).all())  # noqa: E712
-    total_volume = volume_for_lifting_logs(current_logs)
-    set_count = len(current_logs)
-    exercise_count = len({log.exercise_name for log in current_logs})
-    oldest_log = min((log.created_at for log in current_logs), default=None)
-    elapsed_seconds = int((utc_now() - as_utc(oldest_log)).total_seconds()) if oldest_log else 0
-
-    if workout.workout_template_id:
-        template_exercises = list(
-            session.exec(
-                select(LiftingExerciseTemplate)
-                .where(LiftingExerciseTemplate.workout_template_id == workout.workout_template_id)
-                .order_by(LiftingExerciseTemplate.sequence_order)
-            ).all()
-        )
-        primary_exercises = [exercise.exercise_name for exercise in template_exercises[:2]]
-    else:
-        primary_exercises = list(dict.fromkeys(log.exercise_name for log in sorted(current_logs, key=lambda log: log.created_at)))[:2]
-
-    top_sets: list[LiftingTopSetRead] = []
-    for exercise_name in primary_exercises:
-        top = best_top_set([log for log in current_logs if log.exercise_name == exercise_name])
-        if top is not None:
-            top_sets.append(LiftingTopSetRead(exercise_name=exercise_name, reps=top.reps, weight=top.weight, weight_unit=top.weight_unit))
-
-    completed_workouts = {
-        completed.id: completed
-        for completed in session.exec(select(LiftingWorkout).where(LiftingWorkout.status == "completed")).all()
-        if completed.id is not None and completed.id != workout.id
-    }
-    previous_logs = [
-        log
-        for log in session.exec(select(LiftingSetLog).where(LiftingSetLog.completed == True)).all()  # noqa: E712
-        if log.lifting_workout_id in completed_workouts and (log.reps or 0) >= 3 and log.weight is not None
-    ]
-    current_best_by_exercise: dict[str, float] = {}
-    for log in current_logs:
-        if (log.reps or 0) < 3 or log.weight is None:
-            continue
-        current_best_by_exercise[log.exercise_name] = max(current_best_by_exercise.get(log.exercise_name, 0), log.weight)
-    previous_best_by_exercise: dict[str, float] = {}
-    for log in previous_logs:
-        previous_best_by_exercise[log.exercise_name] = max(previous_best_by_exercise.get(log.exercise_name, 0), log.weight or 0)
-    pr_hits = [
-        exercise_name
-        for exercise_name, current_best in sorted(current_best_by_exercise.items())
-        if exercise_name in previous_best_by_exercise and current_best > previous_best_by_exercise[exercise_name]
-    ][:3]
-
-    return LiftingWorkoutSummaryRead(
-        total_volume=total_volume,
-        top_sets=top_sets,
-        elapsed_seconds=max(0, elapsed_seconds),
-        set_count=set_count,
-        exercise_count=exercise_count,
-        pr_hits=pr_hits,
-    )
+    if workout.status != "completed":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Workout summary is only available for completed lifting workouts.")
+    return workout_summary(session, workout_id)
 
 
 @router.get("/lifting/progress", response_model=list[LiftingProgressExerciseRead])
 def lifting_progress(
-    weeks: int = Query(default=4, ge=1, le=12),
+    weeks: int = Query(default=4, ge=1, le=52),
     exercises: str = Query(default="Back Squat,Deadlift,Bench Press"),
     session: Session = Depends(get_session),
 ) -> list[LiftingProgressExerciseRead]:
     requested = [item.strip() for item in exercises.split(",") if item.strip()]
     if not requested:
         return []
-    this_week = week_start_for(date.today())
-    start = this_week - timedelta(days=7 * (weeks - 1))
-    completed_workouts = {
-        workout.id: workout
-        for workout in session.exec(select(LiftingWorkout).where(LiftingWorkout.status == "completed", LiftingWorkout.planned_date >= start)).all()
-        if workout.id is not None
-    }
-    logs = [
-        log
-        for log in session.exec(select(LiftingSetLog).where(LiftingSetLog.completed == True)).all()  # noqa: E712
-        if log.lifting_workout_id in completed_workouts and log.weight is not None
-    ]
     series: list[LiftingProgressExerciseRead] = []
-    week_starts = [start + timedelta(days=7 * index) for index in range(weeks)]
     for exercise_query in requested:
-        weekly: list[LiftingProgressWeekRead] = []
-        matched_any = False
-        query = exercise_query.lower()
-        for week_start in week_starts:
-            week_logs = [
-                log
-                for log in logs
-                if query in log.exercise_name.lower()
-                and week_start_for(completed_workouts[log.lifting_workout_id].planned_date) == week_start  # type: ignore[index]
-            ]
-            top = best_top_set(week_logs)
-            if top is not None:
-                matched_any = True
-                weekly.append(LiftingProgressWeekRead(week_start=week_start, top_weight=top.weight, top_reps=top.reps))
-            else:
-                weekly.append(LiftingProgressWeekRead(week_start=week_start, top_weight=None, top_reps=None))
-        if matched_any:
-            series.append(LiftingProgressExerciseRead(exercise_name=exercise_query, weekly=weekly))
+        weekly = exercise_weekly_summary(session, exercise_query, weeks=weeks)
+        if any(week.top_weight is not None or week.tonnage > 0 for week in weekly):
+            series.append(
+                LiftingProgressExerciseRead(
+                    exercise_name=exercise_query,
+                    weekly=[LiftingProgressWeekRead(**week.model_dump()) for week in weekly],
+                )
+            )
     return series
 
 

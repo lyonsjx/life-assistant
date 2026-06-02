@@ -3867,6 +3867,78 @@ class LiftingSetLogUpdate(SQLModel):
     notes: str | None = Field(default=None, max_length=1000)
 
 
+class ExerciseHistoryPoint(SQLModel):
+    log_id: int
+    workout_id: int | None
+    date: Date
+    exercise_name: str
+    set_number: int
+    weight: float | None
+    reps: int | None
+    e1rm: float | None
+    rpe: int | None
+    is_pr: bool
+
+
+class WeeklyExerciseSummary(SQLModel):
+    week_start: Date
+    top_weight: float | None = None
+    top_reps: int | None = None
+    top_e1rm: float | None = None
+    tonnage: float = 0
+    session_count: int = 0
+    pr_count: int = 0
+
+
+class PrescriptionDelta(SQLModel):
+    exercise_name: str
+    set_number: int
+    actual_weight: float | None = None
+    prescribed_weight: float | None = None
+    delta_lbs: float | None = None
+    delta_pct: float | None = None
+
+
+class WorkoutExerciseRollup(SQLModel):
+    exercise_name: str
+    top_weight: float | None = None
+    top_reps: int | None = None
+    weight_unit: str = "lb"
+    e1rm: float | None = None
+    rpe: int | None = None
+    pr_flags: list[str] = Field(default_factory=list)
+
+
+class WorkoutSummary(SQLModel):
+    workout_id: int
+    title: str
+    planned_date: Date
+    completed_at: datetime | None = None
+    total_tonnage: float = 0
+    total_volume: float = 0
+    elapsed_seconds: int = 0
+    set_count: int = 0
+    exercise_count: int = 0
+    top_sets: list[dict[str, Any]] = Field(default_factory=list)
+    pr_hits: list[str] = Field(default_factory=list)
+    per_exercise: list[WorkoutExerciseRollup] = Field(default_factory=list)
+    prescription_deltas: list[PrescriptionDelta] = Field(default_factory=list)
+    tonnage_vs_last_week: float | None = None
+    top_e1rm_vs_last_week: dict[str, float | None] = Field(default_factory=dict)
+
+
+class PRRecord(SQLModel):
+    log_id: int
+    workout_id: int | None
+    date: Date
+    exercise_name: str
+    set_number: int
+    weight: float | None
+    reps: int | None
+    weight_unit: str = "lb"
+    e1rm: float | None = None
+
+
 class FitnessMetricSnapshotBase(SQLModel):
     week_start_date: Date = Field(index=True)
     total_running_distance: float = 0
