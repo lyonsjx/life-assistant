@@ -66,6 +66,7 @@ import type {
   FinancialAccount,
   FinancialAccountUpdate,
   FinancialStatement,
+  AllTimePR,
   FitnessDashboardSummary,
   FitnessPlacementSmokeResult,
   GarminActivityImport,
@@ -91,6 +92,7 @@ import type {
   FitnessSettings,
   FitnessSettingsUpdate,
   ExerciseHistoryPoint,
+  HeadlineStats,
   CalendarIntegration,
   CalendarSyncMapping,
   CategoryLoadLimit,
@@ -3143,6 +3145,16 @@ export function getLiftingExerciseWeekly(exerciseName: string, weeks = 12): Prom
 export function getLiftingWeeklyTonnage(weeks = 12): Promise<LiftingProgressWeek[]> {
   const params = new URLSearchParams({ weeks: String(weeks) });
   return request<LiftingProgressWeek[]>(`/fitness/lifting/weekly-tonnage?${params.toString()}`);
+}
+
+export function getLiftingHeadlineStats(weeks = 4): Promise<HeadlineStats> {
+  const params = new URLSearchParams({ weeks: String(weeks) });
+  return request<HeadlineStats>(`/fitness/lifting/progress/headline?${params.toString()}`);
+}
+
+export function getLiftingAllTimePrs(limit = 10): Promise<AllTimePR[]> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  return request<AllTimePR[]>(`/fitness/lifting/progress/all-time-prs?${params.toString()}`);
 }
 
 export function getRecentLiftingPrs(since?: string): Promise<PRRecord[]> {

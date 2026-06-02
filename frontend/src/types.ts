@@ -3116,6 +3116,43 @@ export type PRRecord = {
   e1rm: number | null;
 };
 
+export type ExerciseMomentum = {
+  exercise_name: string;
+  e1rm_delta_lbs: number;
+  e1rm_delta_pct: number;
+  current_e1rm: number;
+};
+
+export type NextWorkoutPreview = {
+  title: string;
+  planned_date: string;
+  focus: string;
+};
+
+export type HeadlineStats = {
+  tonnage_this_week: number;
+  tonnage_last_week: number;
+  tonnage_delta_pct: number | null;
+  pr_count_this_window: number;
+  pr_count_prior_window: number;
+  training_streak_weeks: number;
+  longest_streak_weeks: number;
+  most_improved_exercise: ExerciseMomentum | null;
+  sessions_this_window: number;
+  total_tonnage_this_window: number;
+  days_since_last_workout: number;
+  next_planned_workout: NextWorkoutPreview | null;
+};
+
+export type AllTimePR = {
+  exercise_name: string;
+  weight: number;
+  reps: number;
+  e1rm: number;
+  achieved_on: string;
+  weeks_since: number;
+};
+
 export type FitnessMetricSnapshot = {
   id: number;
   week_start_date: string;
