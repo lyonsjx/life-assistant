@@ -6,12 +6,16 @@ from datetime import date, datetime, timedelta, timezone
 from sqlmodel import Session, select
 
 from ..models import (
+    AllTimePR,
+    ExerciseMomentum,
     ExerciseHistoryPoint,
     FitnessSettings,
+    HeadlineStats,
     LiftingExerciseTemplate,
     LiftingPlanPrescription,
     LiftingSetLog,
     LiftingWorkout,
+    NextWorkoutPreview,
     PRRecord,
     PrescriptionDelta,
     WeeklyExerciseSummary,
@@ -212,6 +216,111 @@ def total_weekly_tonnage(session: Session, weeks: int = 12) -> list[WeeklyExerci
     return exercise_weekly_summary(session, None, weeks=weeks)
 
 
+def headline_stats(session: Session, weeks: int = 4) -> HeadlineStats:
+    weeks = max(1, weeks)
+    today = date.today()
+    current_week = week_start_for(today)
+    last_week = current_week - timedelta(days=7)
+    window_start = current_week - timedelta(days=7 * (weeks - 1))
+    prior_window_start = window_start - timedelta(days=7 * weeks)
+    prior_window_end = window_start - timedelta(days=1)
+
+    logs, workouts = _completed_logs_with_workouts(session, start=None, exercise_name=None)
+    tonnage_by_week: dict[date, float] = defaultdict(float)
+    sessions_by_week: dict[date, set[int]] = defaultdict(set)
+    last_workout_date: date | None = None
+    for log in logs:
+        workout = workouts.get(log.lifting_workout_id or 0)
+        workout_date = workout.planned_date if workout is not None else log.created_at.date()
+        week_start = week_start_for(workout_date)
+        tonnage_by_week[week_start] += (log.weight or 0) * (log.reps or 0)
+        if log.lifting_workout_id is not None:
+            sessions_by_week[week_start].add(log.lifting_workout_id)
+        if last_workout_date is None or workout_date > last_workout_date:
+            last_workout_date = workout_date
+
+    tonnage_this_week = tonnage_by_week.get(current_week, 0)
+    tonnage_last_week = tonnage_by_week.get(last_week, 0)
+    tonnage_delta_pct = None
+    if tonnage_last_week > 0:
+        tonnage_delta_pct = ((tonnage_this_week - tonnage_last_week) / tonnage_last_week) * 100
+    total_tonnage_this_window = sum(
+        total for week, total in tonnage_by_week.items() if window_start <= week <= current_week
+    )
+    sessions_this_window = len(
+        {
+            workout_id
+            for week, workout_ids in sessions_by_week.items()
+            if window_start <= week <= current_week
+            for workout_id in workout_ids
+        }
+    )
+
+    prs = _all_pr_records(session)
+    pr_count_this_window = sum(1 for record in prs if window_start <= record.date <= today)
+    pr_count_prior_window = sum(1 for record in prs if prior_window_start <= record.date <= prior_window_end)
+
+    weeks_with_sessions = {week for week, workout_ids in sessions_by_week.items() if workout_ids}
+    training_streak_weeks = _current_week_streak(weeks_with_sessions, current_week)
+    longest_streak_weeks = _longest_week_streak(weeks_with_sessions)
+    days_since_last_workout = (today - last_workout_date).days if last_workout_date is not None else 0
+
+    next_workout = session.exec(
+        select(LiftingWorkout)
+        .where(
+            LiftingWorkout.planned_date >= today,
+            LiftingWorkout.status.in_(["planned", "scheduled"]),
+        )
+        .order_by(LiftingWorkout.planned_date, LiftingWorkout.created_at)
+    ).first()
+    next_preview = (
+        NextWorkoutPreview(
+            title=next_workout.title,
+            planned_date=next_workout.planned_date,
+            focus=next_workout.focus,
+        )
+        if next_workout is not None
+        else None
+    )
+
+    return HeadlineStats(
+        tonnage_this_week=tonnage_this_week,
+        tonnage_last_week=tonnage_last_week,
+        tonnage_delta_pct=tonnage_delta_pct,
+        pr_count_this_window=pr_count_this_window,
+        pr_count_prior_window=pr_count_prior_window,
+        training_streak_weeks=training_streak_weeks,
+        longest_streak_weeks=longest_streak_weeks,
+        most_improved_exercise=_most_improved_exercise(session, window_start, prior_window_start, prior_window_end),
+        sessions_this_window=sessions_this_window,
+        total_tonnage_this_window=total_tonnage_this_window,
+        days_since_last_workout=max(0, days_since_last_workout),
+        next_planned_workout=next_preview,
+    )
+
+
+def all_time_prs(session: Session, limit: int = 10) -> list[AllTimePR]:
+    logs, workouts = _completed_logs_with_workouts(session, start=None, exercise_name=None)
+    today = date.today()
+    records: list[AllTimePR] = []
+    for log in logs:
+        if log.weight is None or log.reps is None or log.reps <= 0:
+            continue
+        workout = workouts.get(log.lifting_workout_id or 0)
+        achieved_on = workout.planned_date if workout is not None else log.created_at.date()
+        records.append(
+            AllTimePR(
+                exercise_name=log.exercise_name,
+                weight=log.weight,
+                reps=log.reps,
+                e1rm=epley_e1rm(log.weight, log.reps),
+                achieved_on=achieved_on,
+                weeks_since=max(0, (today - achieved_on).days // 7),
+            )
+        )
+    return sorted(records, key=lambda item: (item.e1rm, item.weight, item.reps), reverse=True)[: max(1, limit)]
+
+
 def _completed_logs_with_workouts(
     session: Session,
     *,
@@ -230,6 +339,98 @@ def _completed_logs_with_workouts(
         if log.lifting_workout_id in workouts and (exercise_name is None or _same_exercise(log.exercise_name, exercise_name))
     ]
     return logs, workouts
+
+
+def _all_pr_records(session: Session) -> list[PRRecord]:
+    logs, workouts = _completed_logs_with_workouts(session, start=None, exercise_name=None)
+    ordered = sorted(logs, key=lambda item: (_workout_date(workouts, item), item.created_at, item.set_number))
+    records: list[PRRecord] = []
+    prior_logs: list[LiftingSetLog] = []
+    for log in ordered:
+        workout = workouts.get(log.lifting_workout_id or 0)
+        workout_date = workout.planned_date if workout is not None else log.created_at.date()
+        if is_pr(log, prior_logs):
+            records.append(
+                PRRecord(
+                    log_id=log.id or 0,
+                    workout_id=log.lifting_workout_id,
+                    date=workout_date,
+                    exercise_name=log.exercise_name,
+                    set_number=log.set_number,
+                    weight=log.weight,
+                    reps=log.reps,
+                    weight_unit=log.weight_unit,
+                    e1rm=epley_e1rm(log.weight, log.reps) if log.weight is not None and log.reps is not None else None,
+                )
+            )
+        prior_logs.append(log)
+    return records
+
+
+def _current_week_streak(weeks_with_sessions: set[date], current_week: date) -> int:
+    count = 0
+    cursor = current_week
+    while cursor in weeks_with_sessions:
+        count += 1
+        cursor -= timedelta(days=7)
+    return count
+
+
+def _longest_week_streak(weeks_with_sessions: set[date]) -> int:
+    if not weeks_with_sessions:
+        return 0
+    longest = 0
+    current = 0
+    previous: date | None = None
+    for week in sorted(weeks_with_sessions):
+        if previous is None or week == previous + timedelta(days=7):
+            current += 1
+        else:
+            current = 1
+        longest = max(longest, current)
+        previous = week
+    return longest
+
+
+def _most_improved_exercise(
+    session: Session,
+    window_start: date,
+    prior_window_start: date,
+    prior_window_end: date,
+) -> ExerciseMomentum | None:
+    exercises = list_tracked_exercises(session)
+    best: ExerciseMomentum | None = None
+    for exercise_name in exercises:
+        current_points = exercise_history(session, exercise_name, weeks=52)
+        current_e1rms = [
+            point.e1rm
+            for point in current_points
+            if point.e1rm is not None and point.date >= window_start
+        ]
+        prior_e1rms = [
+            point.e1rm
+            for point in current_points
+            if point.e1rm is not None and prior_window_start <= point.date <= prior_window_end
+        ]
+        if not current_e1rms or not prior_e1rms:
+            continue
+        current_best = max(current_e1rms)
+        prior_best = max(prior_e1rms)
+        if prior_best <= 0:
+            continue
+        delta = current_best - prior_best
+        delta_pct = (delta / prior_best) * 100
+        if delta <= 0:
+            continue
+        candidate = ExerciseMomentum(
+            exercise_name=exercise_name,
+            e1rm_delta_lbs=delta,
+            e1rm_delta_pct=delta_pct,
+            current_e1rm=current_best,
+        )
+        if best is None or candidate.e1rm_delta_pct > best.e1rm_delta_pct:
+            best = candidate
+    return best
 
 
 def _completed_logs_for_workout(session: Session, workout_id: int) -> list[LiftingSetLog]:

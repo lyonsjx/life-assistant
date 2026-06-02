@@ -3939,6 +3939,43 @@ class PRRecord(SQLModel):
     e1rm: float | None = None
 
 
+class ExerciseMomentum(SQLModel):
+    exercise_name: str
+    e1rm_delta_lbs: float
+    e1rm_delta_pct: float
+    current_e1rm: float
+
+
+class NextWorkoutPreview(SQLModel):
+    title: str
+    planned_date: Date
+    focus: str
+
+
+class HeadlineStats(SQLModel):
+    tonnage_this_week: float = 0
+    tonnage_last_week: float = 0
+    tonnage_delta_pct: float | None = None
+    pr_count_this_window: int = 0
+    pr_count_prior_window: int = 0
+    training_streak_weeks: int = 0
+    longest_streak_weeks: int = 0
+    most_improved_exercise: ExerciseMomentum | None = None
+    sessions_this_window: int = 0
+    total_tonnage_this_window: float = 0
+    days_since_last_workout: int = 0
+    next_planned_workout: NextWorkoutPreview | None = None
+
+
+class AllTimePR(SQLModel):
+    exercise_name: str
+    weight: float
+    reps: int
+    e1rm: float
+    achieved_on: Date
+    weeks_since: int
+
+
 class FitnessMetricSnapshotBase(SQLModel):
     week_start_date: Date = Field(index=True)
     total_running_distance: float = 0

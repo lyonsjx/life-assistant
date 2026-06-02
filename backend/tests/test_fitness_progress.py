@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 
-from app.fitness.progress import epley_e1rm, exercise_weekly_summary, is_pr, workout_summary
+from app.fitness.progress import all_time_prs, epley_e1rm, exercise_weekly_summary, headline_stats, is_pr, workout_summary
 from app.models import LiftingExerciseTemplate, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate
 from app.scheduling.time_utils import week_start_for
 
@@ -161,3 +161,54 @@ def test_workout_summary_compares_vs_one_week_ago() -> None:
         assert summary.total_tonnage == 550
         assert summary.tonnage_vs_last_week == 50
         assert round(summary.top_e1rm_vs_last_week["Bench Press"], 2) == 11.67
+
+
+def test_headline_stats_streak_counts_consecutive_weeks_with_sessions() -> None:
+    with session_factory() as session:
+        template = create_template(session)
+        current_week = week_start_for(date.today())
+        for offset in [0, 1, 2]:
+            workout = create_workout(session, template=template, planned_date=current_week - timedelta(days=7 * offset))
+            add_set(session, workout=workout, reps=5, weight=200 + offset, set_number=1)
+        older = create_workout(session, template=template, planned_date=current_week - timedelta(days=28))
+        add_set(session, workout=older, reps=5, weight=180, set_number=1)
+
+        stats = headline_stats(session, weeks=4)
+
+        assert stats.training_streak_weeks == 3
+        assert stats.longest_streak_weeks == 3
+        assert stats.sessions_this_window == 3
+        assert stats.tonnage_this_week == 1000
+
+
+def test_headline_stats_most_improved_picks_highest_e1rm_pct() -> None:
+    with session_factory() as session:
+        template = create_template(session)
+        current_week = week_start_for(date.today())
+        prior_week = current_week - timedelta(days=28)
+        prior = create_workout(session, template=template, planned_date=prior_week)
+        current = create_workout(session, template=template, planned_date=current_week)
+        add_set(session, workout=prior, exercise_name="Bench Press", reps=5, weight=200, set_number=1)
+        add_set(session, workout=current, exercise_name="Bench Press", reps=5, weight=220, set_number=1)
+        add_set(session, workout=prior, exercise_name="Deadlift", reps=5, weight=300, set_number=2)
+        add_set(session, workout=current, exercise_name="Deadlift", reps=5, weight=360, set_number=2)
+
+        stats = headline_stats(session, weeks=4)
+
+        assert stats.most_improved_exercise is not None
+        assert stats.most_improved_exercise.exercise_name == "Deadlift"
+        assert round(stats.most_improved_exercise.e1rm_delta_pct, 1) == 20.0
+
+
+def test_all_time_prs_returns_top_n_by_e1rm() -> None:
+    with session_factory() as session:
+        template = create_template(session)
+        workout = create_workout(session, template=template, planned_date=date.today())
+        add_set(session, workout=workout, exercise_name="Bench Press", reps=5, weight=225, set_number=1)
+        add_set(session, workout=workout, exercise_name="Deadlift", reps=3, weight=405, set_number=2)
+        add_set(session, workout=workout, exercise_name="Back Squat", reps=1, weight=315, set_number=3)
+
+        prs = all_time_prs(session, limit=2)
+
+        assert [record.exercise_name for record in prs] == ["Deadlift", "Back Squat"]
+        assert prs[0].e1rm > prs[1].e1rm

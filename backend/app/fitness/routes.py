@@ -24,7 +24,9 @@ from ..models import (
     FitnessSettings,
     FitnessSettingsRead,
     FitnessSettingsUpdate,
+    AllTimePR,
     ExerciseHistoryPoint,
+    HeadlineStats,
     LiftingExerciseTemplate,
     LiftingExerciseTemplateCreate,
     LiftingExerciseTemplateRead,
@@ -76,7 +78,7 @@ from .plan_import import (
     linked_time_block_for_lifting_workout,
     parse_workout_plan_xlsx,
 )
-from .progress import exercise_history, exercise_weekly_summary, list_tracked_exercises, recent_prs, total_weekly_tonnage, workout_summary
+from .progress import all_time_prs, exercise_history, exercise_weekly_summary, headline_stats, list_tracked_exercises, recent_prs, total_weekly_tonnage, workout_summary
 from .scheduling_hooks import (
     create_lifting_schedule_request,
     create_next_week_fitness_requests,
@@ -1204,6 +1206,22 @@ def lifting_weekly_tonnage(
     session: Session = Depends(get_session),
 ) -> list[WeeklyExerciseSummary]:
     return total_weekly_tonnage(session, weeks=weeks)
+
+
+@router.get("/lifting/progress/headline", response_model=HeadlineStats)
+def lifting_progress_headline(
+    weeks: int = Query(default=4, ge=1, le=52),
+    session: Session = Depends(get_session),
+) -> HeadlineStats:
+    return headline_stats(session, weeks=weeks)
+
+
+@router.get("/lifting/progress/all-time-prs", response_model=list[AllTimePR])
+def lifting_all_time_prs(
+    limit: int = Query(default=10, ge=1, le=50),
+    session: Session = Depends(get_session),
+) -> list[AllTimePR]:
+    return all_time_prs(session, limit=limit)
 
 
 @router.get("/lifting/workouts/{workout_id}/summary", response_model=WorkoutSummary)
