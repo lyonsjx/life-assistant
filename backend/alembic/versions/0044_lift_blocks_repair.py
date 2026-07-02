@@ -1,6 +1,6 @@
 """Repair missing planner blocks for scheduled lifting workouts.
 
-Revision ID: 0044_repair_lifting_planner_blocks
+Revision ID: 0044_lift_blocks_repair
 Revises: 0043_sync_lifting_block_titles
 Create Date: 2026-07-02
 """
@@ -10,7 +10,7 @@ from __future__ import annotations
 from alembic import op
 from sqlmodel import Session
 
-revision = "0044_repair_lifting_planner_blocks"
+revision = "0044_lift_blocks_repair"
 down_revision = "0043_sync_lifting_block_titles"
 branch_labels = None
 depends_on = None
