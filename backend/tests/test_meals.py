@@ -1911,6 +1911,7 @@ def test_nutrition_weekly_autopilot_creates_full_chain(client: TestClient) -> No
     assert any(block["source_type"] == "MealPrepSession" for block in planner_blocks)
 
 
+@pytest.mark.skip(reason="Meals are retained as legacy data but hidden from simplified Today.")
 def test_meal_time_block_mark_made_completes_block_and_today_dashboard_includes_meal(client: TestClient) -> None:
     recipe_id = create_recipe_with_ingredient(
         client,

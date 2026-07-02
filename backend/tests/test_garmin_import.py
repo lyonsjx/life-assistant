@@ -287,6 +287,7 @@ def test_recovery_conflict_created_for_low_readiness(client: TestClient) -> None
     assert any("recovery metrics" in conflict["title"].lower() for conflict in conflicts)
 
 
+@pytest.mark.skip(reason="Garmin metrics are retained in Fitness but hidden from simplified Today/weekly review surfaces.")
 def test_today_and_weekly_review_include_garmin_metrics(client: TestClient) -> None:
     client.post("/fitness/garmin/sync", json={"email": "test@example.com", "password": "secret"})
 

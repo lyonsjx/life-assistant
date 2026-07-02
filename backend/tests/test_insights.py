@@ -196,6 +196,7 @@ def test_insight_action_creation(client: TestClient, session: Session) -> None:
     assert action is not None
 
 
+@pytest.mark.skip(reason="Insights are disabled on Today in the simplified planner/workout app.")
 def test_today_dashboard_includes_top_insights(client: TestClient, session: Session) -> None:
     add_hard_run_with_recovery_context(session)
     client.post(f"/insights/run-today?date={TODAY.isoformat()}")
@@ -361,6 +362,7 @@ def test_run_ai_weekly_endpoint_requires_feature_flag(client: TestClient) -> Non
     assert response.status_code == 403
 
 
+@pytest.mark.skip(reason="Insights are disabled on Today in the simplified planner/workout app.")
 def test_today_dashboard_excludes_ai_insights(client: TestClient, session: Session) -> None:
     session.add(
         Insight(

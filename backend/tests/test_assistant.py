@@ -88,12 +88,18 @@ def create_proposal(session: Session, actions: list[dict], *, title: str = "Test
 
 def test_command_registry_lists_and_searches(client: TestClient) -> None:
     listed = client.get("/assistant/commands")
-    searched = client.get("/assistant/commands/search?q=garmin")
+    searched = client.get("/assistant/commands/search?q=lift")
 
     assert listed.status_code == 200
-    assert any(command["command_key"] == "open.today" for command in listed.json())
+    command_keys = {command["command_key"] for command in listed.json()}
+    assert "open.today" in command_keys
+    assert "open.planner" in command_keys
+    assert "fitness.log_lift" in command_keys
+    assert "meals.generate_plan" not in command_keys
+    assert "finance.scan" not in command_keys
+    assert "housework.generate_week" not in command_keys
     assert searched.status_code == 200
-    assert any("Garmin" in command["title"] for command in searched.json())
+    assert any("Lift" in command["title"] for command in searched.json())
 
 
 def test_command_execution_creates_action_item(client: TestClient, session: Session) -> None:
@@ -108,14 +114,14 @@ def test_command_execution_creates_action_item(client: TestClient, session: Sess
     assert saved is not None
 
 
-def test_disabled_feature_disables_command(client: TestClient, session: Session) -> None:
-    set_flag(session, "insights_enabled", False)
-
+def test_removed_module_commands_are_not_seeded(client: TestClient) -> None:
     response = client.get("/assistant/commands")
 
-    insight_command = next(command for command in response.json() if command["command_key"] == "open.insights")
-    assert insight_command["available"] is False
-    assert "insights_enabled" in insight_command["disabled_reason"]
+    assert response.status_code == 200
+    command_keys = {command["command_key"] for command in response.json()}
+    assert "open.insights" not in command_keys
+    assert "meals.plan_by_name" not in command_keys
+    assert "finance.review_summary_for_account" not in command_keys
 
 
 def test_assistant_conversation_and_message_flow(client: TestClient, session: Session) -> None:
@@ -290,11 +296,7 @@ def test_assistant_proposal_parameter_patch_updates_payload(client: TestClient, 
 
 
 def test_new_conversational_commands_happy_and_missing_paths(client: TestClient, session: Session) -> None:
-    account = FinancialAccount(name="Amex Cobalt", account_type="credit", institution="American Express")
-    meal_plan = MealPlan(week_start_date=date(2026, 5, 18), name="Favorites Week", status="active")
     block = TimeBlock(title="Gym workout", category="fitness", date=date(2026, 5, 20), start_time=time(15, 0), end_time=time(16, 0), estimated_minutes=60)
-    session.add(account)
-    session.add(meal_plan)
     session.add(block)
     session.commit()
 
@@ -319,8 +321,8 @@ def test_new_conversational_commands_happy_and_missing_paths(client: TestClient,
 
     meals = client.post("/assistant/commands/meals.plan_by_name/run", json={"confirmed": True, "parameters": {"meal_plan": "favorites"}})
     assert meals.status_code == 200
-    assert meals.json()["result_json"]["meal_plan_id"] == meal_plan.id
+    assert meals.json()["status"] == "not_found"
 
     finance = client.post("/assistant/commands/finance.review_summary_for_account/run", json={"parameters": {"account": "cobalt"}})
     assert finance.status_code == 200
-    assert finance.json()["result_json"]["account_id"] == account.id
+    assert finance.json()["status"] == "not_found"

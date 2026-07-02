@@ -87,6 +87,10 @@ def sync_feature_flags_for_module(session: Session, module_key: str, enabled: bo
 def update_module(session: Session, module: ModuleSetting, update: ModuleSettingUpdate) -> ModuleSetting:
     before = module.model_dump()
     data = update.model_dump(exclude_unset=True)
+    if module.module_key in LEGACY_DISABLED_MODULES:
+        data["enabled"] = False
+        data["setup_status"] = "disabled"
+        data["setup_notes"] = next((notes for key, _enabled, _status, notes in DEFAULT_MODULES if key == module.module_key), module.setup_notes)
     for key, value in data.items():
         setattr(module, key, value)
     if "enabled" in data:

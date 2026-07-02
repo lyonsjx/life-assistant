@@ -111,7 +111,11 @@ def test_today_dashboard_returns_time_blocks_and_review_items(client: TestClient
     assert payload["open_review_items"][0]["title"] == "Finance transaction needs review"
     assert payload["daily_autopilot"]["needs_user_action"]
     assert "quiet_system_items" in payload["daily_autopilot"]
-    assert payload["daily_briefing"]["schedule_sentence"] == "Today you have 1 block; first up is 'Morning planning' at 10 AM."
+    assert payload["daily_briefing"] is None
+    assert payload["meals_today"] == []
+    assert payload["finance_reminders"] == []
+    assert payload["housework_today"] == []
+    assert payload["habit_streaks"] == []
 
 
 def test_daily_briefing_schedule_sentence_in_isolation(session: Session) -> None:

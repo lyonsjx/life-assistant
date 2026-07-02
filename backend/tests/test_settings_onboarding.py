@@ -72,17 +72,18 @@ def test_setup_checks_detect_missing_backup_and_create_review_item(client: TestC
     assert review is not None
 
 
-def test_module_disable_hides_setup_requirement_and_enable_restores_checks(client: TestClient) -> None:
+def test_legacy_module_stays_disabled_even_if_enable_requested(client: TestClient) -> None:
     disabled = client.patch("/settings/modules/finance", json={"enabled": False})
     first_checks = client.post("/settings/setup-checks/run").json()
-    enabled = client.patch("/settings/modules/finance", json={"enabled": True})
+    enable_attempt = client.patch("/settings/modules/finance", json={"enabled": True})
     second_checks = client.post("/settings/setup-checks/run").json()
 
     assert disabled.status_code == 200
     assert disabled.json()["enabled"] is False
     assert not any(item["module_key"] == "finance" for item in first_checks["missing_items"] + first_checks["recommended_actions"])
-    assert enabled.json()["enabled"] is True
-    assert any(module["module_key"] == "finance" and module["enabled"] for module in second_checks["modules"])
+    assert enable_attempt.status_code == 200
+    assert enable_attempt.json()["enabled"] is False
+    assert not any(module["module_key"] == "finance" and module["enabled"] for module in second_checks["modules"])
 
 
 def test_schedule_anchor_creation_and_seed_defaults(client: TestClient, session: Session) -> None:
