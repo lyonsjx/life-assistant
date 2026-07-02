@@ -10,11 +10,13 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
 from app.fitness.plan_import import ImportSummary, ParsedWorkoutTemplate, cleanup_duplicate_workouts, schedule_upcoming_workouts, strip_day_prefix
+from app.fitness.scheduling_hooks import create_lifting_schedule_request, repair_lifting_planner_blocks
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
 from app.meals.seed import seed_default_meals_data
 from app.housework.seed import seed_default_housework_data
 from app.fitness.seed import seed_default_fitness_data
-from app.models import LiftingWorkout, LiftingWorkoutTemplate, TimeBlock
+from app.models import LiftingWorkout, LiftingWorkoutTemplate, ScheduleRequest, TimeBlock
+from app.scheduling.planner_engine import process_pending_requests
 from app.scheduling.seed import seed_default_scheduling_data
 from app.scheduling.time_utils import week_start_for
 
@@ -209,3 +211,51 @@ def test_schedule_upcoming_workouts_dedups_by_focus_not_template_id() -> None:
             counts_by_week[week_start_for(workout.planned_date)] = counts_by_week.get(week_start_for(workout.planned_date), 0) + 1
         assert summary.upcoming_workouts_scheduled == 4
         assert set(counts_by_week.values()) == {1}
+
+
+def test_repair_lifting_planner_blocks_requeues_stale_scheduled_request() -> None:
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        seed_default_schedule_data(session)
+        seed_default_scheduling_data(session)
+        target_date = week_start_for(date.today()) + timedelta(days=3)
+        template = LiftingWorkoutTemplate(name="Lower B", focus="lower_b", active=True)
+        session.add(template)
+        session.commit()
+        session.refresh(template)
+        workout = LiftingWorkout(
+            workout_template_id=template.id,
+            title=template.name,
+            planned_date=target_date,
+            planned_duration_minutes=60,
+            focus=template.focus,
+            status="planned",
+        )
+        session.add(workout)
+        session.commit()
+        session.refresh(workout)
+        request = create_lifting_schedule_request(session, workout)
+        process_pending_requests(session, start_date=target_date, end_date=target_date)
+        session.refresh(workout)
+        session.refresh(request)
+        stale_block = session.get(TimeBlock, request.generated_time_block_id)
+        assert stale_block is not None
+        stale_block.status = "cancelled"
+        session.add(stale_block)
+        session.commit()
+
+        repaired = repair_lifting_planner_blocks(session, start=target_date, end=target_date)
+
+        session.refresh(workout)
+        request = session.get(ScheduleRequest, workout.schedule_request_id)
+        assert repaired == 1
+        assert request is not None
+        assert request.status == "scheduled"
+        assert request.generated_time_block_id is not None
+        assert request.generated_time_block_id != stale_block.id
+        repaired_block = session.get(TimeBlock, request.generated_time_block_id)
+        assert repaired_block is not None
+        assert repaired_block.status == "scheduled"
+        assert repaired_block.source_type == "LiftingWorkout"
+        assert repaired_block.source_id == workout.id

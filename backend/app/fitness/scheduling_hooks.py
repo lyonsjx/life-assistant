@@ -8,6 +8,9 @@ from ..models import LiftingWorkout, RunningWorkout, ScheduleRequest, ScheduleRe
 from ..scheduling.schedule_requests import create_schedule_request
 
 
+INACTIVE_BLOCK_STATUSES = {"cancelled", "skipped", "archived"}
+
+
 def _existing_request(session: Session, *, source_object_type: str, source_object_id: int | None) -> ScheduleRequest | None:
     if source_object_id is None:
         return None
@@ -19,6 +22,35 @@ def _existing_request(session: Session, *, source_object_type: str, source_objec
             ScheduleRequest.status.in_(["pending", "scheduled"]),
         )
     ).first()
+
+
+def _active_generated_block(session: Session, request: ScheduleRequest) -> TimeBlock | None:
+    if request.generated_time_block_id is not None:
+        block = session.get(TimeBlock, request.generated_time_block_id)
+        if block is not None and block.status not in INACTIVE_BLOCK_STATUSES:
+            return block
+    if request.id is None:
+        return None
+    return session.exec(
+        select(TimeBlock)
+        .where(
+            TimeBlock.source_schedule_request_id == request.id,
+            TimeBlock.status.notin_(list(INACTIVE_BLOCK_STATUSES)),
+        )
+        .order_by(TimeBlock.created_at.desc())
+    ).first()
+
+
+def _reset_stale_scheduled_request(session: Session, request: ScheduleRequest) -> bool:
+    if request.status != "scheduled":
+        return False
+    if _active_generated_block(session, request) is not None:
+        return False
+    request.status = "pending"
+    request.generated_time_block_id = None
+    request.updated_at = utc_now()
+    session.add(request)
+    return True
 
 
 def estimated_run_minutes(workout: RunningWorkout) -> int:
@@ -34,18 +66,18 @@ def create_running_schedule_request(session: Session, workout: RunningWorkout, *
         raise ValueError("Running workout must be saved before scheduling.")
     existing = _existing_request(session, source_object_type="RunningWorkout", source_object_id=workout.id)
     if existing is not None:
-        if existing.status == "scheduled" and existing.generated_time_block_id is not None:
-            block = session.get(TimeBlock, existing.generated_time_block_id)
-            if block is not None and block.status not in {"cancelled", "skipped"}:
-                workout.schedule_request_id = existing.id
-                workout.planner_time_block_id = block.id
-                workout.status = "scheduled"
-                workout.updated_at = utc_now()
-                session.add(workout)
-                session.commit()
-                return existing
-        if existing.status == "scheduled" and existing.generated_time_block_id is None:
+        block = _active_generated_block(session, existing)
+        if block is not None:
+            workout.schedule_request_id = existing.id
+            workout.planner_time_block_id = block.id
+            workout.status = "scheduled"
+            workout.updated_at = utc_now()
+            session.add(workout)
+            session.commit()
+            return existing
+        if existing.status == "scheduled":
             existing.status = "pending"
+            existing.generated_time_block_id = None
             existing.updated_at = utc_now()
             session.add(existing)
         workout.schedule_request_id = existing.id
@@ -86,18 +118,18 @@ def create_lifting_schedule_request(session: Session, workout: LiftingWorkout, *
         raise ValueError("Lifting workout must be saved before scheduling.")
     existing = _existing_request(session, source_object_type="LiftingWorkout", source_object_id=workout.id)
     if existing is not None:
-        if existing.status == "scheduled" and existing.generated_time_block_id is not None:
-            block = session.get(TimeBlock, existing.generated_time_block_id)
-            if block is not None and block.status not in {"cancelled", "skipped"}:
-                workout.schedule_request_id = existing.id
-                workout.planner_time_block_id = block.id
-                workout.status = "scheduled"
-                workout.updated_at = utc_now()
-                session.add(workout)
-                session.commit()
-                return existing
-        if existing.status == "scheduled" and existing.generated_time_block_id is None:
+        block = _active_generated_block(session, existing)
+        if block is not None:
+            workout.schedule_request_id = existing.id
+            workout.planner_time_block_id = block.id
+            workout.status = "scheduled"
+            workout.updated_at = utc_now()
+            session.add(workout)
+            session.commit()
+            return existing
+        if existing.status == "scheduled":
             existing.status = "pending"
+            existing.generated_time_block_id = None
             existing.updated_at = utc_now()
             session.add(existing)
         workout.schedule_request_id = existing.id
@@ -180,12 +212,22 @@ def create_next_week_fitness_requests(session: Session, *, week_start: date) -> 
     def has_active_lifting_request_or_block(workout: LiftingWorkout) -> bool:
         if workout.planner_time_block_id is not None:
             block = session.get(TimeBlock, workout.planner_time_block_id)
-            if block is not None and block.status not in {"cancelled", "skipped", "archived"}:
+            if block is not None and block.status not in INACTIVE_BLOCK_STATUSES:
                 return True
         if workout.schedule_request_id is not None:
             request = session.get(ScheduleRequest, workout.schedule_request_id)
-            if request is not None and request.status in {"pending", "scheduled"}:
-                return True
+            if request is not None:
+                if _reset_stale_scheduled_request(session, request):
+                    workout.planner_time_block_id = None
+                    workout.status = "scheduled"
+                    workout.updated_at = utc_now()
+                    session.add(workout)
+                    session.flush()
+                    return True
+                if request.status == "pending":
+                    return True
+                if request.status == "scheduled" and _active_generated_block(session, request) is not None:
+                    return True
         return False
 
     handled_lifting_focuses = {
@@ -203,3 +245,34 @@ def create_next_week_fitness_requests(session: Session, *, week_start: date) -> 
             handled_lifting_focuses.add(workout.focus)
         created += 1
     return created
+
+
+def repair_lifting_planner_blocks(session: Session, *, start: date | None = None, end: date | None = None) -> int:
+    from ..scheduling.planner_engine import process_pending_requests
+
+    start_date = start or date.today()
+    end_date = end or (start_date + timedelta(days=27))
+    repaired = 0
+    workouts = list(
+        session.exec(
+            select(LiftingWorkout).where(
+                LiftingWorkout.planned_date >= start_date,
+                LiftingWorkout.planned_date <= end_date,
+                LiftingWorkout.status.in_(["planned", "scheduled"]),
+            )
+        ).all()
+    )
+    for workout in workouts:
+        request = session.get(ScheduleRequest, workout.schedule_request_id) if workout.schedule_request_id is not None else None
+        block = None
+        if workout.planner_time_block_id is not None:
+            block = session.get(TimeBlock, workout.planner_time_block_id)
+        if block is None and request is not None:
+            block = _active_generated_block(session, request)
+        if block is not None and block.status not in INACTIVE_BLOCK_STATUSES:
+            continue
+        create_lifting_schedule_request(session, workout)
+        repaired += 1
+    if repaired:
+        process_pending_requests(session, start_date=start_date, end_date=end_date)
+    return repaired
