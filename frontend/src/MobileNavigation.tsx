@@ -24,6 +24,7 @@ const primaryTabs = [
 
 export default function MobileNavigation({ activeView, isMoreOpen, enabledModules, reviewCount, reminderCount, onNavigate, onMoreOpen, onMoreClose, onCommandOpen }: Props) {
   const moreGroups = routesByGroup((route) => Boolean(route.showInMobileMore) && isModuleRouteEnabled(route, enabledModules));
+  const hasMoreRoutes = moreGroups.some((group) => group.routes.length > 0);
 
   return (
     <>
@@ -37,7 +38,7 @@ export default function MobileNavigation({ activeView, isMoreOpen, enabledModule
       </button>
 
       <nav className="mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 border-t border-stone-200 bg-white/95 px-2 pb-[env(safe-area-inset-bottom)] pt-2 shadow-[0_-8px_20px_rgba(15,23,42,0.08)] backdrop-blur md:hidden" aria-label="Mobile navigation">
-        <div className="grid grid-cols-5 gap-1">
+        <div className={`grid gap-1 ${hasMoreRoutes ? "grid-cols-5" : "grid-cols-4"}`}>
           {primaryTabs.map((tab) => {
             const Icon = tab.icon;
             const active = activeView === tab.view;
@@ -54,18 +55,20 @@ export default function MobileNavigation({ activeView, isMoreOpen, enabledModule
               </button>
             );
           })}
-          <button
-            type="button"
-            className={`flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-md text-xs font-semibold ${isMoreOpen ? "bg-cyan-50 text-cyan-900" : "text-stone-600"}`}
-            onClick={isMoreOpen ? onMoreClose : onMoreOpen}
-          >
-            <Menu className="h-5 w-5" aria-hidden="true" />
-            <span>More</span>
-          </button>
+          {hasMoreRoutes ? (
+            <button
+              type="button"
+              className={`flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-md text-xs font-semibold ${isMoreOpen ? "bg-cyan-50 text-cyan-900" : "text-stone-600"}`}
+              onClick={isMoreOpen ? onMoreClose : onMoreOpen}
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+              <span>More</span>
+            </button>
+          ) : null}
         </div>
       </nav>
 
-      {isMoreOpen ? (
+      {isMoreOpen && hasMoreRoutes ? (
         <div className="mobile-more-overlay fixed inset-0 z-50 bg-slate-950/40 md:hidden" role="dialog" aria-modal="true">
           <div className="mobile-more-sheet absolute bottom-0 left-0 right-0 max-h-[80vh] overflow-y-auto rounded-t-2xl bg-white p-4 pb-8 shadow-xl">
             <div className="mb-4 flex items-center justify-between">

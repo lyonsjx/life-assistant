@@ -52,12 +52,12 @@ export const NAV_GROUPS: Array<{ key: NavGroupKey; label: string }> = [
 export const ROUTES: RouteMeta[] = [
   { key: "today", path: "/today", label: "Today", view: "today", module: "core", icon: ListTodo, group: "home", breadcrumbLabel: "Today", showInDesktopNav: true, showInCommandPalette: true, aliases: ["/"] },
   { key: "planner", path: "/planner", label: "Planner", view: "planner", module: "planner", icon: CalendarDays, group: "home", breadcrumbLabel: "Planner", showInDesktopNav: true, showInCommandPalette: true },
-  { key: "fitness", path: "/fitness", label: "Fitness", view: "fitness", module: "fitness", moduleKey: "fitness", icon: Dumbbell, group: "life", breadcrumbLabel: "Fitness", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true },
+  { key: "fitness", path: "/fitness", label: "Fitness", view: "fitness", module: "fitness", moduleKey: "fitness", icon: Dumbbell, group: "life", breadcrumbLabel: "Fitness", showInDesktopNav: true, showInCommandPalette: true },
   { key: "workout-logger", path: "/fitness/workouts/:workoutId/log", label: "Workout Logger", view: "workout_logger", module: "fitness", moduleKey: "fitness", icon: Dumbbell, group: "life", breadcrumbLabel: "Workout Logger" },
 
   { key: "command-palette", path: "/command", label: "Command Palette", view: "today", module: "core", icon: Command, group: "intelligence", breadcrumbLabel: "Command Palette" },
 
-  { key: "settings", path: "/settings", label: "Settings", view: "settings", module: "settings", icon: Settings, group: "system", breadcrumbLabel: "Settings", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true },
+  { key: "settings", path: "/settings", label: "Settings", view: "settings", module: "settings", icon: Settings, group: "system", breadcrumbLabel: "Settings", showInDesktopNav: true, showInCommandPalette: true },
   { key: "security-settings", path: "/security/settings", label: "Security Settings", view: "settings", module: "settings", icon: ShieldCheck, group: "system", breadcrumbLabel: "Security Settings", showInCommandPalette: true, settingsView: "security", aliases: ["/settings/security"] },
 ];
 
