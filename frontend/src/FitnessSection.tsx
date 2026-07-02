@@ -43,7 +43,6 @@ import {
   requestLiftingWorkoutSchedule,
   requestRunningWorkoutSchedule,
   runFitnessPlacementSmoke,
-  seedLiftingTemplates,
   skipLiftingWorkout,
   skipRunningWorkout,
   syncGarminAll,
@@ -913,7 +912,6 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
         <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-lg font-semibold">Workout Templates</h2>
-            <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => void runAction(seedLiftingTemplates, "Default lifting templates are ready.")}>Seed Defaults</button>
           </div>
           <div className="grid gap-3 md:grid-cols-2">
             {templates.map((template) => (

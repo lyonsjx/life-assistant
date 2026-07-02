@@ -10,6 +10,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
 from app.fitness.plan_import import extract_weekday, import_parsed_plan, parse_workout_plan_xlsx, preview_import_summary
+from app.fitness.seed import DEFAULT_TEMPLATE_NAMES, seed_default_fitness_data
 from app.main import app, seed_default_schedule_data
 from app.models import LiftingExerciseTemplate, LiftingPlanPrescription, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate
 
@@ -74,6 +75,41 @@ def test_import_is_idempotent_for_templates_exercises_workouts_and_sets() -> Non
         assert len(session.exec(select(LiftingPlanPrescription)).all()) == 2
         assert len(session.exec(select(LiftingWorkout)).all()) == 73
         assert len(session.exec(select(LiftingSetLog)).all()) == 954
+
+
+def test_import_archives_generic_seed_templates_and_preserves_prescriptions() -> None:
+    parsed = parse_workout_plan_xlsx(REFERENCE_XLSX)
+    with session_for_import() as session:
+        seed_default_fitness_data(session)
+        seed_templates = session.exec(select(LiftingWorkoutTemplate).where(LiftingWorkoutTemplate.name.in_(list(DEFAULT_TEMPLATE_NAMES)))).all()
+        assert len(seed_templates) == 4
+
+        summary = import_parsed_plan(session, parsed)
+
+        assert summary.seed_templates_archived == 4
+        active_templates = session.exec(select(LiftingWorkoutTemplate).where(LiftingWorkoutTemplate.active == True)).all()  # noqa: E712
+        assert {template.name for template in active_templates} == {template.name for template in parsed.templates}
+        assert not ({template.name for template in active_templates} & DEFAULT_TEMPLATE_NAMES)
+        lower_a = next(template for template in active_templates if template.name == "Lower A (Squat)")
+        lower_b = next(template for template in active_templates if template.name == "Lower B (Deadlift)")
+        lower_a_exercises = session.exec(
+            select(LiftingExerciseTemplate)
+            .where(LiftingExerciseTemplate.workout_template_id == lower_a.id)
+            .order_by(LiftingExerciseTemplate.sequence_order)
+        ).all()
+        lower_b_exercises = session.exec(
+            select(LiftingExerciseTemplate)
+            .where(LiftingExerciseTemplate.workout_template_id == lower_b.id)
+            .order_by(LiftingExerciseTemplate.sequence_order)
+        ).all()
+
+        assert [(exercise.exercise_name, exercise.default_sets, exercise.default_reps) for exercise in lower_a_exercises[:3]] == [
+            ("Back Squat", 3, 3),
+            ("RDL", 3, 8),
+            ("Reverse Lunge", 2, 10),
+        ]
+        assert (lower_b_exercises[0].exercise_name, lower_b_exercises[0].default_sets, lower_b_exercises[0].default_reps) == ("Deadlift", 3, 4)
+        assert {exercise.exercise_name for exercise in lower_a_exercises + lower_b_exercises}.isdisjoint({"Core", "Carry", "Arms/accessory"})
 
 
 def test_lower_a_template_has_expected_exercise_count() -> None:

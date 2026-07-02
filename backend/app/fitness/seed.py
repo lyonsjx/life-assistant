@@ -13,6 +13,7 @@ DEFAULT_TEMPLATES = {
     "Lower B / Deadlift": ("lower", ["Deadlift", "Front Squat or Leg Press", "Hamstring Curl", "Carry", "Core"]),
     "Upper B": ("upper", ["Incline Press", "Row variation", "Lateral Raise", "Pulldown or Pull-up", "Arms/accessory"]),
 }
+DEFAULT_TEMPLATE_NAMES = set(DEFAULT_TEMPLATES)
 
 
 def default_rest_seconds_for_seed_exercise(name: str, category: str) -> int:
@@ -28,6 +29,10 @@ def default_rest_seconds_for_seed_exercise(name: str, category: str) -> int:
 def seed_default_fitness_data(session: Session) -> None:
     if session.exec(select(FitnessSettings)).first() is None:
         session.add(FitnessSettings())
+
+    if session.exec(select(LiftingWorkoutTemplate)).first() is not None:
+        session.commit()
+        return
 
     for template_name, (focus, exercises) in DEFAULT_TEMPLATES.items():
         template = session.exec(select(LiftingWorkoutTemplate).where(LiftingWorkoutTemplate.name == template_name)).first()

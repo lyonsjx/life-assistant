@@ -15,6 +15,7 @@ from ..models import LiftingExerciseTemplate, LiftingPlanPrescription, LiftingSe
 from ..scheduling.planner_engine import process_pending_requests
 from ..scheduling.time_utils import week_start_for
 from .scheduling_hooks import create_lifting_schedule_request
+from .seed import DEFAULT_TEMPLATE_NAMES
 
 
 HEADER_ALIASES = {
@@ -47,6 +48,7 @@ DAY_PREFIX_PATTERN = re.compile(
     re.IGNORECASE,
 )
 CANCELLED_DUPLICATE_NOTE = "cancellation_reason=dedup_cleanup_2026_05"
+CANCELLED_SEED_TEMPLATE_NOTE = "cancellation_reason=generic_seed_replaced_by_imported_plan"
 
 
 class ParsedExerciseTemplate(BaseModel):
@@ -113,6 +115,7 @@ class ImportSummary(BaseModel):
     prescriptions_updated: int = 0
     prescriptions_resolved: int = 0
     prescriptions_unresolved: int = 0
+    seed_templates_archived: int = 0
     warnings: list[str] = Field(default_factory=list)
 
 
@@ -262,6 +265,7 @@ def import_parsed_plan(session: Session, parsed: ParsedWorkoutPlan, *, mode: Lit
                     session.commit()
                     summary.exercises_updated += 1
 
+    summary.seed_templates_archived += archive_seed_default_templates(session)
     import_historical_sets(session, parsed.historical_sets, day_map, summary)
     import_prescriptions(session, parsed.prescriptions, summary, template_map)
     schedule_upcoming_workouts(session, parsed.templates, template_map, summary)
@@ -889,10 +893,46 @@ def cancel_lifting_workout_triplet(session: Session, workout: LiftingWorkout, *,
         session.add(block)
 
 
+def archive_seed_default_templates(session: Session) -> int:
+    imported_template = session.exec(
+        select(LiftingWorkoutTemplate).where(
+            LiftingWorkoutTemplate.active == True,  # noqa: E712
+            LiftingWorkoutTemplate.name.notin_(list(DEFAULT_TEMPLATE_NAMES)),
+        )
+    ).first()
+    if imported_template is None:
+        return 0
+
+    archived = 0
+    for template in session.exec(
+        select(LiftingWorkoutTemplate).where(
+            LiftingWorkoutTemplate.active == True,  # noqa: E712
+            LiftingWorkoutTemplate.name.in_(list(DEFAULT_TEMPLATE_NAMES)),
+        )
+    ).all():
+        template.active = False
+        template.updated_at = utc_now()
+        session.add(template)
+        archived += 1
+        if template.id is None:
+            continue
+        for workout in session.exec(
+            select(LiftingWorkout).where(
+                LiftingWorkout.workout_template_id == template.id,
+                LiftingWorkout.status.in_(["planned", "scheduled"]),
+            )
+        ).all():
+            cancel_lifting_workout_triplet(session, workout, reason=CANCELLED_SEED_TEMPLATE_NOTE)
+    if archived:
+        session.commit()
+    return archived
+
+
 def cleanup_duplicate_workouts(session: Session) -> dict[str, int]:
     templates_cleaned = 0
     workouts_cleaned = 0
     blocks_cleaned = 0
+    seed_templates_archived = archive_seed_default_templates(session)
     workouts_cancelled = 0
     template_by_id: dict[int, LiftingWorkoutTemplate] = {}
     for template in session.exec(select(LiftingWorkoutTemplate)).all():
@@ -961,5 +1001,6 @@ def cleanup_duplicate_workouts(session: Session) -> dict[str, int]:
         "templates_cleaned": templates_cleaned,
         "workouts_cleaned": workouts_cleaned,
         "blocks_cleaned": blocks_cleaned,
+        "seed_templates_archived": seed_templates_archived,
         "workouts_cancelled": workouts_cancelled,
     }
