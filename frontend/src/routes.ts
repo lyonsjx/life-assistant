@@ -1,23 +1,4 @@
-import {
-  Bell,
-  Bot,
-  CalendarCheck,
-  CalendarDays,
-  Command,
-  DollarSign,
-  Dumbbell,
-  FileText,
-  Home,
-  Inbox,
-  Lightbulb,
-  ListTodo,
-  Search,
-  Settings,
-  ShieldCheck,
-  ShoppingBasket,
-  Utensils,
-  type LucideIcon,
-} from "lucide-react";
+import { CalendarDays, Command, Dumbbell, ListTodo, Settings, ShieldCheck, type LucideIcon } from "lucide-react";
 
 export type AppView =
   | "today"
@@ -63,38 +44,21 @@ export type RouteMeta = {
 
 export const NAV_GROUPS: Array<{ key: NavGroupKey; label: string }> = [
   { key: "home", label: "Home" },
-  { key: "life", label: "Life" },
-  { key: "intelligence", label: "Intelligence" },
+  { key: "life", label: "Training" },
+  { key: "intelligence", label: "Tools" },
   { key: "system", label: "System" },
 ];
 
 export const ROUTES: RouteMeta[] = [
   { key: "today", path: "/today", label: "Today", view: "today", module: "core", icon: ListTodo, group: "home", breadcrumbLabel: "Today", showInDesktopNav: true, showInCommandPalette: true, aliases: ["/"] },
   { key: "planner", path: "/planner", label: "Planner", view: "planner", module: "planner", icon: CalendarDays, group: "home", breadcrumbLabel: "Planner", showInDesktopNav: true, showInCommandPalette: true },
-  { key: "weekly-review", path: "/weekly-review", label: "Weekly Review", view: "review", module: "review", icon: FileText, group: "home", breadcrumbLabel: "Weekly Review", showInDesktopNav: true, showInCommandPalette: true, aliases: ["/review"] },
-  { key: "review-queue", path: "/review/queue", label: "Review Queue", view: "review", module: "review", icon: ShieldCheck, group: "home", breadcrumbLabel: "Review Queue", showInCommandPalette: true, aliases: ["/core/review"] },
-  { key: "inbox", path: "/inbox", label: "Inbox", view: "inbox", module: "core", icon: Inbox, group: "home", breadcrumbLabel: "Inbox", showInDesktopNav: true, showInCommandPalette: true },
-  { key: "habits", path: "/habits", label: "Habits", view: "habits", module: "core", icon: ShieldCheck, group: "home", breadcrumbLabel: "Habits", showInDesktopNav: true, showInCommandPalette: true },
-
-  { key: "meals", path: "/meals", label: "Meals", view: "meals", module: "meals", moduleKey: "meals", icon: Utensils, group: "life", breadcrumbLabel: "Meals", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true },
-  { key: "grocery-list", path: "/meals/grocery", label: "Grocery List", view: "meals", module: "meals", moduleKey: "meals", icon: ShoppingBasket, group: "life", breadcrumbLabel: "Grocery List", showInMobileMore: true, showInCommandPalette: true, mealsView: "grocery" },
-  { key: "housework", path: "/housework", label: "Housework", view: "housework", module: "housework", moduleKey: "housework", icon: Home, group: "life", breadcrumbLabel: "Housework", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true },
   { key: "fitness", path: "/fitness", label: "Fitness", view: "fitness", module: "fitness", moduleKey: "fitness", icon: Dumbbell, group: "life", breadcrumbLabel: "Fitness", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true },
   { key: "workout-logger", path: "/fitness/workouts/:workoutId/log", label: "Workout Logger", view: "workout_logger", module: "fitness", moduleKey: "fitness", icon: Dumbbell, group: "life", breadcrumbLabel: "Workout Logger" },
-  { key: "garmin", path: "/garmin", label: "Garmin", view: "fitness", module: "fitness", moduleKey: "fitness", icon: Dumbbell, group: "life", breadcrumbLabel: "Garmin", showInMobileMore: true, showInCommandPalette: true },
-  { key: "finance", path: "/finance", label: "Finance", view: "finances", module: "finance", moduleKey: "finance", icon: DollarSign, group: "life", breadcrumbLabel: "Finance", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true, aliases: ["/finances"] },
 
-  { key: "insights", path: "/insights", label: "Insights", view: "insights", module: "insights", moduleKey: "insights", icon: Lightbulb, group: "intelligence", breadcrumbLabel: "Insights", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true },
-  { key: "assistant", path: "/assistant", label: "Assistant", view: "assistant", module: "assistant", moduleKey: "assistant", icon: Bot, group: "intelligence", breadcrumbLabel: "Assistant", showInDesktopNav: true, showInCommandPalette: true },
-  { key: "search", path: "/search", label: "Search", view: "today", module: "core", icon: Search, group: "intelligence", breadcrumbLabel: "Search", showInMobileMore: true },
   { key: "command-palette", path: "/command", label: "Command Palette", view: "today", module: "core", icon: Command, group: "intelligence", breadcrumbLabel: "Command Palette" },
 
-  { key: "reminders", path: "/reminders", label: "Reminders", view: "reminders", module: "reminders", moduleKey: "reminders", icon: Bell, group: "system", breadcrumbLabel: "Reminders", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true },
-  { key: "calendar", path: "/calendar", label: "Calendar", view: "calendar", module: "calendar", moduleKey: "calendar", icon: CalendarCheck, group: "system", breadcrumbLabel: "Calendar", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true, aliases: ["/settings/calendar"] },
   { key: "settings", path: "/settings", label: "Settings", view: "settings", module: "settings", icon: Settings, group: "system", breadcrumbLabel: "Settings", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true },
   { key: "security-settings", path: "/security/settings", label: "Security Settings", view: "settings", module: "settings", icon: ShieldCheck, group: "system", breadcrumbLabel: "Security Settings", showInCommandPalette: true, settingsView: "security", aliases: ["/settings/security"] },
-  { key: "backup-restore", path: "/system/backups", label: "Backup/Restore", view: "system", module: "system", moduleKey: "backups", icon: ShieldCheck, group: "system", breadcrumbLabel: "Backup/Restore", showInMobileMore: true, showInCommandPalette: true, aliases: ["/backups"] },
-  { key: "system", path: "/system", label: "System", view: "system", module: "system", icon: ShieldCheck, group: "system", breadcrumbLabel: "System", showInDesktopNav: true, showInMobileMore: true, showInCommandPalette: true },
 ];
 
 const routePriority = [...ROUTES].sort((a, b) => b.path.length - a.path.length);
@@ -104,9 +68,6 @@ export function isModuleRouteEnabled(route: RouteMeta, enabledModules: Set<strin
 }
 
 export function routeForView(view: AppView, mealsView?: MealsRouteView) {
-  if (view === "meals" && mealsView === "grocery") return ROUTES.find((route) => route.key === "grocery-list");
-  if (view === "review") return ROUTES.find((route) => route.key === "weekly-review");
-  if (view === "finances") return ROUTES.find((route) => route.key === "finance");
   return ROUTES.find((route) => route.view === view && route.showInDesktopNav) ?? ROUTES.find((route) => route.view === view);
 }
 
@@ -162,18 +123,8 @@ export function breadcrumbsForPath(pathname: string) {
 
 function detailBreadcrumbLabel(pathname: string) {
   if (/\/fitness\/workouts\/[^/]+\/log/.test(pathname)) return "Log workout";
-  if (/\/finance\/imports\/[^/]+/.test(pathname)) return "Import detail";
-  if (/\/finance\/transactions\/[^/]+/.test(pathname)) return "Transaction detail";
-  if (/\/meals\/recipes\/[^/]+/.test(pathname)) return "Recipe detail";
-  if (/\/meals\/site-imports\/[^/]+/.test(pathname)) return "Recipe import detail";
-  if (/\/housework\/rooms\/[^/]+/.test(pathname)) return "Room detail";
-  if (/\/housework\/jobs\/[^/]+/.test(pathname)) return "Job detail";
-  if (/\/housework\/photos\/[^/]+/.test(pathname)) return "Photo detail";
   if (/\/fitness\/plans\/[^/]+/.test(pathname)) return "Fitness plan detail";
   if (/\/fitness\/running\/workouts\/[^/]+/.test(pathname)) return "Run workout detail";
   if (/\/fitness\/lifting\/workouts\/[^/]+/.test(pathname)) return "Lift workout detail";
-  if (/\/system\/backups\/[^/]+/.test(pathname)) return "Backup detail";
-  if (/\/system\/restores\/[^/]+/.test(pathname)) return "Restore detail";
-  if (/\/assistant\/conversations\/[^/]+/.test(pathname)) return "Conversation";
   return null;
 }

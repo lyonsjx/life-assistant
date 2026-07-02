@@ -1,4 +1,4 @@
-import { Bot, CalendarDays, Command, ListTodo, Menu, ShieldCheck, X } from "lucide-react";
+import { CalendarDays, Command, Dumbbell, ListTodo, Menu, Settings, X } from "lucide-react";
 
 import { isModuleRouteEnabled, routesByGroup } from "./routes";
 import type { MealsRouteView } from "./routes";
@@ -18,8 +18,8 @@ type Props = {
 const primaryTabs = [
   { view: "today", label: "Today", icon: ListTodo },
   { view: "planner", label: "Planner", icon: CalendarDays },
-  { view: "assistant", label: "Assistant", icon: Bot },
-  { view: "review", label: "Review", icon: ShieldCheck },
+  { view: "fitness", label: "Fitness", icon: Dumbbell },
+  { view: "settings", label: "Settings", icon: Settings },
 ];
 
 export default function MobileNavigation({ activeView, isMoreOpen, enabledModules, reviewCount, reminderCount, onNavigate, onMoreOpen, onMoreClose, onCommandOpen }: Props) {
@@ -50,7 +50,7 @@ export default function MobileNavigation({ activeView, isMoreOpen, enabledModule
               >
                 <Icon className="h-5 w-5" aria-hidden="true" />
                 <span>{tab.label}</span>
-                {tab.view === "review" && reviewCount ? <span className="absolute mt-[-36px] ml-8 rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{reviewCount > 9 ? "9+" : reviewCount}</span> : null}
+                {tab.view === "planner" && reviewCount ? <span className="absolute mt-[-36px] ml-8 rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{reviewCount > 9 ? "9+" : reviewCount}</span> : null}
               </button>
             );
           })}

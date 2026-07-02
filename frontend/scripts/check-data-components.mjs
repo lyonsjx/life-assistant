@@ -22,22 +22,6 @@ const checks = [
     snippets: ["Previous", "Next", "paginate"],
   },
   {
-    file: "src/FinanceSection.tsx",
-    snippets: ["Search transactions", "Search imports", "PaginationControls", "DataTable"],
-  },
-  {
-    file: "src/RemindersSection.tsx",
-    snippets: ["All Reminders", "Search reminders", "PaginationControls"],
-  },
-  {
-    file: "src/InsightsSection.tsx",
-    snippets: ["Search insights", "DataTable", "Highest severity"],
-  },
-  {
-    file: "src/SystemSection.tsx",
-    snippets: ["Search audit log", "filteredBackups", "DataTable"],
-  },
-  {
     file: "src/FitnessSection.tsx",
     snippets: ["Search activities", "Recent Sync Runs", "Imported Activities"],
   },

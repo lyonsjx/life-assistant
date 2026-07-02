@@ -12,18 +12,9 @@ const requiredComponents = {
 const importantSurfaces = {
   "App.tsx": ["EmptyState", "LoadingState", "ActionNotice", "ModuleDisabledState"],
   "PlannerCalendarPage.tsx": ["EmptyState", "LoadingState", "ErrorState"],
-  "ReviewQueuePanel.tsx": ["EmptyState", "LoadingState", "ErrorState", "RetryButton"],
   "CommandPalette.tsx": ["LoadingState", "ErrorState"],
-  "MealsSection.tsx": ["LoadingState", "ErrorState", "RetryButton"],
-  "FinanceSection.tsx": ["EmptyState", "LoadingState", "ErrorState", "RetryButton"],
   "FitnessSection.tsx": ["EmptyState", "LoadingState", "ErrorState", "RetryButton"],
-  "HouseworkSection.tsx": ["EmptyState", "LoadingState", "ErrorState", "RetryButton"],
-  "RemindersSection.tsx": ["EmptyState", "LoadingState", "ErrorState", "RetryButton"],
-  "InsightsSection.tsx": ["EmptyState", "LoadingState", "ErrorState", "RetryButton"],
-  "AssistantSection.tsx": ["EmptyState", "LoadingState", "ErrorState", "RetryButton"],
-  "CalendarSettings.tsx": ["EmptyState", "LoadingState", "ErrorState", "RetryButton"],
   "SettingsSection.tsx": ["LoadingState", "ErrorState", "RetryButton"],
-  "SystemSection.tsx": ["EmptyState", "LoadingState", "ErrorState", "RetryButton"],
 };
 
 const failures = [];

@@ -10,31 +10,41 @@ const requiredSnippets = [
   'path: "/today"',
   'key: "planner"',
   'path: "/planner"',
-  'key: "weekly-review"',
-  'path: "/weekly-review"',
-  'key: "review-queue"',
-  'path: "/review/queue"',
-  'key: "meals"',
-  'moduleKey: "meals"',
-  'key: "finance"',
-  'moduleKey: "finance"',
   'key: "fitness"',
   'moduleKey: "fitness"',
+  'key: "workout-logger"',
+  'path: "/fitness/workouts/:workoutId/log"',
   'key: "settings"',
-  'key: "system"',
+  'key: "security-settings"',
   'export function isModuleRouteEnabled',
   'export function routeForPath',
   'export function breadcrumbsForPath',
-  'Import detail',
-  'Recipe detail',
-  'Conversation',
+  'Fitness plan detail',
+  'Lift workout detail',
+];
+
+const removedSnippets = [
+  'key: "meals"',
+  'key: "finance"',
+  'key: "housework"',
+  'key: "habits"',
+  'key: "reminders"',
+  'key: "insights"',
+  'key: "review-queue"',
 ];
 
 const missing = requiredSnippets.filter((snippet) => !source.includes(snippet));
+const stale = removedSnippets.filter((snippet) => source.includes(snippet));
 
 if (missing.length > 0) {
   console.error("Route registry check failed. Missing expected route metadata:");
   for (const snippet of missing) console.error(`- ${snippet}`);
+  process.exit(1);
+}
+
+if (stale.length > 0) {
+  console.error("Route registry check failed. Removed modules are still registered:");
+  for (const snippet of stale) console.error(`- ${snippet}`);
   process.exit(1);
 }
 
