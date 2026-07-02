@@ -10,7 +10,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
 from app.fitness.plan_import import ImportSummary, ParsedWorkoutTemplate, cleanup_duplicate_workouts, schedule_upcoming_workouts, strip_day_prefix
-from app.fitness.scheduling_hooks import create_lifting_schedule_request, repair_lifting_planner_blocks
+from app.fitness.scheduling_hooks import create_lifting_schedule_request, materialize_missing_lifting_workouts, repair_lifting_planner_blocks
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
 from app.meals.seed import seed_default_meals_data
 from app.housework.seed import seed_default_housework_data
@@ -259,3 +259,67 @@ def test_repair_lifting_planner_blocks_requeues_stale_scheduled_request() -> Non
         assert repaired_block.status == "scheduled"
         assert repaired_block.source_type == "LiftingWorkout"
         assert repaired_block.source_id == workout.id
+
+
+def test_repair_lifting_planner_blocks_materializes_missing_template_workout() -> None:
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        seed_default_schedule_data(session)
+        seed_default_scheduling_data(session)
+        target_date = week_start_for(date.today()) + timedelta(days=3)
+        template = LiftingWorkoutTemplate(name="Lower B (Deadlift)", focus="lower_b", active=True)
+        session.add(template)
+        session.commit()
+
+        repaired = repair_lifting_planner_blocks(session, start=target_date, end=target_date)
+
+        workout = session.exec(
+            select(LiftingWorkout).where(
+                LiftingWorkout.workout_template_id == template.id,
+                LiftingWorkout.planned_date == target_date,
+                LiftingWorkout.focus == "lower_b",
+                LiftingWorkout.status == "scheduled",
+            )
+        ).one()
+        assert repaired == 1
+        assert workout.title == "Lower B (Deadlift)"
+        assert workout.schedule_request_id is not None
+        assert workout.planner_time_block_id is not None
+        block = session.get(TimeBlock, workout.planner_time_block_id)
+        assert block is not None
+        assert block.status == "scheduled"
+        assert block.source_type == "LiftingWorkout"
+        assert block.source_id == workout.id
+
+
+def test_materialize_missing_lifting_workouts_does_not_duplicate_active_focus_week() -> None:
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        seed_default_schedule_data(session)
+        seed_default_scheduling_data(session)
+        target_date = week_start_for(date.today()) + timedelta(days=3)
+        template = LiftingWorkoutTemplate(name="Lower B (Deadlift)", focus="lower_b", active=True)
+        session.add(template)
+        session.commit()
+        existing = LiftingWorkout(
+            workout_template_id=template.id,
+            title=template.name,
+            planned_date=target_date,
+            focus=template.focus,
+            status="scheduled",
+        )
+        session.add(existing)
+        session.commit()
+
+        created = materialize_missing_lifting_workouts(session, start=target_date, end=target_date)
+
+        workouts = session.exec(
+            select(LiftingWorkout).where(
+                LiftingWorkout.planned_date == target_date,
+                LiftingWorkout.focus == "lower_b",
+            )
+        ).all()
+        assert created == 0
+        assert len(workouts) == 1

@@ -1,14 +1,26 @@
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 
 from sqlmodel import Session, select
 
-from ..models import LiftingWorkout, RunningWorkout, ScheduleRequest, ScheduleRequestCreate, TimeBlock, utc_now
+from ..models import LiftingWorkout, LiftingWorkoutTemplate, RunningWorkout, ScheduleRequest, ScheduleRequestCreate, TimeBlock, utc_now
 from ..scheduling.schedule_requests import create_schedule_request
 
 
 INACTIVE_BLOCK_STATUSES = {"cancelled", "skipped", "archived"}
+ACTIVE_WORKOUT_STATUSES = {"planned", "scheduled", "completed"}
+POWERLIFTING_TEMPLATE_WEEKDAYS = {
+    "lower_a": 0,
+    "upper_a": 1,
+    "lower_b": 3,
+    "upper_b": 4,
+}
+DAY_PREFIX_PATTERN = re.compile(
+    r"^\s*(mon(?:day)?|tue(?:s|sday)?|wed(?:s|nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\s*(?:[—\-:]\s+)(.+)$",
+    re.IGNORECASE,
+)
 
 
 def _existing_request(session: Session, *, source_object_type: str, source_object_id: int | None) -> ScheduleRequest | None:
@@ -51,6 +63,85 @@ def _reset_stale_scheduled_request(session: Session, request: ScheduleRequest) -
     request.updated_at = utc_now()
     session.add(request)
     return True
+
+
+def _week_start(value: date) -> date:
+    return value - timedelta(days=value.weekday())
+
+
+def _clean_template_title(title: str) -> str:
+    match = DAY_PREFIX_PATTERN.match(title)
+    if match:
+        return match.group(2).strip()
+    return title.strip()
+
+
+def _weekday_for_lifting_template(template: LiftingWorkoutTemplate) -> int | None:
+    focus = (template.focus or "").lower()
+    if focus in POWERLIFTING_TEMPLATE_WEEKDAYS:
+        return POWERLIFTING_TEMPLATE_WEEKDAYS[focus]
+    name = template.name.lower()
+    if "lower a" in name or "squat" in name:
+        return 0
+    if "upper a" in name:
+        return 1
+    if "lower b" in name or "deadlift" in name:
+        return 3
+    if "upper b" in name:
+        return 4
+    return None
+
+
+def materialize_missing_lifting_workouts(session: Session, *, start: date | None = None, end: date | None = None) -> int:
+    start_date = start or date.today()
+    end_date = end or (start_date + timedelta(days=27))
+    created = 0
+    templates = list(
+        session.exec(
+            select(LiftingWorkoutTemplate)
+            .where(LiftingWorkoutTemplate.active == True)  # noqa: E712
+            .order_by(LiftingWorkoutTemplate.id)
+        ).all()
+    )
+    for template in templates:
+        if template.id is None:
+            continue
+        weekday = _weekday_for_lifting_template(template)
+        if weekday is None:
+            continue
+        focus = template.focus or "other"
+        target = start_date
+        while target <= end_date:
+            if target.weekday() != weekday:
+                target += timedelta(days=1)
+                continue
+            week_start = _week_start(target)
+            week_end = week_start + timedelta(days=6)
+            existing_active = session.exec(
+                select(LiftingWorkout).where(
+                    LiftingWorkout.planned_date >= week_start,
+                    LiftingWorkout.planned_date <= week_end,
+                    LiftingWorkout.focus == focus,
+                    LiftingWorkout.status.in_(list(ACTIVE_WORKOUT_STATUSES)),
+                )
+            ).first()
+            if existing_active is None:
+                workout = LiftingWorkout(
+                    workout_template_id=template.id,
+                    title=_clean_template_title(template.name),
+                    planned_date=target,
+                    planned_duration_minutes=60,
+                    focus=focus,
+                    status="planned",
+                    notes="Restored missing workout during lifting planner repair.",
+                )
+                session.add(workout)
+                session.commit()
+                session.refresh(workout)
+                create_lifting_schedule_request(session, workout)
+                created += 1
+            target += timedelta(days=1)
+    return created
 
 
 def estimated_run_minutes(workout: RunningWorkout) -> int:
@@ -252,7 +343,8 @@ def repair_lifting_planner_blocks(session: Session, *, start: date | None = None
 
     start_date = start or date.today()
     end_date = end or (start_date + timedelta(days=27))
-    repaired = 0
+    repaired = materialize_missing_lifting_workouts(session, start=start_date, end=end_date)
+    needs_processing = repaired > 0
     workouts = list(
         session.exec(
             select(LiftingWorkout).where(
@@ -271,8 +363,12 @@ def repair_lifting_planner_blocks(session: Session, *, start: date | None = None
             block = _active_generated_block(session, request)
         if block is not None and block.status not in INACTIVE_BLOCK_STATUSES:
             continue
+        if request is not None and request.status == "pending":
+            needs_processing = True
+            continue
         create_lifting_schedule_request(session, workout)
         repaired += 1
-    if repaired:
+        needs_processing = True
+    if needs_processing:
         process_pending_requests(session, start_date=start_date, end_date=end_date)
     return repaired
