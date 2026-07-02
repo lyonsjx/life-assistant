@@ -21,7 +21,7 @@ from .core.feature_flags import seed_default_feature_flags
 from .core.production import validate_production_configuration
 from .core.system_log import record_system_log
 from .core.routes import router as core_router
-from .config import app_env, ensure_storage_dirs, is_production, scheduler_enabled, static_dir
+from .config import app_env, ensure_storage_dirs, is_production, static_dir
 from .dashboard.routes import router as dashboard_router
 from .database import create_db_and_tables, engine, get_session
 from .finance_imports.cleanup import cleanup_archives
@@ -41,21 +41,14 @@ from .finance_imports.import_service import (
     scan_inbox,
 )
 from .finance_imports.demo_seed import seed_demo_finance_review_data
-from .finance_imports.watcher import build_import_status, start_finance_watcher, stop_finance_watcher
+from .finance_imports.watcher import build_import_status
 from .fitness.routes import router as fitness_router
 from .fitness.seed import seed_default_fitness_data
 from .housework.routes import router as housework_router
-from .housework.seed import seed_default_housework_data
 from .insights.routes import router as insights_router
-from .insights.rules import seed_default_insight_rules
 from .meals.recipe_library_bootstrap import router as meal_library_bootstrap_router
-from .meals.nutrition_review import run_due_weekly_nutrition_review
-from .meals.pantry import run_pantry_expiry_review
 from .meals.routes import router as meals_router
-from .meals.seed import seed_default_meals_data
 from .reminders.routes import router as reminders_router
-from .reminders.rules import seed_default_reminder_rules
-from .reminders.scheduler import run_reminder_trigger_check
 from .reminders.service import (
     create_bill_reminders,
     create_time_block_reminders,
@@ -756,9 +749,6 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     create_db_and_tables()
     with Session(engine) as session:
         seed_default_schedule_data(session)
-        seed_default_finance_import_data(session)
-        seed_default_meals_data(session)
-        seed_default_housework_data(session)
         seed_default_fitness_data(session)
         seed_default_feature_flags(session)
         seed_default_scheduling_data(session)
@@ -768,19 +758,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         seed_onboarding_steps(session)
         seed_default_schedule_anchors(session)
         get_reminder_settings(session)
-        seed_default_reminder_rules(session)
-        seed_default_insight_rules(session)
         seed_command_registry(session)
         seed_default_security_settings(session)
         validate_production_configuration(session)
-        if scheduler_enabled():
-            run_reminder_trigger_check(session)
-            run_due_weekly_nutrition_review(session)
-            run_pantry_expiry_review(session)
-    if scheduler_enabled():
-        start_finance_watcher(engine)
     yield
-    stop_finance_watcher()
 
 
 app = FastAPI(title="Life Assistant API", version="0.1.0", lifespan=lifespan)

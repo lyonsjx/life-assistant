@@ -9,15 +9,17 @@ from ..models import FeatureFlag, ModuleSetting, ModuleSettingUpdate, utc_now
 
 DEFAULT_MODULES = [
     ("planner", True, "complete", "Planner and schedule generation."),
-    ("tasks", True, "complete", "Tasks, inbox, habits, actions, and reviews."),
-    ("reminders", True, "partial", "Local in-app reminders and digests."),
-    ("calendar", True, "partial", "Optional Google Calendar display sync."),
-    ("meals", True, "partial", "Recipes, meal plans, grocery lists, and pantry."),
-    ("housework", True, "partial", "Rooms, cleaning jobs, supplies, and local photos."),
-    ("finance", True, "partial", "Manual finance tracking and file imports."),
+    ("tasks", True, "complete", "Tasks and action planning used by the Planner."),
+    ("reminders", False, "disabled", "Legacy standalone reminders are disabled in the simplified app."),
+    ("calendar", False, "disabled", "Legacy Google Calendar integration is disabled; the Planner calendar remains active."),
+    ("meals", False, "disabled", "Legacy recipes, meal plans, grocery lists, and pantry are disabled."),
+    ("housework", False, "disabled", "Legacy rooms, cleaning jobs, supplies, and local photos are disabled."),
+    ("finance", False, "disabled", "Legacy manual finance tracking and file imports are disabled."),
     ("fitness", True, "partial", "Runs, lifts, templates, and activity logs."),
-    ("backups", True, "partial", "Local backups, exports, and restore safety."),
+    ("backups", False, "disabled", "Legacy backup/restore UI is disabled in the simplified app."),
 ]
+
+LEGACY_DISABLED_MODULES = {"reminders", "calendar", "meals", "housework", "finance", "backups"}
 
 MODULE_FLAG_KEYS = {
     "reminders": ["reminders_enabled"],
@@ -35,6 +37,13 @@ def seed_default_modules(session: Session) -> list[ModuleSetting]:
         existing = session.exec(select(ModuleSetting).where(ModuleSetting.module_key == module_key).order_by(ModuleSetting.id)).first()
         if existing is None:
             session.add(ModuleSetting(module_key=module_key, enabled=enabled, setup_status=setup_status, setup_notes=notes))
+        elif module_key in LEGACY_DISABLED_MODULES and existing.enabled:
+            existing.enabled = False
+            existing.setup_status = "disabled"
+            existing.setup_notes = notes
+            existing.updated_at = utc_now()
+            sync_feature_flags_for_module(session, module_key, False)
+            session.add(existing)
     session.commit()
     return list_modules(session)
 
@@ -49,6 +58,13 @@ def seed_default_modules_without_commit_loop(session: Session) -> None:
         existing = session.exec(select(ModuleSetting).where(ModuleSetting.module_key == module_key)).first()
         if existing is None:
             session.add(ModuleSetting(module_key=module_key, enabled=enabled, setup_status=setup_status, setup_notes=notes))
+        elif module_key in LEGACY_DISABLED_MODULES and existing.enabled:
+            existing.enabled = False
+            existing.setup_status = "disabled"
+            existing.setup_notes = notes
+            existing.updated_at = utc_now()
+            sync_feature_flags_for_module(session, module_key, False)
+            session.add(existing)
     session.commit()
 
 
