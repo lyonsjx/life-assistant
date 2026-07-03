@@ -170,13 +170,13 @@ const initialLiftLog: NewLiftingSetLog = {
 };
 
 const tabs: { id: FitnessView; label: string }[] = [
-  { id: "dashboard", label: "Dashboard" },
-  { id: "running", label: "Running" },
   { id: "lifting", label: "Lifting" },
   { id: "templates", label: "Templates" },
   { id: "activity", label: "Activity Log" },
+  { id: "dashboard", label: "Dashboard" },
+  { id: "running", label: "Running" },
   { id: "plans", label: "Plans" },
-  { id: "progress", label: "Progress" },
+  { id: "progress", label: "Metrics" },
   { id: "garmin", label: "Garmin" },
   { id: "review", label: "Review" },
 ];
@@ -206,6 +206,15 @@ function formatDateTime(value: string | null | undefined) {
   return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
 }
 
+function formatDuration(seconds: number | null | undefined) {
+  if (!seconds || seconds <= 0) return "duration unknown";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return remainder ? `${hours}h ${remainder}m` : `${hours}h`;
+}
+
 function settledValue<T>(result: PromiseSettledResult<T>, fallback: T): T {
   return result.status === "fulfilled" ? result.value : fallback;
 }
@@ -216,7 +225,7 @@ const secondaryButtonClass = "inline-flex min-h-10 items-center justify-center g
 
 export default function FitnessSection({ onStartLiftingWorkout }: { onStartLiftingWorkout?: (workoutId: number) => void }) {
   const { confirm, confirmationDialog } = useConfirmDialog();
-  const [activeTab, setActiveTab] = useState<FitnessView>("dashboard");
+  const [activeTab, setActiveTab] = useState<FitnessView>("lifting");
   const [dashboard, setDashboard] = useState<FitnessDashboardSummary | null>(null);
   const [plans, setPlans] = useState<FitnessPlan[]>([]);
   const [runs, setRuns] = useState<RunningWorkout[]>([]);
@@ -232,6 +241,7 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
   const [weeklyTonnage, setWeeklyTonnage] = useState<LiftingProgressWeek[]>([]);
   const [headlineStats, setHeadlineStats] = useState<HeadlineStats | null>(null);
   const [allTimePrs, setAllTimePrs] = useState<AllTimePR[]>([]);
+  const [latestLiftSummary, setLatestLiftSummary] = useState<LiftingWorkoutSummary | null>(null);
   const [selectedExercise, setSelectedExercise] = useState<string | null>(null);
   const [garminStatus, setGarminStatus] = useState<GarminStatus | null>(null);
   const [garminSummary, setGarminSummary] = useState<GarminSummary | null>(null);
@@ -306,7 +316,10 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
       setRunLogs(runLogData);
       setLiftingLogs(liftLogData);
 
-      const [garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData, placementData, liftingProgressData, trackedExerciseData, recentPrData, weeklyTonnageData, headlineStatsData, allTimePrData] = await Promise.allSettled([
+      const latestCompletedLift = [...liftData]
+        .filter((lift) => lift.status === "completed")
+        .sort((left, right) => (right.updated_at ?? right.created_at).localeCompare(left.updated_at ?? left.created_at))[0];
+      const [garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData, placementData, liftingProgressData, trackedExerciseData, recentPrData, weeklyTonnageData, headlineStatsData, allTimePrData, latestLiftSummaryData] = await Promise.allSettled([
         getGarminStatus(),
         getGarminSummary(),
         getGarminSyncRuns(),
@@ -321,6 +334,7 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
         getLiftingWeeklyTonnage(12),
         getLiftingHeadlineStats(4),
         getLiftingAllTimePrs(10),
+        latestCompletedLift ? getLiftingWorkoutSummary(latestCompletedLift.id) : Promise.resolve(null),
       ]);
       setGarminStatus(settledValue(garminStatusData, null));
       setGarminSummary(settledValue(garminSummaryData, null));
@@ -336,8 +350,9 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
       setWeeklyTonnage(settledValue(weeklyTonnageData, []));
       setHeadlineStats(settledValue(headlineStatsData, null));
       setAllTimePrs(settledValue(allTimePrData, []));
+      setLatestLiftSummary(settledValue(latestLiftSummaryData, null));
 
-      if ([garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData, placementData, liftingProgressData, trackedExerciseData, recentPrData, weeklyTonnageData, headlineStatsData, allTimePrData].some((result) => result.status === "rejected")) {
+      if ([garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData, placementData, liftingProgressData, trackedExerciseData, recentPrData, weeklyTonnageData, headlineStatsData, allTimePrData, latestLiftSummaryData].some((result) => result.status === "rejected")) {
         setWarning("Some optional Garmin or placement panels could not load. Workouts, logs, and saved data that did load are still usable.");
       }
     } catch (caught) {
@@ -816,6 +831,7 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
           {planImportResult ? <WorkoutPlanImportResult result={planImportResult} /> : null}
         </section>
         <LiftingProgressOverview
+          latestSummary={latestLiftSummary}
           progress={liftingProgress}
           weeklyTonnage={weeklyTonnage}
           recentPrs={recentPrs}
@@ -1283,6 +1299,7 @@ function ListPanel<T>({ title, items, empty, render }: { title: string; items: T
 }
 
 function LiftingProgressOverview({
+  latestSummary,
   progress,
   weeklyTonnage,
   recentPrs,
@@ -1292,6 +1309,7 @@ function LiftingProgressOverview({
   allTimePrs,
   onSelectExercise,
 }: {
+  latestSummary: LiftingWorkoutSummary | null;
   progress: LiftingProgressExercise[];
   weeklyTonnage: LiftingProgressWeek[];
   recentPrs: PRRecord[];
@@ -1310,6 +1328,7 @@ function LiftingProgressOverview({
         <h2 className="text-lg font-semibold text-slate-950">Lifting progress</h2>
         <p className="mt-1 text-sm text-stone-600">e1RM, PRs, tonnage, and exercise history across all logged lifts.</p>
       </div>
+      <LatestLiftSummaryCard summary={latestSummary} onSelectExercise={onSelectExercise} />
       <ProgressHeadlineStrip stats={headlineStats} />
       <section className="rounded-xl border border-stone-200 bg-gradient-to-br from-white to-stone-50 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1330,6 +1349,96 @@ function LiftingProgressOverview({
       </section>
       <AllTimePrBoard prs={allTimePrs} onSelectExercise={onSelectExercise} />
       <AllTrackedExercises exercises={trackedExercises} progressByName={trackedProgressByName} onSelectExercise={onSelectExercise} />
+    </section>
+  );
+}
+
+function LatestLiftSummaryCard({ summary, onSelectExercise }: { summary: LiftingWorkoutSummary | null; onSelectExercise: (exerciseName: string) => void }) {
+  if (!summary) {
+    return (
+      <section className="rounded-xl border border-dashed border-stone-300 bg-stone-50 p-5">
+        <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">Latest completed lift</p>
+        <h3 className="mt-2 text-xl font-semibold text-slate-950">No completed lifting workout yet.</h3>
+        <p className="mt-1 text-sm leading-6 text-stone-600">Finish a workout from the logger and this card will show sets, reps, tonnage, top sets, PRs, and prescription misses.</p>
+      </section>
+    );
+  }
+  const meaningfulDeltas = summary.prescription_deltas.filter((delta) => Math.abs(delta.delta_lbs ?? 0) > 0.01);
+  const mainLift = summary.per_exercise[0]?.exercise_name;
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-slate-950 p-5 text-white shadow-sm">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-cyan-200">Latest completed lift</p>
+          <h3 className="mt-2 text-2xl font-semibold tracking-tight">{summary.title}</h3>
+          <p className="mt-1 text-sm text-slate-300">{formatDate(summary.planned_date)} · {summary.set_count} sets across {summary.exercise_count} exercises · {formatDuration(summary.elapsed_seconds)}</p>
+        </div>
+        {mainLift ? (
+          <button type="button" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-cyan-50" onClick={() => onSelectExercise(mainLift)}>
+            View {shortExerciseName(mainLift)} progress
+          </button>
+        ) : null}
+      </div>
+      <div className="mt-5 grid gap-3 sm:grid-cols-3">
+        <div className="rounded-xl border border-white/10 bg-white/10 px-4 py-3">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-300">Total volume</p>
+          <p className="mt-1 text-3xl font-semibold">{Math.round(summary.total_tonnage).toLocaleString()} lb</p>
+          <p className={`mt-1 text-sm font-semibold ${summary.tonnage_vs_last_week === null || Math.abs(summary.tonnage_vs_last_week) < 1 ? "text-slate-300" : summary.tonnage_vs_last_week > 0 ? "text-emerald-300" : "text-rose-300"}`}>
+            {summary.tonnage_vs_last_week === null ? "No prior week" : `${summary.tonnage_vs_last_week > 0 ? "+" : ""}${Math.round(summary.tonnage_vs_last_week).toLocaleString()} lb vs last week`}
+          </p>
+        </div>
+        <div className="rounded-xl border border-white/10 bg-white/10 px-4 py-3">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-300">Top sets</p>
+          <div className="mt-2 grid gap-1">
+            {summary.top_sets.length ? summary.top_sets.map((set) => (
+              <p key={`${set.exercise_name}-${set.weight}-${set.reps}`} className="text-sm font-semibold text-white">{shortExerciseName(set.exercise_name)} · {formatWhole(set.weight ?? 0)} × {set.reps ?? "?"}</p>
+            )) : <p className="text-sm text-slate-300">No weighted sets logged.</p>}
+          </div>
+        </div>
+        <div className="rounded-xl border border-white/10 bg-white/10 px-4 py-3">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-300">PRs / prescription</p>
+          <p className="mt-1 text-3xl font-semibold">{summary.pr_hits.length}</p>
+          <p className="mt-1 text-sm font-semibold text-slate-300">{meaningfulDeltas.length} set{meaningfulDeltas.length === 1 ? "" : "s"} off prescribed weight</p>
+        </div>
+      </div>
+      <div className="mt-5 grid gap-3 lg:grid-cols-[1.1fr_0.9fr]">
+        <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-cyan-200">Exercise rollup</p>
+          <div className="mt-3 grid gap-2">
+            {summary.per_exercise.slice(0, 8).map((exercise) => {
+              const delta = summary.top_e1rm_vs_last_week[exercise.exercise_name];
+              return (
+                <button key={exercise.exercise_name} type="button" className="grid min-h-11 grid-cols-[1fr_auto] items-center gap-3 rounded-lg px-2 py-2 text-left transition hover:bg-white/10" onClick={() => onSelectExercise(exercise.exercise_name)}>
+                  <span>
+                    <span className="block text-sm font-semibold text-white">{exercise.exercise_name}</span>
+                    <span className="block text-xs text-slate-300">Top {formatWhole(exercise.top_weight ?? 0)} × {exercise.top_reps ?? "?"}{exercise.rpe ? ` @ RPE ${exercise.rpe}` : ""}</span>
+                  </span>
+                  <span className="text-right">
+                    <span className="block text-sm font-semibold text-white">e1RM {formatWhole(exercise.e1rm ?? 0)}</span>
+                    <span className={`block text-xs font-semibold ${delta === null || delta === undefined || Math.abs(delta) < 1 ? "text-slate-300" : delta > 0 ? "text-emerald-300" : "text-rose-300"}`}>
+                      {delta === null || delta === undefined ? "new" : `${delta > 0 ? "+" : ""}${formatWhole(delta)} vs last`}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-cyan-200">Prescription check</p>
+          {meaningfulDeltas.length ? (
+            <div className="mt-3 grid gap-2">
+              {meaningfulDeltas.slice(0, 6).map((delta) => (
+                <p key={`${delta.exercise_name}-${delta.set_number}`} className="rounded-lg bg-white/10 px-3 py-2 text-sm text-slate-100">
+                  <span className="font-semibold">{shortExerciseName(delta.exercise_name)} set {delta.set_number}</span>: {formatWhole(delta.actual_weight ?? 0)} vs {formatWhole(delta.prescribed_weight ?? 0)} lb prescribed ({delta.delta_pct && delta.delta_pct > 0 ? "+" : ""}{formatWhole(delta.delta_pct ?? 0)}%)
+                </p>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-3 rounded-lg bg-emerald-400/15 px-3 py-2 text-sm font-semibold text-emerald-100">All logged weighted sets matched prescription.</p>
+          )}
+        </div>
+      </div>
     </section>
   );
 }
