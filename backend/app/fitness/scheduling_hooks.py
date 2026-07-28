@@ -281,7 +281,7 @@ def link_generated_time_block(session: Session, request: ScheduleRequest) -> Non
 
 def create_next_week_fitness_requests(session: Session, *, week_start: date) -> int:
     end = week_start + timedelta(days=6)
-    created = 0
+    created = materialize_missing_lifting_workouts(session, start=week_start, end=end)
     for workout in session.exec(
         select(RunningWorkout).where(
             RunningWorkout.planned_date >= week_start,

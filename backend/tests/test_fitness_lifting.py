@@ -10,7 +10,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
 from app.fitness.plan_import import ImportSummary, ParsedWorkoutTemplate, cleanup_duplicate_workouts, schedule_upcoming_workouts, strip_day_prefix
-from app.fitness.scheduling_hooks import create_lifting_schedule_request, materialize_missing_lifting_workouts, repair_lifting_planner_blocks
+from app.fitness.scheduling_hooks import create_lifting_schedule_request, create_next_week_fitness_requests, materialize_missing_lifting_workouts, repair_lifting_planner_blocks
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
 from app.meals.seed import seed_default_meals_data
 from app.housework.seed import seed_default_housework_data
@@ -323,3 +323,44 @@ def test_materialize_missing_lifting_workouts_does_not_duplicate_active_focus_we
         ).all()
         assert created == 0
         assert len(workouts) == 1
+
+
+def test_create_next_week_fitness_requests_materializes_all_powerlifting_days() -> None:
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        seed_default_schedule_data(session)
+        seed_default_scheduling_data(session)
+        week_start = date(2026, 7, 27)
+        templates = [
+            LiftingWorkoutTemplate(name="Lower A (Squat)", focus="lower_a", active=True),
+            LiftingWorkoutTemplate(name="Upper A (Bench + Quality Run)", focus="upper_a", active=True),
+            LiftingWorkoutTemplate(name="Lower B (Deadlift)", focus="lower_b", active=True),
+            LiftingWorkoutTemplate(name="Upper B (Bench Volume + Easy Run)", focus="upper_b", active=True),
+        ]
+        session.add_all(templates)
+        session.commit()
+
+        created = create_next_week_fitness_requests(session, week_start=week_start)
+        process_pending_requests(session, start_date=week_start, end_date=week_start + timedelta(days=6))
+
+        workouts = session.exec(
+            select(LiftingWorkout)
+            .where(
+                LiftingWorkout.planned_date >= week_start,
+                LiftingWorkout.planned_date <= week_start + timedelta(days=6),
+                LiftingWorkout.status.in_(["planned", "scheduled"]),
+            )
+            .order_by(LiftingWorkout.planned_date)
+        ).all()
+        assert created == 4
+        assert [(workout.planned_date, workout.title, workout.focus) for workout in workouts] == [
+            (date(2026, 7, 27), "Lower A (Squat)", "lower_a"),
+            (date(2026, 7, 28), "Upper A (Bench + Quality Run)", "upper_a"),
+            (date(2026, 7, 30), "Lower B (Deadlift)", "lower_b"),
+            (date(2026, 7, 31), "Upper B (Bench Volume + Easy Run)", "upper_b"),
+        ]
+        for workout in workouts:
+            session.refresh(workout)
+            assert workout.schedule_request_id is not None
+            assert workout.planner_time_block_id is not None
