@@ -884,6 +884,26 @@ def build_schedule_week(session: Session, week_start: date) -> ScheduleWeek:
     )
 
 
+def ensure_lifting_workouts_for_visible_week(session: Session, week_start: date) -> None:
+    normalized_week_start = week_start_for(week_start)
+    current_week_start = week_start_for(date.today())
+    if normalized_week_start < current_week_start:
+        return
+    week_end = normalized_week_start + timedelta(days=6)
+    try:
+        from .fitness.scheduling_hooks import repair_lifting_planner_blocks
+
+        repair_lifting_planner_blocks(session, start=normalized_week_start, end=week_end)
+    except Exception as exc:  # pragma: no cover - Planner should still render if fitness repair fails.
+        record_system_log(
+            session,
+            level="warning",
+            module="fitness",
+            message="Fitness workouts could not be materialized while loading Planner week",
+            details={"error": str(exc), "week_start": normalized_week_start.isoformat()},
+        )
+
+
 def block_overlaps(existing_blocks: list[TimeBlock], start_value: time, end_value: time) -> TimeBlock | None:
     start_minutes = minutes_from_time(start_value)
     end_minutes = minutes_from_time(end_value)
@@ -1222,7 +1242,9 @@ def get_schedule_week(
     week_start: date | None = None,
     session: Session = Depends(get_session),
 ) -> ScheduleWeek:
-    return build_schedule_week(session, week_start_for(week_start or date.today()))
+    normalized_week_start = week_start_for(week_start or date.today())
+    ensure_lifting_workouts_for_visible_week(session, normalized_week_start)
+    return build_schedule_week(session, normalized_week_start)
 
 
 @app.post("/schedule/generate-week", response_model=ScheduleWeek, status_code=status.HTTP_201_CREATED)

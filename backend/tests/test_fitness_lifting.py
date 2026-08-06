@@ -364,3 +364,36 @@ def test_create_next_week_fitness_requests_materializes_all_powerlifting_days() 
             session.refresh(workout)
             assert workout.schedule_request_id is not None
             assert workout.planner_time_block_id is not None
+
+
+def test_schedule_week_get_materializes_missing_imported_lifts(client: TestClient) -> None:
+    week_start = week_start_for(date.today())
+    with Session(client.app.state.test_engine) as session:
+        for template in session.exec(select(LiftingWorkoutTemplate)).all():
+            template.active = False
+            session.add(template)
+        session.add_all(
+            [
+                LiftingWorkoutTemplate(name="Lower A (Squat)", focus="lower_a", active=True),
+                LiftingWorkoutTemplate(name="Upper A (Bench + Quality Run)", focus="upper_a", active=True),
+                LiftingWorkoutTemplate(name="Lower B (Deadlift)", focus="lower_b", active=True),
+                LiftingWorkoutTemplate(name="Upper B (Bench Volume + Easy Run)", focus="upper_b", active=True),
+            ]
+        )
+        session.commit()
+
+    response = client.get("/schedule/week", params={"week_start": week_start.isoformat()})
+
+    assert response.status_code == 200
+    blocks = [
+        block
+        for day in response.json()["days"]
+        for block in day["time_blocks"]
+        if block["source_type"] == "LiftingWorkout"
+    ]
+    assert [(block["date"], block["title"]) for block in blocks] == [
+        ((week_start + timedelta(days=0)).isoformat(), "Lower A (Squat)"),
+        ((week_start + timedelta(days=1)).isoformat(), "Upper A (Bench + Quality Run)"),
+        ((week_start + timedelta(days=3)).isoformat(), "Lower B (Deadlift)"),
+        ((week_start + timedelta(days=4)).isoformat(), "Upper B (Bench Volume + Easy Run)"),
+    ]
