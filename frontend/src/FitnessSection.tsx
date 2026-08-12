@@ -795,11 +795,11 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
             <div>
               <h2 className="text-lg font-semibold text-cyan-950">Upload workout plan</h2>
               <p className="mt-1 text-sm leading-6 text-cyan-900 md:max-w-3xl">
-                Import an .xlsx lifting plan with Day/Workout sheets and a Log sheet. Merge updates matching templates; Replace archives unmatched templates and keeps historical logs.
+                Import an .xlsx lifting plan with Day/Workout sheets and a Log sheet, or a .csv with the same workout columns grouped by Day. Merge updates matching templates; Replace archives unmatched templates and keeps historical logs.
               </p>
             </div>
             <button type="button" className={showPlanImport ? secondaryButtonClass : buttonClass} onClick={() => setShowPlanImport((current) => !current)}>
-              {showPlanImport ? "Hide import" : "Import .xlsx plan"}
+              {showPlanImport ? "Hide import" : "Import plan"}
             </button>
           </div>
           {showPlanImport ? (
@@ -814,13 +814,13 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
                   ))}
                 </div>
               </FormField>
-              <FormField id="fitness-plan-import-file" label="Workout plan spreadsheet" required helperText="Upload an .xlsx file exported from Google Sheets or Excel.">
+              <FormField id="fitness-plan-import-file" label="Workout plan spreadsheet" required helperText="Upload .xlsx for multi-sheet plans, or .csv for a single exported workout/log sheet.">
                 <input
                   id="fitness-plan-import-file"
                   ref={planImportInputRef}
                   className={inputClass}
                   type="file"
-                  accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                  accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
                   onChange={(event) => setPlanImportFile(event.target.files?.[0] ?? null)}
                 />
               </FormField>

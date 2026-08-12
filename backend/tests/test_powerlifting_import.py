@@ -9,7 +9,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
-from app.fitness.plan_import import extract_weekday, import_parsed_plan, parse_workout_plan_xlsx, preview_import_summary
+from app.fitness.plan_import import extract_weekday, import_parsed_plan, parse_workout_plan_csv, parse_workout_plan_xlsx, preview_import_summary
 from app.fitness.seed import DEFAULT_TEMPLATE_NAMES, seed_default_fitness_data
 from app.main import app, seed_default_schedule_data
 from app.models import LiftingExerciseTemplate, LiftingPlanPrescription, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate
@@ -209,6 +209,59 @@ def test_synthetic_future_workbook_with_different_sheet_names_parses(tmp_path: P
     assert len(parsed.historical_sets) == 1
 
 
+def test_csv_plan_parser_groups_day_column_and_keeps_continuation_sets(tmp_path: Path) -> None:
+    csv_path = tmp_path / "new-program.csv"
+    csv_path.write_text(
+        "\n".join(
+            [
+                "Workout CSV Export",
+                "Date,Week,Day,Exercise,Set,Reps/Sec,Weight,Unit,Volume,Notes",
+                "2026-06-01,1,Mon — Lower A (Squat),Back Squat,1,3,250,Barbell,750,3x3",
+                ",,,,2,3,250,Barbell,750,3x3",
+                ",,,,3,3,250,Barbell,750,3x3",
+                "2026-06-02,1,Tue — Upper A,Bench Press,1,5,185,Barbell,925,5x5",
+                ",,,,2,5,185,Barbell,925,5x5",
+            ]
+        )
+    )
+
+    parsed = parse_workout_plan_csv(csv_path)
+
+    assert [template.name for template in parsed.templates] == ["Lower A (Squat)", "Upper A"]
+    assert [template.weekday for template in parsed.templates] == [0, 1]
+    lower_a = parsed.templates[0]
+    upper_a = parsed.templates[1]
+    assert [(exercise.exercise_name, exercise.default_sets, exercise.default_reps, exercise.default_weight) for exercise in lower_a.exercises] == [
+        ("Back Squat", 3, 3, 250),
+    ]
+    assert [(exercise.exercise_name, exercise.default_sets, exercise.default_reps, exercise.default_weight) for exercise in upper_a.exercises] == [
+        ("Bench Press", 2, 5, 185),
+    ]
+    assert parsed.historical_sets == []
+    assert any("Plan-tab prescriptions require an .xlsx workbook" in warning for warning in parsed.parse_warnings)
+
+
+def test_csv_history_parser_imports_log_rows_when_filename_marks_history(tmp_path: Path) -> None:
+    csv_path = tmp_path / "Workout Log.csv"
+    csv_path.write_text(
+        "\n".join(
+            [
+                "Workout Log",
+                "Date,Week,Day,Exercise,Set,Reps/Sec,Weight,Unit,Volume,Notes",
+                "2026-06-01,1,Mon — Lower A (Squat),Back Squat,1,3,250,Barbell,750,3x3",
+                ",,,,2,3,250,Barbell,750,3x3",
+            ]
+        )
+    )
+
+    parsed = parse_workout_plan_csv(csv_path)
+
+    assert len(parsed.templates) == 1
+    assert len(parsed.historical_sets) == 2
+    assert [row.set_number for row in parsed.historical_sets] == [1, 2]
+    assert {row.date for row in parsed.historical_sets} == {date(2026, 6, 1)}
+
+
 def test_upload_endpoint_imports_plan() -> None:
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(engine)
@@ -232,5 +285,43 @@ def test_upload_endpoint_imports_plan() -> None:
         assert payload["templates_created"] == 4
         assert payload["sets_imported"] == 954
         assert payload["upcoming_workouts_scheduled"] == 16
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_upload_endpoint_imports_csv_plan() -> None:
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        seed_default_schedule_data(session)
+
+    def get_test_session():
+        with Session(engine) as session:
+            yield session
+
+    csv_payload = "\n".join(
+        [
+            "CSV Workout Plan",
+            "Date,Week,Day,Exercise,Set,Reps/Sec,Weight,Unit,Volume,Notes",
+            "2026-06-01,1,Mon — Lower A (Squat),Back Squat,1,3,250,Barbell,750,3x3",
+            ",,,,2,3,250,Barbell,750,3x3",
+            ",,,,3,3,250,Barbell,750,3x3",
+        ]
+    ).encode()
+
+    app.dependency_overrides[get_session] = get_test_session
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/fitness/lifting/plan-imports/upload?mode=merge",
+                files={"file": ("new-program.csv", csv_payload, "text/csv")},
+            )
+
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["templates_created"] == 1
+        assert payload["exercises_created"] == 1
+        assert payload["workouts_imported"] == 0
+        assert payload["upcoming_workouts_scheduled"] == 4
     finally:
         app.dependency_overrides.clear()

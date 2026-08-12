@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+import csv
 from datetime import date, datetime, timedelta
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 import re
 from typing import Any, Literal
@@ -158,6 +159,60 @@ def parse_workout_plan_xlsx(path: Path | bytes) -> ParsedWorkoutPlan:
     return ParsedWorkoutPlan(templates=templates, historical_sets=historical_sets, prescriptions=prescriptions, parse_warnings=warnings)
 
 
+def parse_workout_plan_csv(path: Path | bytes, *, source_name: str | None = None) -> ParsedWorkoutPlan:
+    source_label = source_name or (Path(path).name if isinstance(path, Path) else "workout-plan.csv")
+    text = decode_csv_text(path)
+    rows = list(csv.reader(StringIO(text)))
+    warnings: list[str] = []
+    header = locate_csv_header(rows)
+    if header is None:
+        warnings.append("CSV did not include Exercise, Set, Weight, and Unit columns.")
+        return ParsedWorkoutPlan(parse_warnings=warnings)
+
+    header_row, columns = header
+    raw_title = first_non_empty_csv(rows[:header_row]) or Path(source_label).stem
+    records = csv_workout_records(rows, header, raw_title, warnings)
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    display_day_names: dict[str, str] = {}
+    for record in records:
+        day_name = record.get("day_name") or raw_title
+        key = normalize_day_name(day_name) or normalize_key(day_name)
+        if not key:
+            warnings.append(f"{source_label} row {record['row_number']}: skipped row with no Day value.")
+            continue
+        grouped[key].append(record)
+        display_day_names.setdefault(key, day_name)
+
+    templates: list[ParsedWorkoutTemplate] = []
+    for key, group in grouped.items():
+        day_name = display_day_names.get(key) or raw_title
+        title_source = raw_title if len(grouped) == 1 and looks_like_workout_title(raw_title) else day_name
+        template = parse_csv_template_group(source_label, title_source, day_name, group, warnings)
+        if template.exercises:
+            templates.append(template)
+
+    if not templates:
+        warnings.append("No workout templates were found in the CSV.")
+
+    historical_sets: list[ParsedHistoricalSet] = []
+    if is_history_csv(source_label, raw_title):
+        historical_sets = parse_csv_historical_sets(source_label, records, warnings)
+    elif any(record.get("date") is not None for record in records):
+        warnings.append("CSV dated rows were used for template defaults only. To import completed set history, upload a file with Log or History in the filename.")
+
+    warnings.append("CSV imports support template/history rows only; Plan-tab prescriptions require an .xlsx workbook.")
+    return ParsedWorkoutPlan(templates=templates, historical_sets=historical_sets, parse_warnings=warnings)
+
+
+def parse_workout_plan_file(path: Path | bytes, *, filename: str | None = None) -> ParsedWorkoutPlan:
+    suffix = Path(filename or (path.name if isinstance(path, Path) else "")).suffix.lower()
+    if suffix == ".csv":
+        return parse_workout_plan_csv(path, source_name=filename)
+    if suffix == ".xlsx" or (isinstance(path, bytes) and not suffix):
+        return parse_workout_plan_xlsx(path)
+    raise ValueError("Workout plan uploads must be .xlsx or .csv files.")
+
+
 def preview_import_summary(parsed: ParsedWorkoutPlan) -> ImportSummary:
     day_groups = {(row.date, row.day_name) for row in parsed.historical_sets}
     set_keys = [(row.date, row.day_name, row.exercise_name, row.set_number) for row in parsed.historical_sets]
@@ -304,6 +359,211 @@ def locate_header(sheet: Any) -> tuple[int, dict[str, int]] | None:
         if required.issubset(mapped):
             return row[0].row, mapped
     return None
+
+
+def locate_csv_header(rows: list[list[str]]) -> tuple[int, dict[str, int]] | None:
+    for row_index, row in enumerate(rows[:50]):
+        mapped: dict[str, int] = {}
+        for column_index, value in enumerate(row):
+            key = normalize_key(value)
+            if key in HEADER_ALIASES:
+                mapped[HEADER_ALIASES[key]] = column_index
+        required = {"exercise", "set_number", "weight", "equipment_type"}
+        if required.issubset(mapped):
+            return row_index, mapped
+    return None
+
+
+def decode_csv_text(path: Path | bytes) -> str:
+    if isinstance(path, bytes):
+        raw = path
+    else:
+        raw = Path(path).read_bytes()
+    for encoding in ("utf-8-sig", "utf-8", "cp1252"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def first_non_empty_csv(rows: list[list[str]]) -> str | None:
+    for row in rows:
+        for value in row:
+            text = text_or_none(value)
+            if text:
+                return text
+    return None
+
+
+def looks_like_workout_title(value: str | None) -> bool:
+    if not value:
+        return False
+    key = normalize_key(value)
+    if key in HEADER_ALIASES or key in {"workoutplan", "workout", "sheet1"}:
+        return False
+    return bool(re.search(r"[a-zA-Z]", value)) and len(value.strip()) > 5
+
+
+def is_history_csv(source_name: str, title: str | None = None) -> bool:
+    key = normalize_key(source_name)
+    title_key = normalize_key(title)
+    return key in LOG_SHEET_NAMES or title_key in LOG_SHEET_NAMES or any(token in key or token in title_key for token in ("log", "history", "workoutlog"))
+
+
+def csv_workout_records(
+    rows: list[list[str]],
+    header: tuple[int, dict[str, int]],
+    fallback_day_name: str,
+    warnings: list[str],
+) -> list[dict[str, Any]]:
+    header_row, columns = header
+    records: list[dict[str, Any]] = []
+    current_date: date | None = None
+    current_week: int | None = None
+    current_day: str | None = None
+    current_exercise: str | None = None
+    for row_number, row in enumerate(rows[header_row + 1 :], start=header_row + 2):
+        if not any(text_or_none(cell) for cell in row):
+            continue
+        raw_date = date_or_none(cell_value(row, columns, "date"))
+        if raw_date is not None:
+            current_date = raw_date
+        raw_week = int_or_none(cell_value(row, columns, "week"))
+        if raw_week is not None:
+            current_week = raw_week
+        raw_day = text_or_none(cell_value(row, columns, "day"))
+        if raw_day and normalize_day_name(raw_day) != normalize_day_name(current_day or ""):
+            current_exercise = None
+        if raw_day:
+            current_day = raw_day
+        raw_exercise = text_or_none(cell_value(row, columns, "exercise"))
+        if raw_exercise:
+            current_exercise = raw_exercise
+        day_name = current_day or fallback_day_name
+        set_number = int_or_none(cell_value(row, columns, "set_number"))
+        if set_number is None:
+            continue
+        if not current_exercise:
+            warnings.append(f"CSV row {row_number}: skipped a set row with no exercise name.")
+            continue
+        equipment_type = text_or_none(cell_value(row, columns, "equipment_type"))
+        records.append(
+            {
+                "row_number": row_number,
+                "date": current_date,
+                "week": current_week,
+                "day_name": day_name,
+                "exercise_name": current_exercise,
+                "set_number": set_number,
+                "reps": int_or_none(cell_value(row, columns, "reps")),
+                "weight": float_or_none(cell_value(row, columns, "weight")),
+                "equipment_type": equipment_type,
+                "notes": text_or_none(cell_value(row, columns, "notes")),
+            }
+        )
+    return records
+
+
+def parse_csv_template_group(
+    source_label: str,
+    raw_title: str,
+    day_name: str,
+    rows: list[dict[str, Any]],
+    warnings: list[str],
+) -> ParsedWorkoutTemplate:
+    template_rows = csv_template_rows(rows)
+    title = clean_template_title(raw_title)
+    exercises_by_name: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    order: list[str] = []
+    for record in template_rows:
+        exercise_name = record["exercise_name"]
+        if exercise_name not in exercises_by_name:
+            order.append(exercise_name)
+        exercises_by_name[exercise_name].append(record)
+
+    exercises: list[ParsedExerciseTemplate] = []
+    for index, exercise_name in enumerate(order, start=1):
+        exercise_rows = exercises_by_name[exercise_name]
+        equipment = first_present(row.get("equipment_type") for row in exercise_rows)
+        notes = first_present(row.get("notes") for row in exercise_rows)
+        reps_values = [row["reps"] for row in exercise_rows if row.get("reps") is not None]
+        weight_values = [row["weight"] for row in exercise_rows if row.get("weight") is not None]
+        default_reps = modal_int(reps_values) or reps_from_notes(notes)
+        default_weight = modal_float(weight_values)
+        if is_suspicious_weight(exercise_name, default_weight):
+            warnings.append(f"{source_label}: {exercise_name} has a suspicious default weight of {default_weight:g} lb.")
+        category = derive_exercise_category(exercise_name, equipment)
+        exercises.append(
+            ParsedExerciseTemplate(
+                exercise_name=exercise_name,
+                category=category,
+                default_sets=len(exercise_rows),
+                default_reps=default_reps,
+                default_weight=default_weight,
+                equipment_type=equipment,
+                default_rest_seconds=default_rest_seconds_for_exercise(exercise_name, category, equipment),
+                notes=join_notes(equipment, notes, carry_time=equipment == "Carry-time"),
+                sequence_order=index,
+            )
+        )
+
+    weekday = extract_weekday(day_name) or extract_weekday(raw_title) or most_common_weekday(rows)
+    return ParsedWorkoutTemplate(
+        name=title,
+        day_name=day_name,
+        weekday=weekday,
+        focus=derive_template_focus(title),
+        description=template_description(title, day_name),
+        exercises=exercises,
+    )
+
+
+def csv_template_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    no_date_rows = [row for row in rows if row.get("date") is None]
+    if no_date_rows:
+        return no_date_rows
+    dated_rows = [row for row in rows if row.get("date") is not None]
+    if not dated_rows:
+        return rows
+    latest_date = max(row["date"] for row in dated_rows)
+    return [row for row in rows if row.get("date") == latest_date]
+
+
+def most_common_weekday(rows: list[dict[str, Any]]) -> int | None:
+    weekdays = [row["date"].weekday() for row in rows if row.get("date") is not None]
+    return Counter(weekdays).most_common(1)[0][0] if weekdays else None
+
+
+def parse_csv_historical_sets(source_label: str, records: list[dict[str, Any]], warnings: list[str]) -> list[ParsedHistoricalSet]:
+    parsed: list[ParsedHistoricalSet] = []
+    for record in records:
+        target_date = record.get("date")
+        day_name = record.get("day_name")
+        exercise_name = record.get("exercise_name")
+        set_number = record.get("set_number")
+        if target_date is None or not day_name or not exercise_name or set_number is None:
+            warnings.append(f"{source_label} row {record['row_number']}: skipped malformed historical set row.")
+            continue
+        equipment_type = record.get("equipment_type")
+        reps_or_seconds = record.get("reps")
+        is_carry_time = equipment_type == "Carry-time"
+        parsed.append(
+            ParsedHistoricalSet(
+                date=target_date,
+                week=record.get("week"),
+                day_name=day_name,
+                exercise_name=exercise_name,
+                set_number=set_number,
+                reps=None if is_carry_time else reps_or_seconds,
+                duration_seconds=reps_or_seconds if is_carry_time else None,
+                weight=record.get("weight"),
+                equipment_type=equipment_type,
+                notes=join_notes(equipment_type, record.get("notes"), carry_time=is_carry_time),
+                source_row=record.get("row_number"),
+            )
+        )
+    return parsed
 
 
 def parse_template_sheet(sheet: Any, header: tuple[int, dict[str, int]], warnings: list[str]) -> ParsedWorkoutTemplate:

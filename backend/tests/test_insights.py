@@ -224,7 +224,7 @@ def test_trend_metric_recalculation(client: TestClient, session: Session) -> Non
     session.add(RunLog(date=TODAY, distance=3, distance_unit="mi", duration_minutes=30, source="manual"))
     session.commit()
 
-    response = client.post("/insights/trends/recalculate")
+    response = client.post(f"/insights/trends/recalculate?start_date={TODAY.isoformat()}&end_date={TODAY.isoformat()}")
 
     assert response.status_code == 200
     metrics = response.json()

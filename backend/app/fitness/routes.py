@@ -76,7 +76,7 @@ from .plan_import import (
     estimate_template_duration,
     import_parsed_plan,
     linked_time_block_for_lifting_workout,
-    parse_workout_plan_xlsx,
+    parse_workout_plan_file,
 )
 from .progress import all_time_prs, exercise_history, exercise_weekly_summary, headline_stats, list_tracked_exercises, recent_prs, total_weekly_tonnage, workout_summary
 from .scheduling_hooks import (
@@ -812,8 +812,8 @@ async def upload_lifting_plan_import(
     session: Session = Depends(get_session),
 ) -> ImportSummary:
     filename = Path(file.filename or "workout-plan.xlsx").name
-    if Path(filename).suffix.lower() != ".xlsx":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Workout plan uploads must be .xlsx files.")
+    if Path(filename).suffix.lower() not in {".xlsx", ".csv"}:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Workout plan uploads must be .xlsx or .csv files.")
     contents = await file.read()
     if not contents:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded workout plan is empty.")
@@ -822,7 +822,7 @@ async def upload_lifting_plan_import(
     target = PLAN_IMPORT_DIR / f"{timestamp}-{filename}"
     target.write_bytes(contents)
     try:
-        parsed = parse_workout_plan_xlsx(contents)
+        parsed = parse_workout_plan_file(contents, filename=filename)
         summary = import_parsed_plan(session, parsed, mode=mode)  # type: ignore[arg-type]
     except Exception as exc:
         record_system_log(
