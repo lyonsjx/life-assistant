@@ -262,6 +262,36 @@ def test_csv_history_parser_imports_log_rows_when_filename_marks_history(tmp_pat
     assert {row.date for row in parsed.historical_sets} == {date(2026, 6, 1)}
 
 
+def test_csv_plan_parser_accepts_compact_sets_reps_load_shape(tmp_path: Path) -> None:
+    csv_path = tmp_path / "compact-plan.csv"
+    csv_path.write_text(
+        "\n".join(
+            [
+                "Workout,Exercise,Sets,Reps,Load,Equipment,Notes",
+                "Mon — Lower A (Squat),Back Squat,3,3,250,Barbell,",
+                "Mon — Lower A (Squat),RDL,3,8,185,Barbell,",
+                "Tue — Upper A,Bench Press,5,5,185,Barbell,",
+                "Tue — Upper A,Lat Pulldown,3,10,120,Cable,",
+            ]
+        )
+    )
+
+    parsed = parse_workout_plan_csv(csv_path)
+
+    assert [template.name for template in parsed.templates] == ["Lower A (Squat)", "Upper A"]
+    assert [template.weekday for template in parsed.templates] == [0, 1]
+    lower_a = parsed.templates[0]
+    upper_a = parsed.templates[1]
+    assert [(exercise.exercise_name, exercise.default_sets, exercise.default_reps, exercise.default_weight) for exercise in lower_a.exercises] == [
+        ("Back Squat", 3, 3, 250),
+        ("RDL", 3, 8, 185),
+    ]
+    assert [(exercise.exercise_name, exercise.default_sets, exercise.default_reps, exercise.default_weight) for exercise in upper_a.exercises] == [
+        ("Bench Press", 5, 5, 185),
+        ("Lat Pulldown", 3, 10, 120),
+    ]
+
+
 def test_upload_endpoint_imports_plan() -> None:
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(engine)

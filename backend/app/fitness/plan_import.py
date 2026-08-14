@@ -23,13 +23,30 @@ HEADER_ALIASES = {
     "date": "date",
     "week": "week",
     "day": "day",
+    "workout": "day",
+    "session": "day",
+    "template": "day",
     "exercise": "exercise",
+    "exercisename": "exercise",
+    "movement": "exercise",
     "set": "set_number",
+    "setnumber": "set_number",
+    "setno": "set_number",
+    "sets": "set_count",
+    "setcount": "set_count",
     "repssec": "reps",
+    "repsseconds": "reps",
     "reps": "reps",
+    "rep": "reps",
     "seconds": "reps",
     "weight": "weight",
+    "load": "weight",
+    "lbs": "weight",
+    "weightlbs": "weight",
     "unit": "equipment_type",
+    "equipment": "equipment_type",
+    "equipmenttype": "equipment_type",
+    "implement": "equipment_type",
     "volume": "volume",
     "notes": "notes",
 }
@@ -166,7 +183,7 @@ def parse_workout_plan_csv(path: Path | bytes, *, source_name: str | None = None
     warnings: list[str] = []
     header = locate_csv_header(rows)
     if header is None:
-        warnings.append("CSV did not include Exercise, Set, Weight, and Unit columns.")
+        warnings.append("CSV did not include enough workout columns. Include Exercise plus Set/Sets, Reps, or Weight.")
         return ParsedWorkoutPlan(parse_warnings=warnings)
 
     header_row, columns = header
@@ -186,7 +203,7 @@ def parse_workout_plan_csv(path: Path | bytes, *, source_name: str | None = None
     templates: list[ParsedWorkoutTemplate] = []
     for key, group in grouped.items():
         day_name = display_day_names.get(key) or raw_title
-        title_source = raw_title if len(grouped) == 1 and looks_like_workout_title(raw_title) else day_name
+        title_source = choose_csv_template_title(raw_title=raw_title, day_name=day_name)
         template = parse_csv_template_group(source_label, title_source, day_name, group, warnings)
         if template.exercises:
             templates.append(template)
@@ -368,8 +385,7 @@ def locate_csv_header(rows: list[list[str]]) -> tuple[int, dict[str, int]] | Non
             key = normalize_key(value)
             if key in HEADER_ALIASES:
                 mapped[HEADER_ALIASES[key]] = column_index
-        required = {"exercise", "set_number", "weight", "equipment_type"}
-        if required.issubset(mapped):
+        if "exercise" in mapped and ("set_number" in mapped or "set_count" in mapped or "reps" in mapped or "weight" in mapped):
             return row_index, mapped
     return None
 
@@ -400,9 +416,31 @@ def looks_like_workout_title(value: str | None) -> bool:
     if not value:
         return False
     key = normalize_key(value)
-    if key in HEADER_ALIASES or key in {"workoutplan", "workout", "sheet1"}:
+    if key in HEADER_ALIASES or key in GENERIC_CSV_TITLES:
         return False
     return bool(re.search(r"[a-zA-Z]", value)) and len(value.strip()) > 5
+
+
+GENERIC_CSV_TITLES = {
+    "csv",
+    "csvexport",
+    "csvworkoutplan",
+    "export",
+    "newprogram",
+    "program",
+    "sheet1",
+    "workout",
+    "workoutcsvexport",
+    "workoutplan",
+}
+
+
+def choose_csv_template_title(*, raw_title: str | None, day_name: str | None) -> str:
+    if day_name and looks_like_workout_title(day_name):
+        return day_name
+    if raw_title and looks_like_workout_title(raw_title):
+        return raw_title
+    return day_name or raw_title or "Imported Workout"
 
 
 def is_history_csv(source_name: str, title: str | None = None) -> bool:
@@ -442,26 +480,32 @@ def csv_workout_records(
             current_exercise = raw_exercise
         day_name = current_day or fallback_day_name
         set_number = int_or_none(cell_value(row, columns, "set_number"))
-        if set_number is None:
-            continue
+        set_count = int_or_none(cell_value(row, columns, "set_count"))
+        if set_number is None and set_count is None:
+            set_count = set_count_from_notes(text_or_none(cell_value(row, columns, "notes"))) or 1
         if not current_exercise:
             warnings.append(f"CSV row {row_number}: skipped a set row with no exercise name.")
             continue
         equipment_type = text_or_none(cell_value(row, columns, "equipment_type"))
-        records.append(
-            {
-                "row_number": row_number,
-                "date": current_date,
-                "week": current_week,
-                "day_name": day_name,
-                "exercise_name": current_exercise,
-                "set_number": set_number,
-                "reps": int_or_none(cell_value(row, columns, "reps")),
-                "weight": float_or_none(cell_value(row, columns, "weight")),
-                "equipment_type": equipment_type,
-                "notes": text_or_none(cell_value(row, columns, "notes")),
-            }
-        )
+        reps = int_or_none(cell_value(row, columns, "reps"))
+        weight = float_or_none(cell_value(row, columns, "weight"))
+        notes = text_or_none(cell_value(row, columns, "notes"))
+        set_numbers = [set_number] if set_number is not None else list(range(1, max(1, set_count or 1) + 1))
+        for expanded_set_number in set_numbers:
+            records.append(
+                {
+                    "row_number": row_number,
+                    "date": current_date,
+                    "week": current_week,
+                    "day_name": day_name,
+                    "exercise_name": current_exercise,
+                    "set_number": expanded_set_number,
+                    "reps": reps,
+                    "weight": weight,
+                    "equipment_type": equipment_type,
+                    "notes": notes,
+                }
+            )
     return records
 
 
@@ -508,7 +552,7 @@ def parse_csv_template_group(
             )
         )
 
-    weekday = extract_weekday(day_name) or extract_weekday(raw_title) or most_common_weekday(rows)
+    weekday = first_weekday(extract_weekday(day_name), extract_weekday(raw_title), most_common_weekday(rows))
     return ParsedWorkoutTemplate(
         name=title,
         day_name=day_name,
@@ -533,6 +577,13 @@ def csv_template_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def most_common_weekday(rows: list[dict[str, Any]]) -> int | None:
     weekdays = [row["date"].weekday() for row in rows if row.get("date") is not None]
     return Counter(weekdays).most_common(1)[0][0] if weekdays else None
+
+
+def first_weekday(*values: int | None) -> int | None:
+    for value in values:
+        if value is not None:
+            return value
+    return None
 
 
 def parse_csv_historical_sets(source_label: str, records: list[dict[str, Any]], warnings: list[str]) -> list[ParsedHistoricalSet]:
@@ -1070,6 +1121,13 @@ def reps_from_notes(notes: str | None) -> int | None:
     if not match:
         return None
     return int(match.group(2) or match.group(1))
+
+
+def set_count_from_notes(notes: str | None) -> int | None:
+    if not notes:
+        return None
+    match = re.search(r"(\d+)\s*[×x]\s*\d+", notes)
+    return int(match.group(1)) if match else None
 
 
 def join_notes(equipment_type: str | None, notes: str | None, *, carry_time: bool = False) -> str | None:
