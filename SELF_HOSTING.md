@@ -17,7 +17,7 @@ The current app is already split into two deployable services:
 
 The self-hosting setup adds:
 
-- `postgres` container with a persistent Docker volume.
+- `postgres` container with a persistent Docker volume mounted at `/var/lib/postgresql` for PostgreSQL 18 compatibility.
 - `backend` container on the private Compose network only.
 - `frontend` container bound to `127.0.0.1:8080`.
 - A self-host Nginx config that proxies `/api/*` to the backend container.
