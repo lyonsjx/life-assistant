@@ -24,6 +24,7 @@ frontend/.vite/
 .env
 .env.*
 !.env.example
+!.env.selfhost.example
 !backend/.env.example
 !backend/.env.production.example
 !frontend/.env.local.example
@@ -37,3 +38,8 @@ frontend/.env.*.local
 .dev/
 *.log
 backend/app/fitness/plan-imports/
+selfhost-data/
+backups/
+*.dump
+*.sql
+*.tar.gz
