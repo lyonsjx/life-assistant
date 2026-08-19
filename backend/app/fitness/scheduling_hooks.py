@@ -16,6 +16,10 @@ POWERLIFTING_TEMPLATE_WEEKDAYS = {
     "upper_a": 1,
     "lower_b": 3,
     "upper_b": 4,
+    "push": 0,
+    "pull": 1,
+    "legs": 3,
+    "upper": 4,
 }
 DAY_PREFIX_PATTERN = re.compile(
     r"^\s*(mon(?:day)?|tue(?:s|sday)?|wed(?:s|nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\s*(?:[—\-:]\s+)(.+)$",
@@ -88,6 +92,14 @@ def _weekday_for_lifting_template(template: LiftingWorkoutTemplate) -> int | Non
     if "lower b" in name or "deadlift" in name:
         return 3
     if "upper b" in name:
+        return 4
+    if "push" in name:
+        return 0
+    if "pull" in name:
+        return 1
+    if "leg" in name:
+        return 3
+    if re.search(r"\bupper\b", name):
         return 4
     return None
 

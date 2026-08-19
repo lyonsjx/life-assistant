@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, time
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -9,10 +9,12 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
+from app.fitness.scheduling_hooks import create_lifting_schedule_request
 from app.fitness.plan_import import extract_weekday, import_parsed_plan, parse_workout_plan_csv, parse_workout_plan_xlsx, preview_import_summary
 from app.fitness.seed import DEFAULT_TEMPLATE_NAMES, seed_default_fitness_data
 from app.main import app, seed_default_schedule_data
-from app.models import LiftingExerciseTemplate, LiftingPlanPrescription, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate
+from app.models import LiftingExerciseTemplate, LiftingPlanPrescription, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate, ScheduleRequest, TimeBlock
+from app.scheduling.planner_engine import process_pending_requests
 
 
 REFERENCE_XLSX = Path(__file__).resolve().parents[1] / "scripts" / "powerlifting_v2.0.xlsx"
@@ -166,6 +168,64 @@ def test_replace_mode_archives_unmatched_templates_and_preserves_history() -> No
         assert len(session.exec(select(LiftingSetLog)).all()) == 954
 
 
+def test_replace_mode_cancels_current_and_future_workouts_for_archived_templates() -> None:
+    csv_plan = "\n".join(
+        [
+            "Workout,Exercise,Sets,Reps,Load,Equipment,Notes",
+            "Mon — Push,Bench Press,3,5,185,Barbell,",
+        ]
+    ).encode()
+    parsed = parse_workout_plan_csv(csv_plan, source_name="new-plan.csv")
+    with session_for_import() as session:
+        old = LiftingWorkoutTemplate(name="Old Lower A", focus="lower_a", active=True)
+        session.add(old)
+        session.commit()
+        target_date = date.today()
+        old_workout = LiftingWorkout(
+            workout_template_id=old.id,
+            title=old.name,
+            planned_date=target_date,
+            focus=old.focus,
+            status="planned",
+            planned_duration_minutes=60,
+        )
+        session.add(old_workout)
+        session.commit()
+        session.refresh(old_workout)
+        create_lifting_schedule_request(session, old_workout)
+        process_pending_requests(session, start_date=target_date, end_date=target_date)
+        session.refresh(old_workout)
+        assert old_workout.planner_time_block_id is not None
+        stale_block = TimeBlock(
+            title=old_workout.title,
+            category="fitness",
+            date=target_date,
+            day_of_week=target_date.weekday(),
+            start_time=time(17, 0),
+            end_time=time(18, 0),
+            estimated_minutes=60,
+            source_type="LiftingWorkout",
+            source_id=old_workout.id,
+            status="scheduled",
+        )
+        session.add(stale_block)
+        session.commit()
+        session.refresh(stale_block)
+
+        import_parsed_plan(session, parsed, mode="replace")
+
+        session.refresh(old)
+        session.refresh(old_workout)
+        request = session.get(ScheduleRequest, old_workout.schedule_request_id)
+        block = session.get(TimeBlock, old_workout.planner_time_block_id)
+        stale_block = session.get(TimeBlock, stale_block.id)
+        assert old.active is False
+        assert old_workout.status == "cancelled"
+        assert request is not None and request.status == "cancelled"
+        assert block is not None and block.status == "cancelled"
+        assert stale_block is not None and stale_block.status == "cancelled"
+
+
 def test_day_of_week_extraction_from_template_names() -> None:
     assert extract_weekday("Mon — Lower A") == 0
     assert extract_weekday("Tue — Upper A") == 1
@@ -290,6 +350,40 @@ def test_csv_plan_parser_accepts_compact_sets_reps_load_shape(tmp_path: Path) ->
         ("Bench Press", 5, 5, 185),
         ("Lat Pulldown", 3, 10, 120),
     ]
+
+
+def test_csv_plan_import_schedules_push_pull_legs_upper_without_focus_collision(tmp_path: Path) -> None:
+    csv_path = tmp_path / "compact-four-day-plan.csv"
+    csv_path.write_text(
+        "\n".join(
+            [
+                "Workout,Exercise,Sets,Reps,Load,Equipment,Notes",
+                "Mon — Push,Bench Press,3,5,185,Barbell,",
+                "Tue — Pull,Barbell Row,3,8,155,Barbell,",
+                "Thu — Legs,Back Squat,3,5,225,Barbell,",
+                "Fri — Upper,Overhead Press,3,6,115,Barbell,",
+            ]
+        )
+    )
+    parsed = parse_workout_plan_csv(csv_path)
+
+    assert [(template.name, template.focus, template.weekday) for template in parsed.templates] == [
+        ("Push", "push", 0),
+        ("Pull", "pull", 1),
+        ("Legs", "legs", 3),
+        ("Upper", "upper", 4),
+    ]
+    with session_for_import() as session:
+        summary = import_parsed_plan(session, parsed)
+        workouts = session.exec(
+            select(LiftingWorkout)
+            .where(LiftingWorkout.status.in_(["planned", "scheduled"]))
+            .order_by(LiftingWorkout.planned_date, LiftingWorkout.id)
+        ).all()
+
+        assert summary.upcoming_workouts_scheduled == 16
+        assert {workout.focus for workout in workouts} == {"push", "pull", "legs", "upper"}
+        assert len(workouts) == 16
 
 
 def test_upload_endpoint_imports_plan() -> None:

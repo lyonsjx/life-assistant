@@ -397,3 +397,36 @@ def test_schedule_week_get_materializes_missing_imported_lifts(client: TestClien
         ((week_start + timedelta(days=3)).isoformat(), "Lower B (Deadlift)"),
         ((week_start + timedelta(days=4)).isoformat(), "Upper B (Bench Volume + Easy Run)"),
     ]
+
+
+def test_schedule_week_get_materializes_common_push_pull_legs_upper_split(client: TestClient) -> None:
+    week_start = week_start_for(date.today())
+    with Session(client.app.state.test_engine) as session:
+        for template in session.exec(select(LiftingWorkoutTemplate)).all():
+            template.active = False
+            session.add(template)
+        session.add_all(
+            [
+                LiftingWorkoutTemplate(name="Push", focus="push", active=True),
+                LiftingWorkoutTemplate(name="Pull", focus="pull", active=True),
+                LiftingWorkoutTemplate(name="Legs", focus="legs", active=True),
+                LiftingWorkoutTemplate(name="Upper", focus="upper", active=True),
+            ]
+        )
+        session.commit()
+
+    response = client.get("/schedule/week", params={"week_start": week_start.isoformat()})
+
+    assert response.status_code == 200
+    blocks = [
+        block
+        for day in response.json()["days"]
+        for block in day["time_blocks"]
+        if block["source_type"] == "LiftingWorkout"
+    ]
+    assert [(block["date"], block["title"]) for block in blocks] == [
+        ((week_start + timedelta(days=0)).isoformat(), "Push"),
+        ((week_start + timedelta(days=1)).isoformat(), "Pull"),
+        ((week_start + timedelta(days=3)).isoformat(), "Legs"),
+        ((week_start + timedelta(days=4)).isoformat(), "Upper"),
+    ]

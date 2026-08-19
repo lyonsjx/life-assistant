@@ -67,6 +67,7 @@ DAY_PREFIX_PATTERN = re.compile(
 )
 CANCELLED_DUPLICATE_NOTE = "cancellation_reason=dedup_cleanup_2026_05"
 CANCELLED_SEED_TEMPLATE_NOTE = "cancellation_reason=generic_seed_replaced_by_imported_plan"
+CANCELLED_REPLACED_TEMPLATE_NOTE = "cancellation_reason=template_replaced_by_new_plan"
 
 
 class ParsedExerciseTemplate(BaseModel):
@@ -259,6 +260,9 @@ def import_parsed_plan(session: Session, parsed: ParsedWorkoutPlan, *, mode: Lit
                 template.active = False
                 template.updated_at = utc_now()
                 session.add(template)
+                cancelled = cancel_current_and_future_template_workouts(session, template)
+                if cancelled:
+                    summary.warnings.append(f"Cancelled {cancelled} current/future workouts from replaced template '{template.name}'.")
         session.commit()
 
     template_map: dict[str, LiftingWorkoutTemplate] = {}
@@ -1010,6 +1014,18 @@ def derive_template_focus(name: str) -> str:
         return "upper_a"
     if "upper b" in lowered or ("bench" in lowered and ("volume" in lowered or "accessory" in lowered)):
         return "upper_b"
+    if re.search(r"\bpush\b", lowered):
+        return "push"
+    if re.search(r"\bpull\b", lowered):
+        return "pull"
+    if re.search(r"\blegs?\b", lowered):
+        return "legs"
+    if re.search(r"\bupper\b", lowered):
+        return "upper"
+    if re.search(r"\blower\b", lowered):
+        return "lower"
+    if re.search(r"\bfull\s*body\b", lowered):
+        return "full_body"
     if "deadlift" in lowered or "squat" in lowered:
         return "strength"
     if "bench" in lowered and ("volume" in lowered or "accessory" in lowered):
@@ -1185,6 +1201,31 @@ def linked_time_block_for_lifting_workout(session: Session, workout: LiftingWork
     ).first()
 
 
+def linked_time_blocks_for_lifting_workout(session: Session, workout: LiftingWorkout) -> list[TimeBlock]:
+    blocks: list[TimeBlock] = []
+    seen_ids: set[int] = set()
+    if workout.planner_time_block_id is not None:
+        block = session.get(TimeBlock, workout.planner_time_block_id)
+        if block is not None:
+            blocks.append(block)
+            if block.id is not None:
+                seen_ids.add(block.id)
+    if workout.id is None:
+        return blocks
+    for block in session.exec(
+        select(TimeBlock).where(
+            TimeBlock.source_type == "LiftingWorkout",
+            TimeBlock.source_id == workout.id,
+        )
+    ).all():
+        if block.id is not None and block.id in seen_ids:
+            continue
+        blocks.append(block)
+        if block.id is not None:
+            seen_ids.add(block.id)
+    return blocks
+
+
 def append_cancellation_note(notes: str | None, reason: str) -> str:
     if notes and reason in notes:
         return notes
@@ -1192,23 +1233,40 @@ def append_cancellation_note(notes: str | None, reason: str) -> str:
 
 
 def cancel_lifting_workout_triplet(session: Session, workout: LiftingWorkout, *, reason: str = CANCELLED_DUPLICATE_NOTE) -> None:
-    if workout.status == "cancelled":
-        return
-    workout.status = "cancelled"
-    workout.notes = append_cancellation_note(workout.notes, reason)
-    workout.updated_at = utc_now()
-    session.add(workout)
+    if workout.status != "cancelled":
+        workout.status = "cancelled"
+        workout.notes = append_cancellation_note(workout.notes, reason)
+        workout.updated_at = utc_now()
+        session.add(workout)
     if workout.schedule_request_id is not None:
         request = session.get(ScheduleRequest, workout.schedule_request_id)
         if request is not None:
             request.status = "cancelled"
             request.updated_at = utc_now()
             session.add(request)
-    block = linked_time_block_for_lifting_workout(session, workout)
-    if block is not None:
+    for block in linked_time_blocks_for_lifting_workout(session, workout):
         block.status = "cancelled"
         block.updated_at = utc_now()
         session.add(block)
+
+
+def cancel_current_and_future_template_workouts(session: Session, template: LiftingWorkoutTemplate) -> int:
+    if template.id is None:
+        return 0
+    start = week_start_for(date.today())
+    cancelled = 0
+    for workout in session.exec(
+        select(LiftingWorkout).where(
+            LiftingWorkout.workout_template_id == template.id,
+            LiftingWorkout.planned_date >= start,
+            LiftingWorkout.status.in_(["planned", "scheduled", "skipped"]),
+        )
+    ).all():
+        if workout.status == "cancelled":
+            continue
+        cancel_lifting_workout_triplet(session, workout, reason=CANCELLED_REPLACED_TEMPLATE_NOTE)
+        cancelled += 1
+    return cancelled
 
 
 def archive_seed_default_templates(session: Session) -> int:
