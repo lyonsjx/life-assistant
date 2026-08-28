@@ -2992,11 +2992,24 @@ export type LiftingWorkout = {
   prescribed_weights: Record<number, number>;
   prescription_week: number | null;
   prescription_warnings: string[];
+  progression_suggestions?: Record<number, LiftingProgressionSuggestion>;
   created_at: string;
   updated_at: string | null;
 };
 
-export type NewLiftingWorkout = Omit<LiftingWorkout, "id" | "created_at" | "updated_at" | "prescribed_weights" | "prescription_week" | "prescription_warnings">;
+export type LiftingProgressionSuggestion = {
+  exercise_template_id: number;
+  exercise_name: string;
+  suggested_weight: number | null;
+  baseline_weight: number | null;
+  previous_weight: number | null;
+  increment_lbs: number | null;
+  source: string;
+  decision: string;
+  reason: string;
+};
+
+export type NewLiftingWorkout = Omit<LiftingWorkout, "id" | "created_at" | "updated_at" | "prescribed_weights" | "prescription_week" | "prescription_warnings" | "progression_suggestions">;
 export type LiftingWorkoutUpdate = Partial<NewLiftingWorkout>;
 export type LiftingWorkoutRescheduleRequest = {
   planned_date: string;

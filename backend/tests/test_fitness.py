@@ -320,6 +320,182 @@ def test_lifting_workout_detail_applies_prescription_by_program_anchor_and_curve
     assert "Beyond program week 8" in beyond_payload["prescription_warnings"][0]
 
 
+def create_lifting_template_with_exercise(
+    client: TestClient,
+    *,
+    template_name: str,
+    focus: str,
+    exercise_name: str,
+    category: str,
+    default_sets: int,
+    default_reps: int,
+    default_weight: float,
+) -> tuple[dict, dict]:
+    template_response = client.post("/fitness/lifting/templates", json={"name": template_name, "focus": focus})
+    assert template_response.status_code == 201, template_response.text
+    template = template_response.json()
+    exercise_response = client.post(
+        f"/fitness/lifting/templates/{template['id']}/exercises",
+        json={
+            "workout_template_id": template["id"],
+            "exercise_name": exercise_name,
+            "category": category,
+            "default_sets": default_sets,
+            "default_reps": default_reps,
+            "default_weight": default_weight,
+            "default_weight_unit": "lb",
+            "sequence_order": 1,
+        },
+    )
+    assert exercise_response.status_code == 201, exercise_response.text
+    return template, exercise_response.json()
+
+
+def create_completed_lift_with_sets(
+    client: TestClient,
+    *,
+    template: dict,
+    exercise_name: str,
+    planned_date: date,
+    reps_by_set: list[int],
+    weight: float,
+) -> dict:
+    workout = client.post(
+        "/fitness/lifting/workouts",
+        json={
+            "workout_template_id": template["id"],
+            "title": template["name"],
+            "planned_date": planned_date.isoformat(),
+            "planned_duration_minutes": 60,
+            "focus": template["focus"],
+            "status": "completed",
+        },
+    ).json()
+    for index, reps in enumerate(reps_by_set, start=1):
+        response = client.post(
+            "/fitness/lifting/logs",
+            json={
+                "lifting_workout_id": workout["id"],
+                "exercise_name": exercise_name,
+                "set_number": index,
+                "reps": reps,
+                "weight": weight,
+                "weight_unit": "lb",
+                "completed": True,
+            },
+        )
+        assert response.status_code == 201, response.text
+    return workout
+
+
+def create_future_lift_for_template(client: TestClient, *, template: dict, planned_date: date) -> dict:
+    response = client.post(
+        "/fitness/lifting/workouts",
+        json={
+            "workout_template_id": template["id"],
+            "title": template["name"],
+            "planned_date": planned_date.isoformat(),
+            "planned_duration_minutes": 60,
+            "focus": template["focus"],
+            "status": "draft",
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_lifting_workout_detail_auto_progresses_after_completed_target_sets(client: TestClient) -> None:
+    template, exercise = create_lifting_template_with_exercise(
+        client,
+        template_name="Auto Progress Lower",
+        focus="lower",
+        exercise_name="Auto Progress Back Squat",
+        category="compound",
+        default_sets=3,
+        default_reps=3,
+        default_weight=250,
+    )
+    future_date = date.today() + timedelta(days=70)
+    create_completed_lift_with_sets(
+        client,
+        template=template,
+        exercise_name=exercise["exercise_name"],
+        planned_date=future_date - timedelta(days=7),
+        reps_by_set=[3, 3, 3],
+        weight=250,
+    )
+    future = create_future_lift_for_template(client, template=template, planned_date=future_date)
+
+    payload = client.get(f"/fitness/lifting/workouts/{future['id']}").json()
+
+    assert payload["prescribed_weights"][str(exercise["id"])] == 255
+    suggestion = payload["progression_suggestions"][str(exercise["id"])]
+    assert suggestion["source"] == "auto_progression"
+    assert suggestion["decision"] == "increase"
+    assert suggestion["previous_weight"] == 250
+    assert "Completed 3x3" in suggestion["reason"]
+
+
+def test_lifting_workout_detail_holds_after_partial_target_volume(client: TestClient) -> None:
+    template, exercise = create_lifting_template_with_exercise(
+        client,
+        template_name="Auto Progress Upper Hold",
+        focus="upper",
+        exercise_name="Auto Progress Bench Press",
+        category="compound",
+        default_sets=3,
+        default_reps=5,
+        default_weight=135,
+    )
+    future_date = date.today() + timedelta(days=77)
+    create_completed_lift_with_sets(
+        client,
+        template=template,
+        exercise_name=exercise["exercise_name"],
+        planned_date=future_date - timedelta(days=7),
+        reps_by_set=[5, 5, 3],
+        weight=135,
+    )
+    future = create_future_lift_for_template(client, template=template, planned_date=future_date)
+
+    payload = client.get(f"/fitness/lifting/workouts/{future['id']}").json()
+
+    assert payload["prescribed_weights"][str(exercise["id"])] == 135
+    suggestion = payload["progression_suggestions"][str(exercise["id"])]
+    assert suggestion["decision"] == "hold"
+    assert suggestion["increment_lbs"] == 2.5
+
+
+def test_lifting_workout_detail_backs_off_after_low_target_volume(client: TestClient) -> None:
+    template, exercise = create_lifting_template_with_exercise(
+        client,
+        template_name="Auto Progress Upper Backoff",
+        focus="upper",
+        exercise_name="Auto Progress Overhead Press",
+        category="compound",
+        default_sets=3,
+        default_reps=5,
+        default_weight=95,
+    )
+    future_date = date.today() + timedelta(days=84)
+    create_completed_lift_with_sets(
+        client,
+        template=template,
+        exercise_name=exercise["exercise_name"],
+        planned_date=future_date - timedelta(days=7),
+        reps_by_set=[5, 2, 2],
+        weight=95,
+    )
+    future = create_future_lift_for_template(client, template=template, planned_date=future_date)
+
+    payload = client.get(f"/fitness/lifting/workouts/{future['id']}").json()
+
+    assert payload["prescribed_weights"][str(exercise["id"])] == 92.5
+    suggestion = payload["progression_suggestions"][str(exercise["id"])]
+    assert suggestion["decision"] == "decrease"
+    assert "target volume" in suggestion["reason"]
+
+
 def test_generating_default_hybrid_plan(client: TestClient) -> None:
     response = client.post("/fitness/plans/generate-default-hybrid", json={"week_start_date": date.today().isoformat()})
 

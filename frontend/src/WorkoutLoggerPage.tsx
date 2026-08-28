@@ -107,12 +107,17 @@ function setKey(exerciseName: string, setNumber: number) {
   return `${exerciseName}::${setNumber}`;
 }
 
-function prescription(exercise: LiftingExerciseTemplate, prescribedWeight?: number, prescriptionWeek?: number | null) {
+function prescription(exercise: LiftingExerciseTemplate, prescribedWeight?: number, prescriptionWeek?: number | null, source?: string) {
   const sets = exercise.default_sets ?? 1;
   const reps = exercise.default_reps ? String(exercise.default_reps) : "?";
   const targetWeight = prescribedWeight ?? exercise.default_weight;
   const weight = targetWeight !== null && targetWeight !== undefined ? ` @ ${formatNumber(targetWeight)} ${exercise.default_weight_unit || "lb"}` : "";
-  const week = prescribedWeight !== undefined && prescriptionWeek ? ` · W${prescriptionWeek} prescription` : "";
+  const week =
+    prescribedWeight !== undefined && source === "auto_progression"
+      ? " · auto progression"
+      : prescribedWeight !== undefined && prescriptionWeek
+        ? ` · W${prescriptionWeek} prescription`
+        : "";
   return `${sets} x ${reps}${weight}${week}`;
 }
 
@@ -214,6 +219,10 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
 
   function prescribedWeightForExercise(exercise: LiftingExerciseTemplate) {
     return workout?.prescribed_weights?.[exercise.id];
+  }
+
+  function progressionForExercise(exercise: LiftingExerciseTemplate) {
+    return workout?.progression_suggestions?.[exercise.id] ?? null;
   }
 
   function updateExerciseTabFades() {
@@ -683,7 +692,12 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
           <div>
             <p className="text-sm font-semibold uppercase tracking-wide text-cyan-700">Current exercise</p>
             <h3 className="mt-1 text-3xl font-semibold text-slate-950">{activeExercise.exercise_name}</h3>
-            <p className="mt-2 text-base font-semibold text-slate-700">{prescription(activeExercise, prescribedWeightForExercise(activeExercise), workout.prescription_week)}</p>
+            <p className="mt-2 text-base font-semibold text-slate-700">{prescription(activeExercise, prescribedWeightForExercise(activeExercise), workout.prescription_week, progressionForExercise(activeExercise)?.source)}</p>
+            {progressionForExercise(activeExercise)?.source === "auto_progression" ? (
+              <p className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-950">
+                {progressionForExercise(activeExercise)?.reason}
+              </p>
+            ) : null}
             {activeExercise.notes ? <p className="mt-2 text-sm leading-6 text-stone-600">{activeExercise.notes}</p> : null}
             {workout.prescription_warnings.length ? (
               <div className="mt-2 grid gap-2">

@@ -32,7 +32,7 @@ from ..models import (
     LiftingExerciseTemplateCreate,
     LiftingExerciseTemplateRead,
     LiftingExerciseTemplateUpdate,
-    LiftingPlanPrescription,
+    LiftingProgressionSuggestionRead,
     LiftingSetLog,
     LiftingSetLogCreate,
     LiftingSetLogRead,
@@ -81,6 +81,7 @@ from .plan_import import (
     parse_workout_plan_file,
 )
 from .progress import all_time_prs, exercise_history, exercise_weekly_summary, headline_stats, list_tracked_exercises, recent_prs, total_weekly_tonnage, workout_summary
+from .progression import progression_for_workout
 from .scheduling_hooks import (
     create_lifting_schedule_request,
     create_next_week_fitness_requests,
@@ -372,74 +373,20 @@ def best_top_set(logs: list[LiftingSetLog]) -> LiftingSetLog | None:
 
 def lifting_workout_read(session: Session, workout: LiftingWorkout) -> dict:
     payload = LiftingWorkoutRead.model_validate(workout).model_dump()
-    prescribed_weights, prescription_week, warnings = prescribed_weights_for_workout(session, workout)
+    prescribed_weights, prescription_week, warnings, suggestions = progression_for_workout(session, workout)
     payload["prescribed_weights"] = prescribed_weights
     payload["prescription_week"] = prescription_week
     payload["prescription_warnings"] = warnings
+    payload["progression_suggestions"] = {
+        exercise_id: LiftingProgressionSuggestionRead(**suggestion.__dict__).model_dump()
+        for exercise_id, suggestion in suggestions.items()
+    }
     return payload
 
 
 def prescribed_weights_for_workout(session: Session, workout: LiftingWorkout) -> tuple[dict[int, float], int | None, list[str]]:
-    if workout.workout_template_id is None:
-        return {}, None, []
-    exercises = list(
-        session.exec(
-            select(LiftingExerciseTemplate)
-            .where(LiftingExerciseTemplate.workout_template_id == workout.workout_template_id)
-            .order_by(LiftingExerciseTemplate.sequence_order)
-        ).all()
-    )
-    exercise_ids = [exercise.id for exercise in exercises if exercise.id is not None]
-    if not exercise_ids:
-        return {}, None, []
-    prescriptions = list(
-        session.exec(
-            select(LiftingPlanPrescription).where(
-                LiftingPlanPrescription.exercise_template_id.in_(exercise_ids),
-            )
-        ).all()
-    )
-    if not prescriptions:
-        return {}, None, []
-    program_week = program_week_for_workout(session, workout)
-    if program_week is None:
-        return {}, None, []
-    prescribed: dict[int, float] = {}
-    warnings: list[str] = []
-    for prescription in prescriptions:
-        if prescription.exercise_template_id is None:
-            continue
-        loads = {int(week): weight for week, weight in prescription.week_loads_json.items() if str(week).isdigit()}
-        if not loads:
-            continue
-        target_week = program_week
-        max_week = max(loads)
-        if target_week > max_week:
-            target_week = max_week
-            warnings.append(f"Beyond program week {max_week} — using W{max_week} weights for {prescription.lift_name}.")
-        weight = loads.get(target_week)
-        if weight is not None:
-            prescribed[prescription.exercise_template_id] = weight
-    return prescribed, program_week, warnings
-
-
-def program_week_for_workout(session: Session, workout: LiftingWorkout) -> int | None:
-    settings = get_settings(session)
-    anchor = settings.program_anchor_date
-    if anchor is None:
-        if workout.workout_template_id is None:
-            return None
-        first_completed = session.exec(
-            select(LiftingWorkout)
-            .where(
-                LiftingWorkout.workout_template_id == workout.workout_template_id,
-                LiftingWorkout.status == "completed",
-            )
-            .order_by(LiftingWorkout.planned_date)
-        ).first()
-        anchor = first_completed.planned_date if first_completed else workout.planned_date
-    days = (workout.planned_date - anchor).days
-    return max(1, days // 7 + 1)
+    prescribed, prescription_week, warnings, _suggestions = progression_for_workout(session, workout)
+    return prescribed, prescription_week, warnings
 
 
 def sync_linked_time_block(session: Session, block_id: int | None, status_value: str) -> None:

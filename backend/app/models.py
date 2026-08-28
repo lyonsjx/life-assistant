@@ -3799,11 +3799,24 @@ class LiftingWorkoutCreate(LiftingWorkoutBase):
     pass
 
 
+class LiftingProgressionSuggestionRead(SQLModel):
+    exercise_template_id: int
+    exercise_name: str
+    suggested_weight: float | None = None
+    baseline_weight: float | None = None
+    previous_weight: float | None = None
+    increment_lbs: float | None = None
+    source: str
+    decision: str
+    reason: str
+
+
 class LiftingWorkoutRead(LiftingWorkoutBase):
     id: int
     prescribed_weights: dict[int, float] = Field(default_factory=dict)
     prescription_week: int | None = None
     prescription_warnings: list[str] = Field(default_factory=list)
+    progression_suggestions: dict[int, LiftingProgressionSuggestionRead] = Field(default_factory=dict)
     created_at: datetime
     updated_at: datetime | None
 

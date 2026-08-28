@@ -9,10 +9,8 @@ from ..models import (
     AllTimePR,
     ExerciseMomentum,
     ExerciseHistoryPoint,
-    FitnessSettings,
     HeadlineStats,
     LiftingExerciseTemplate,
-    LiftingPlanPrescription,
     LiftingSetLog,
     LiftingWorkout,
     NextWorkoutPreview,
@@ -24,6 +22,7 @@ from ..models import (
     utc_now,
 )
 from ..scheduling.time_utils import week_start_for
+from .progression import progression_for_workout
 
 
 def epley_e1rm(weight: float, reps: int) -> float:
@@ -561,47 +560,9 @@ def _prescribed_weights_for_workout(
     workout: LiftingWorkout,
     exercises: list[LiftingExerciseTemplate],
 ) -> dict[int, float]:
-    exercise_ids = [exercise.id for exercise in exercises if exercise.id is not None]
-    if not exercise_ids:
-        return {}
-    program_week = _program_week_for_workout(session, workout)
-    if program_week is None:
-        return {}
-    prescriptions = list(
-        session.exec(
-            select(LiftingPlanPrescription).where(LiftingPlanPrescription.exercise_template_id.in_(exercise_ids))
-        ).all()
-    )
-    prescribed: dict[int, float] = {}
-    for prescription in prescriptions:
-        if prescription.exercise_template_id is None:
-            continue
-        loads = {int(week): weight for week, weight in prescription.week_loads_json.items() if str(week).isdigit()}
-        if not loads:
-            continue
-        target_week = min(program_week, max(loads))
-        weight = loads.get(target_week)
-        if weight is not None:
-            prescribed[prescription.exercise_template_id] = weight
-    return prescribed
-
-
-def _program_week_for_workout(session: Session, workout: LiftingWorkout) -> int | None:
-    settings = session.exec(select(FitnessSettings).order_by(FitnessSettings.created_at.desc())).first()
-    anchor = settings.program_anchor_date if settings is not None else None
-    if anchor is None:
-        if workout.workout_template_id is None:
-            return None
-        first_completed = session.exec(
-            select(LiftingWorkout)
-            .where(
-                LiftingWorkout.workout_template_id == workout.workout_template_id,
-                LiftingWorkout.status == "completed",
-            )
-            .order_by(LiftingWorkout.planned_date)
-        ).first()
-        anchor = first_completed.planned_date if first_completed is not None else workout.planned_date
-    return max(1, (workout.planned_date - anchor).days // 7 + 1)
+    weights, _program_week, _warnings, _suggestions = progression_for_workout(session, workout)
+    allowed_ids = {exercise.id for exercise in exercises if exercise.id is not None}
+    return {exercise_id: weight for exercise_id, weight in weights.items() if exercise_id in allowed_ids}
 
 
 def _same_focus_workout_last_week(session: Session, workout: LiftingWorkout) -> LiftingWorkout | None:
