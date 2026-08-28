@@ -587,6 +587,32 @@ def test_logging_lift_sets_and_completing_workout(client: TestClient) -> None:
     assert completed.json()["status"] == "completed"
 
 
+def test_lifting_logs_can_filter_to_one_workout(client: TestClient) -> None:
+    first = client.post(
+        "/fitness/lifting/workouts",
+        json={"title": "Upper A", "planned_date": date.today().isoformat(), "planned_duration_minutes": 60, "focus": "upper", "status": "planned"},
+    ).json()
+    second = client.post(
+        "/fitness/lifting/workouts",
+        json={"title": "Lower A", "planned_date": date.today().isoformat(), "planned_duration_minutes": 60, "focus": "lower", "status": "planned"},
+    ).json()
+    first_log = client.post(
+        "/fitness/lifting/logs",
+        json={"lifting_workout_id": first["id"], "exercise_name": "Bench Press", "set_number": 1, "reps": 5, "weight": 135, "weight_unit": "lb", "completed": True},
+    )
+    second_log = client.post(
+        "/fitness/lifting/logs",
+        json={"lifting_workout_id": second["id"], "exercise_name": "Back Squat", "set_number": 1, "reps": 5, "weight": 225, "weight_unit": "lb", "completed": True},
+    )
+
+    response = client.get(f"/fitness/lifting/logs?lifting_workout_id={first['id']}")
+
+    assert first_log.status_code == 201
+    assert second_log.status_code == 201
+    assert response.status_code == 200
+    assert [log["lifting_workout_id"] for log in response.json()] == [first["id"]]
+
+
 def test_lifting_workout_summary_volume_top_sets_and_pr_detection(client: TestClient) -> None:
     previous = client.post(
         "/fitness/lifting/workouts",

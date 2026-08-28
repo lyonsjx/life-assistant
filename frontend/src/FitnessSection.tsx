@@ -25,7 +25,6 @@ import {
   getGarminSummary,
   getGarminSyncRuns,
   getGarminVo2Max,
-  getLiftingLogs,
   getLiftingAllTimePrs,
   getLiftingExercises,
   getLiftingHeadlineStats,
@@ -36,7 +35,6 @@ import {
   getLiftingTemplates,
   getLiftingWorkouts,
   getRecentLiftingPrs,
-  getRunLogs,
   getRunningWorkouts,
   recalculateFitnessMetrics,
   rescheduleLiftingWorkout,
@@ -73,7 +71,6 @@ import type {
   LiftingWorkoutRescheduleRequest,
   LiftingProgressExercise,
   LiftingProgressWeek,
-  LiftingSetLog,
   LiftingWorkout,
   LiftingWorkoutSummary,
   LiftingWorkoutTemplate,
@@ -83,7 +80,6 @@ import type {
   NewRunLog,
   NewRunningWorkout,
   PRRecord,
-  RunLog,
   RunningWorkout,
   WorkoutPlanImportSummary,
 } from "./types";
@@ -201,6 +197,10 @@ function formatDate(value: string | null | undefined) {
   return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(`${value}T00:00:00`));
 }
 
+function isActiveWorkoutStatus(status: string) {
+  return ["planned", "scheduled"].includes(status.toLowerCase());
+}
+
 function formatDateTime(value: string | null | undefined) {
   if (!value) return "Not yet";
   return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
@@ -219,11 +219,16 @@ function settledValue<T>(result: PromiseSettledResult<T>, fallback: T): T {
   return result.status === "fulfilled" ? result.value : fallback;
 }
 
-const inputClass = "min-h-10 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100";
-const buttonClass = "inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:cursor-not-allowed disabled:bg-stone-400";
-const secondaryButtonClass = "inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800 disabled:cursor-not-allowed disabled:opacity-60";
+const inputClass = "min-h-11 rounded-md border border-stone-300 px-3 py-2 text-sm outline-none transition focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100";
+const buttonClass = "inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-cyan-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-900 disabled:cursor-not-allowed disabled:bg-stone-400";
+const secondaryButtonClass = "inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-cyan-700 hover:text-cyan-800 disabled:cursor-not-allowed disabled:opacity-60";
 
-export default function FitnessSection({ onStartLiftingWorkout }: { onStartLiftingWorkout?: (workoutId: number) => void }) {
+type FitnessSectionProps = {
+  onStartLiftingWorkout?: (workoutId: number) => void;
+  onScheduleChanged?: () => Promise<void> | void;
+};
+
+export default function FitnessSection({ onStartLiftingWorkout, onScheduleChanged }: FitnessSectionProps) {
   const { confirm, confirmationDialog } = useConfirmDialog();
   const [activeTab, setActiveTab] = useState<FitnessView>("lifting");
   const [dashboard, setDashboard] = useState<FitnessDashboardSummary | null>(null);
@@ -232,8 +237,6 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
   const [lifts, setLifts] = useState<LiftingWorkout[]>([]);
   const [templates, setTemplates] = useState<LiftingWorkoutTemplate[]>([]);
   const [templateDetails, setTemplateDetails] = useState<Record<number, LiftingWorkoutTemplateDetail>>({});
-  const [runLogs, setRunLogs] = useState<RunLog[]>([]);
-  const [liftingLogs, setLiftingLogs] = useState<LiftingSetLog[]>([]);
   const [liftingProgress, setLiftingProgress] = useState<LiftingProgressExercise[]>([]);
   const [trackedExercises, setTrackedExercises] = useState<string[]>([]);
   const [trackedExerciseProgress, setTrackedExerciseProgress] = useState<LiftingProgressExercise[]>([]);
@@ -262,7 +265,14 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
   const [showAdhocLiftForm, setShowAdhocLiftForm] = useState(false);
   const [adhocLiftForm, setAdhocLiftForm] = useState<LiftingWorkoutFromTemplateRequest>(initialAdhocLift);
   const [movingLiftId, setMovingLiftId] = useState<number | null>(null);
-  const [moveLiftForm, setMoveLiftForm] = useState<LiftingWorkoutRescheduleRequest>({ planned_date: localTomorrow, start_time: null, end_time: null, notes_for_change: null });
+  const [moveLiftForm, setMoveLiftForm] = useState<LiftingWorkoutRescheduleRequest>({
+    planned_date: localTomorrow,
+    start_time: null,
+    end_time: null,
+    notes_for_change: null,
+    target_date_conflict_strategy: "keep",
+    swap_with_lifting_workout_id: null,
+  });
   const [completedLiftSummary, setCompletedLiftSummary] = useState<LiftingWorkoutSummary | null>(null);
   const [runLogForm, setRunLogForm] = useState<NewRunLog>(initialRunLog);
   const [liftLogForm, setLiftLogForm] = useState<NewLiftingSetLog>(initialLiftLog);
@@ -292,14 +302,12 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
     setError(null);
     setWarning(null);
     try {
-      const [dashboardData, planData, runData, liftData, templateData, runLogData, liftLogData] = await Promise.all([
+      const [dashboardData, planData, runData, liftData, templateData] = await Promise.all([
         getFitnessDashboard(weekStart),
         getFitnessPlans(),
         getRunningWorkouts(),
         getLiftingWorkouts(),
         getLiftingTemplates(),
-        getRunLogs(),
-        getLiftingLogs(),
       ]);
       setDashboard(dashboardData);
       setPlans(planData);
@@ -313,9 +321,6 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
         }
         return next;
       });
-      setRunLogs(runLogData);
-      setLiftingLogs(liftLogData);
-
       const latestCompletedLift = [...liftData]
         .filter((lift) => lift.status === "completed")
         .sort((left, right) => (right.updated_at ?? right.created_at).localeCompare(left.updated_at ?? left.created_at))[0];
@@ -392,6 +397,13 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
     try {
       await action();
       await loadFitness();
+      if (onScheduleChanged) {
+        try {
+          await onScheduleChanged();
+        } catch {
+          setWarning("Fitness saved, but Today or Planner did not refresh. Refresh the app if Home still looks stale.");
+        }
+      }
       setMessage(successMessage);
     } catch (caught) {
       setMessage(null);
@@ -493,6 +505,8 @@ export default function FitnessSection({ onStartLiftingWorkout }: { onStartLifti
       start_time: null,
       end_time: null,
       notes_for_change: "Moved from Fitness.",
+      target_date_conflict_strategy: "keep",
+      swap_with_lifting_workout_id: null,
     });
   }
 
@@ -1877,57 +1891,148 @@ function WorkoutList({
       {!workouts.length ? (
         <EmptyState title="No workouts yet." description="Create a workout or generate the default hybrid plan. Planned workouts are sent to Planner automatically." className="py-5" />
       ) : (
-        <div className="grid gap-3">
-          {workouts.slice(0, 12).map((workout) => (
-            <article key={workout.id} className="rounded-lg border border-stone-200 bg-stone-50 p-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <WorkoutRow workout={workout} type={type} />
-                <div className="flex flex-wrap gap-2">
-                  {type === "lift" && onStart ? (
-                    <button type="button" className={buttonClass} onClick={() => onStart(workout.id)}>
-                      <Activity className="h-4 w-4" aria-hidden="true" />
-                      Start
-                    </button>
-                  ) : null}
-                  {type === "lift" && onMove ? (
-                    <button type="button" className={secondaryButtonClass} onClick={() => onMove(workout as LiftingWorkout)}>
-                      Move...
-                    </button>
-                  ) : null}
-                  <button type="button" className={secondaryButtonClass} onClick={() => void onSchedule(workout.id)}>
-                    <CalendarPlus className="h-4 w-4" aria-hidden="true" />
-                    Request Planner Time
-                  </button>
-                  <button type="button" className={secondaryButtonClass} onClick={() => void onComplete(workout.id)}>
-                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                    Complete
-                  </button>
-                  <button type="button" className={secondaryButtonClass} onClick={() => void onSkip(workout.id)}>
-                    <SkipForward className="h-4 w-4" aria-hidden="true" />
-                    Skip
-                  </button>
-                </div>
-              </div>
-              {type === "lift" && movingWorkoutId === workout.id && moveForm && onMoveFormChange && onMoveSubmit ? (
-                <form onSubmit={onMoveSubmit} className="mt-4 grid gap-3 border-t border-stone-200 pt-4 sm:grid-cols-3">
-                  <FormField id={`fitness-move-date-${workout.id}`} label="Move to date" required>
-                    <input id={`fitness-move-date-${workout.id}`} className={inputClass} type="date" value={moveForm.planned_date} onChange={(event) => onMoveFormChange({ ...moveForm, planned_date: event.target.value })} />
-                  </FormField>
-                  <FormField id={`fitness-move-start-${workout.id}`} label="Start time" optional helperText="Leave blank to keep its current Planner time.">
-                    <input id={`fitness-move-start-${workout.id}`} className={inputClass} type="time" value={moveForm.start_time ?? ""} onChange={(event) => onMoveFormChange({ ...moveForm, start_time: event.target.value })} />
-                  </FormField>
-                  <FormField id={`fitness-move-end-${workout.id}`} label="End time" optional helperText="Leave blank to keep its current Planner time.">
-                    <input id={`fitness-move-end-${workout.id}`} className={inputClass} type="time" value={moveForm.end_time ?? ""} onChange={(event) => onMoveFormChange({ ...moveForm, end_time: event.target.value })} />
-                  </FormField>
-                  <div className="flex flex-wrap gap-2 sm:col-span-3">
-                    <button className={buttonClass}>Move workout</button>
-                    {onCancelMove ? <button type="button" className={secondaryButtonClass} onClick={onCancelMove}>Cancel</button> : null}
+          <div className="grid gap-3">
+            {workouts.slice(0, 12).map((workout) => {
+              const liftWorkout = type === "lift" ? (workout as LiftingWorkout) : null;
+              const targetDateLiftConflicts =
+                liftWorkout && moveForm
+                  ? (workouts as LiftingWorkout[]).filter(
+                      (candidate) =>
+                        candidate.id !== liftWorkout.id &&
+                        candidate.planned_date === moveForm.planned_date &&
+                        isActiveWorkoutStatus(candidate.status),
+                    )
+                  : [];
+              const moveConflictValue =
+                moveForm?.target_date_conflict_strategy === "swap" && moveForm.swap_with_lifting_workout_id
+                  ? `swap:${moveForm.swap_with_lifting_workout_id}`
+                  : moveForm?.target_date_conflict_strategy === "replace"
+                    ? "replace"
+                    : "keep";
+              return (
+                <article key={workout.id} className="rounded-lg border border-stone-200 bg-stone-50 p-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <WorkoutRow workout={workout} type={type} />
+                    <div className="flex flex-wrap gap-2">
+                      {type === "lift" && onStart ? (
+                        <button type="button" className={buttonClass} onClick={() => onStart(workout.id)}>
+                          <Activity className="h-4 w-4" aria-hidden="true" />
+                          Start
+                        </button>
+                      ) : null}
+                      {type === "lift" && onMove ? (
+                        <button type="button" className={secondaryButtonClass} onClick={() => onMove(workout as LiftingWorkout)}>
+                          Move...
+                        </button>
+                      ) : null}
+                      <button type="button" className={secondaryButtonClass} onClick={() => void onSchedule(workout.id)}>
+                        <CalendarPlus className="h-4 w-4" aria-hidden="true" />
+                        Request Planner Time
+                      </button>
+                      <button type="button" className={secondaryButtonClass} onClick={() => void onComplete(workout.id)}>
+                        <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                        Complete
+                      </button>
+                      <button type="button" className={secondaryButtonClass} onClick={() => void onSkip(workout.id)}>
+                        <SkipForward className="h-4 w-4" aria-hidden="true" />
+                        Skip
+                      </button>
+                    </div>
                   </div>
-                </form>
-              ) : null}
-            </article>
-          ))}
-        </div>
+                  {type === "lift" && movingWorkoutId === workout.id && moveForm && onMoveFormChange && onMoveSubmit ? (
+                    <form onSubmit={onMoveSubmit} className="mt-4 grid gap-3 border-t border-stone-200 pt-4 sm:grid-cols-3">
+                      <FormField id={`fitness-move-date-${workout.id}`} label="Move to date" required>
+                        <div className="grid gap-2">
+                          <input
+                            id={`fitness-move-date-${workout.id}`}
+                            className={inputClass}
+                            type="date"
+                            value={moveForm.planned_date}
+                            onChange={(event) =>
+                              onMoveFormChange({
+                                ...moveForm,
+                                planned_date: event.target.value,
+                                target_date_conflict_strategy: "keep",
+                                swap_with_lifting_workout_id: null,
+                              })
+                            }
+                          />
+                          <button
+                            type="button"
+                            className={`${secondaryButtonClass} w-fit px-3`}
+                            onClick={() =>
+                              onMoveFormChange({
+                                ...moveForm,
+                                planned_date: localToday,
+                                target_date_conflict_strategy: "keep",
+                                swap_with_lifting_workout_id: null,
+                              })
+                            }
+                          >
+                            Move to today
+                          </button>
+                        </div>
+                      </FormField>
+                      <FormField id={`fitness-move-start-${workout.id}`} label="Start time" optional helperText="Leave blank to keep its current Planner time.">
+                        <input id={`fitness-move-start-${workout.id}`} className={inputClass} type="time" value={moveForm.start_time ?? ""} onChange={(event) => onMoveFormChange({ ...moveForm, start_time: event.target.value })} />
+                      </FormField>
+                      <FormField id={`fitness-move-end-${workout.id}`} label="End time" optional helperText="Leave blank to keep its current Planner time.">
+                        <input id={`fitness-move-end-${workout.id}`} className={inputClass} type="time" value={moveForm.end_time ?? ""} onChange={(event) => onMoveFormChange({ ...moveForm, end_time: event.target.value })} />
+                      </FormField>
+                      {targetDateLiftConflicts.length ? (
+                        <FormField
+                          id={`fitness-move-resolution-${workout.id}`}
+                          label="Target day handling"
+                          helperText={`${targetDateLiftConflicts.length} active lift${targetDateLiftConflicts.length === 1 ? "" : "s"} already on that date.`}
+                          className="sm:col-span-3"
+                        >
+                          <select
+                            id={`fitness-move-resolution-${workout.id}`}
+                            className={`${inputClass} w-full`}
+                            value={moveConflictValue}
+                            onChange={(event) => {
+                              const value = event.target.value;
+                              if (value.startsWith("swap:")) {
+                                onMoveFormChange({
+                                  ...moveForm,
+                                  target_date_conflict_strategy: "swap",
+                                  swap_with_lifting_workout_id: Number(value.replace("swap:", "")),
+                                });
+                              } else if (value === "replace") {
+                                onMoveFormChange({
+                                  ...moveForm,
+                                  target_date_conflict_strategy: "replace",
+                                  swap_with_lifting_workout_id: null,
+                                });
+                              } else {
+                                onMoveFormChange({
+                                  ...moveForm,
+                                  target_date_conflict_strategy: "keep",
+                                  swap_with_lifting_workout_id: null,
+                                });
+                              }
+                            }}
+                          >
+                            <option value="keep">Keep both workouts</option>
+                            {targetDateLiftConflicts.map((candidate) => (
+                              <option key={candidate.id} value={`swap:${candidate.id}`}>
+                                Swap with {candidate.title}
+                              </option>
+                            ))}
+                            <option value="replace">Replace target-day lifts</option>
+                          </select>
+                        </FormField>
+                      ) : null}
+                      <div className="flex flex-wrap gap-2 sm:col-span-3">
+                        <button className={buttonClass}>Move workout</button>
+                        {onCancelMove ? <button type="button" className={secondaryButtonClass} onClick={onCancelMove}>Cancel</button> : null}
+                      </div>
+                    </form>
+                  ) : null}
+                </article>
+              );
+            })}
+          </div>
       )}
     </section>
   );

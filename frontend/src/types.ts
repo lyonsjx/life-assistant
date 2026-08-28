@@ -3003,6 +3003,8 @@ export type LiftingWorkoutRescheduleRequest = {
   start_time?: string | null;
   end_time?: string | null;
   notes_for_change?: string | null;
+  target_date_conflict_strategy?: "keep" | "swap" | "replace";
+  swap_with_lifting_workout_id?: number | null;
 };
 export type LiftingWorkoutFromTemplateRequest = {
   workout_template_id: number;

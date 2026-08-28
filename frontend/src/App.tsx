@@ -313,6 +313,10 @@ function isStructuralTodayBlock(block: TimeBlock) {
   return structuralTodayBlockCategories.has(category) || structuralTodayBlockTitles.has(title);
 }
 
+function isActiveScheduleStatus(status: string | null | undefined) {
+  return !["completed", "skipped", "cancelled", "archived"].includes((status ?? "").toLowerCase());
+}
+
 function isMealPlanEntryBlock(block: TimeBlock) {
   return block.source_type === "meal_plan_entry";
 }
@@ -780,7 +784,7 @@ function AppContent() {
   const atRiskHabitStreaks = useMemo(() => visibleHabitStreaks.filter((streak) => streak.at_risk), [visibleHabitStreaks]);
 
   const activeTodayBlocks = useMemo(
-    () => (todayDashboard?.today_time_blocks ?? []).filter((block) => !["completed", "skipped", "cancelled"].includes(block.status.toLowerCase())),
+    () => (todayDashboard?.today_time_blocks ?? []).filter((block) => isActiveScheduleStatus(block.status)),
     [todayDashboard],
   );
 
@@ -835,16 +839,22 @@ function AppContent() {
       ? "Workout is planned; Planner is finding the slot"
       : "No workout on deck";
   const todayLiftToStart = useMemo(() => {
+    for (const block of activeTodayBlocks) {
+      const id = numberValue(block.source_id);
+      if (id !== null && block.source_type === "LiftingWorkout") {
+        return { id, title: block.title };
+      }
+    }
     for (const item of todayDashboard?.fitness_today ?? []) {
       const id = numberValue(item.id);
       const type = textValue(item.type, "").toLowerCase();
       const status = textValue(item.status, "planned").toLowerCase();
-      if (id !== null && type === "lift" && !["completed", "skipped", "cancelled"].includes(status)) {
+      if (id !== null && type === "lift" && isActiveScheduleStatus(status)) {
         return { id, title: workoutTitle(item) };
       }
     }
     return null;
-  }, [todayDashboard]);
+  }, [activeTodayBlocks, todayDashboard]);
   const latestStepsRecord = todayDashboard?.garmin_summary?.latest_steps as Record<string, unknown> | null | undefined;
   const latestStepsText = typeof latestStepsRecord?.steps === "number" ? `${latestStepsRecord.steps.toLocaleString()} steps latest` : "Steps appear after Garmin sync";
   const latestVo2Record = todayDashboard?.garmin_summary?.latest_vo2_max as Record<string, unknown> | null | undefined;
@@ -856,7 +866,7 @@ function AppContent() {
   const upcomingBlocks = useMemo(() => {
     const blocks = scheduleWeek?.days.flatMap((day) => day.time_blocks) ?? [];
     return blocks
-      .filter((block) => block.date >= todayKey && !["completed", "skipped", "cancelled"].includes(block.status))
+      .filter((block) => block.date >= todayKey && isActiveScheduleStatus(block.status))
       .sort((a, b) => `${a.date} ${a.start_time}`.localeCompare(`${b.date} ${b.start_time}`))
       .slice(0, 5);
   }, [scheduleWeek, todayKey]);
@@ -1513,7 +1523,12 @@ function AppContent() {
   }
 
   async function refreshCurrentSchedule() {
-    setScheduleWeek(await getScheduleWeek(plannerWeekStart));
+    const [week, todaySummary] = await Promise.all([
+      getScheduleWeek(plannerWeekStart),
+      getTodayDashboard(todayKey),
+    ]);
+    setScheduleWeek(week);
+    setTodayDashboard(todaySummary);
   }
 
   async function handleFindAnotherSlot() {
@@ -3404,7 +3419,7 @@ function AppContent() {
         ) : activeView === "housework" ? (
           <HouseworkSection />
         ) : activeView === "fitness" ? (
-          <FitnessSection onStartLiftingWorkout={openWorkoutLogger} />
+          <FitnessSection onStartLiftingWorkout={openWorkoutLogger} onScheduleChanged={refreshCurrentSchedule} />
         ) : activeView === "reminders" ? (
           <RemindersSection />
         ) : activeView === "insights" ? (

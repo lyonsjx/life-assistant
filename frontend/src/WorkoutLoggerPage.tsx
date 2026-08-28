@@ -34,6 +34,8 @@ type RestTimerState = {
   finishedAt: number | null;
 } | null;
 
+type LoggerHistoryStatus = "idle" | "loading" | "ready" | "failed";
+
 type Props = {
   workoutId: number | null;
   onBackToPlanner: () => void;
@@ -142,7 +144,10 @@ function previousExerciseSummary(
   currentWorkoutId: number,
   workouts: LiftingWorkout[],
   logs: LiftingSetLog[],
+  historyStatus: LoggerHistoryStatus,
 ) {
+  if (historyStatus === "loading") return "Recent history is loading...";
+  if (historyStatus === "failed") return "Recent history could not load, but logging still works.";
   const logsByWorkout = new Map<number, LiftingSetLog[]>();
   for (const log of logs) {
     if (!log.lifting_workout_id || log.lifting_workout_id === currentWorkoutId || log.exercise_name !== exerciseName) continue;
@@ -161,6 +166,13 @@ function currentWorkoutLogs(workoutId: number | null, logs: LiftingSetLog[]) {
   return workoutId ? logs.filter((log) => log.lifting_workout_id === workoutId) : [];
 }
 
+function mergeLogs(current: LiftingSetLog[], incoming: LiftingSetLog[]) {
+  const byId = new Map<number, LiftingSetLog>();
+  for (const log of incoming) byId.set(log.id, log);
+  for (const log of current) byId.set(log.id, log);
+  return Array.from(byId.values()).sort((left, right) => right.created_at.localeCompare(left.created_at));
+}
+
 export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackToFitness }: Props) {
   const [workout, setWorkout] = useState<LiftingWorkout | null>(null);
   const [templateDetail, setTemplateDetail] = useState<LiftingWorkoutTemplateDetail | null>(null);
@@ -175,12 +187,14 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
   const [restTimer, setRestTimer] = useState<RestTimerState>(null);
   const [currentExerciseIndex, setCurrentExerciseIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
+  const [historyStatus, setHistoryStatus] = useState<LoggerHistoryStatus>("idle");
   const [savingSetKey, setSavingSetKey] = useState<string | null>(null);
   const [isFinishing, setIsFinishing] = useState(false);
   const [finishSummary, setFinishSummary] = useState<LiftingWorkoutSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const restFinishCueRef = useRef<number | null>(null);
+  const loggerLoadIdRef = useRef(0);
   const exerciseTabsRef = useRef<HTMLDivElement | null>(null);
   const activeExerciseTabRef = useRef<HTMLButtonElement | null>(null);
   const [exerciseTabFades, setExerciseTabFades] = useState({ left: false, right: false });
@@ -213,42 +227,74 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
   }
 
   async function loadWorkoutLogger() {
+    const loadId = loggerLoadIdRef.current + 1;
+    loggerLoadIdRef.current = loadId;
     if (!workoutId) {
       setWorkout(null);
       setTemplateDetail(null);
       setFitnessSettings(null);
       setAllWorkouts([]);
       setLogs([]);
+      setHistoryStatus("idle");
       setIsLoading(false);
       return;
     }
 
     setIsLoading(true);
     setError(null);
+    setHistoryStatus("idle");
+    setAllWorkouts([]);
+    setLogs([]);
     try {
       const loadedWorkout = await getLiftingWorkout(workoutId);
-      const [loadedLogs, loadedWorkouts, loadedTemplate, loadedSettings] = await Promise.all([
-        getLiftingLogs(),
-        getLiftingWorkouts(),
+      const [loadedLogs, loadedTemplate, loadedSettings] = await Promise.all([
+        getLiftingLogs({
+          liftingWorkoutId: workoutId,
+          timeoutMs: 12_000,
+          timeoutMessage: "This workout is taking too long to load. Refresh Fitness and try opening it again.",
+        }),
         loadedWorkout.workout_template_id ? getLiftingTemplate(loadedWorkout.workout_template_id) : Promise.resolve(null),
         getFitnessSettings().catch(() => null),
       ]);
+      if (loggerLoadIdRef.current !== loadId) return;
       setWorkout(loadedWorkout);
       setLogs(loadedLogs);
-      setAllWorkouts(loadedWorkouts);
       setTemplateDetail(loadedTemplate);
       setFitnessSettings(loadedSettings);
       setFinishSummary(null);
       setCurrentExerciseIndex(0);
+      setIsLoading(false);
+
+      setHistoryStatus("loading");
+      Promise.all([
+        getLiftingLogs({
+          timeoutMs: 20_000,
+          timeoutMessage: "Recent lifting history timed out.",
+        }),
+        getLiftingWorkouts(),
+      ])
+        .then(([historyLogs, loadedWorkouts]) => {
+          if (loggerLoadIdRef.current !== loadId) return;
+          setLogs((current) => mergeLogs(current, historyLogs));
+          setAllWorkouts(loadedWorkouts);
+          setHistoryStatus("ready");
+        })
+        .catch(() => {
+          if (loggerLoadIdRef.current !== loadId) return;
+          setHistoryStatus("failed");
+        });
     } catch (caught) {
+      if (loggerLoadIdRef.current !== loadId) return;
       setError(friendlyErrorMessage(caught, "Unable to load this workout."));
-    } finally {
       setIsLoading(false);
     }
   }
 
   useEffect(() => {
     void loadWorkoutLogger();
+    return () => {
+      loggerLoadIdRef.current += 1;
+    };
   }, [workoutId]);
 
   useEffect(() => {
@@ -647,7 +693,7 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
               </div>
             ) : null}
             <p className="mt-3 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm font-semibold text-stone-700">
-              {previousExerciseSummary(activeExercise.exercise_name, workout.id, allWorkouts, logs)}
+              {previousExerciseSummary(activeExercise.exercise_name, workout.id, allWorkouts, logs, historyStatus)}
             </p>
           </div>
 

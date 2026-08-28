@@ -110,6 +110,17 @@ function recordPlannerLoadTiming(entry: PlannerLoadTiming) {
   console.info("life-assistant:planner-load", entry);
 }
 
+function activeLiftBlocksOnDate(blocks: TimeBlock[], targetDate: string, movingSourceId: number | null) {
+  return blocks.filter(
+    (candidate) =>
+      candidate.source_type === "LiftingWorkout" &&
+      candidate.source_id !== null &&
+      candidate.source_id !== movingSourceId &&
+      candidate.date === targetDate &&
+      !["completed", "skipped", "cancelled", "archived"].includes(candidate.status.toLowerCase()),
+  );
+}
+
 async function timedPlannerLoad<T>(endpoint: string, phase: PlannerLoadPhase, callback: () => Promise<T>): Promise<T> {
   const shouldMeasure = isPlannerLoadMeasurementEnabled();
   const startedAt = shouldMeasure ? performance.now() : 0;
@@ -449,11 +460,28 @@ export default function PlannerCalendarPage({
       const startTime = dateToTime(arg.event.start);
       const endTime = dateToTime(end);
       if (block.source_type === "LiftingWorkout" && block.source_id) {
+        const targetLiftBlocks = activeLiftBlocksOnDate(allBlocks, targetDate, block.source_id);
+        let targetDateConflictStrategy: "keep" | "swap" = "keep";
+        let swapWithLiftingWorkoutId: number | null = null;
+        if (targetLiftBlocks.length === 1) {
+          const targetLift = targetLiftBlocks[0];
+          const shouldSwap = await confirm({
+            title: "Swap lift days?",
+            description: `${targetLift.title} is already on ${targetDate}. Swap will move it into "${block.title}"'s old slot; cancel will only move "${block.title}" if the time is free.`,
+            confirmLabel: "Swap workouts",
+          });
+          if (shouldSwap) {
+            targetDateConflictStrategy = "swap";
+            swapWithLiftingWorkoutId = targetLift.source_id;
+          }
+        }
         await rescheduleLiftingWorkout(block.source_id, {
           planned_date: targetDate,
           start_time: startTime,
           end_time: endTime,
           notes_for_change: "Moved from Planner drag-and-drop.",
+          target_date_conflict_strategy: targetDateConflictStrategy,
+          swap_with_lifting_workout_id: swapWithLiftingWorkoutId,
         });
       } else {
         await updateTimeBlock(block.id, {

@@ -88,6 +88,12 @@ def _create_workout_from_template(client: TestClient, *, template_id: int, plann
     return response.json()
 
 
+def _blocks_for_date(client: TestClient, target_date: date) -> list[dict]:
+    start = week_start_for(target_date)
+    week = client.get(f"/schedule/week?week_start={start.isoformat()}").json()
+    return [block for day in week["days"] for block in day["time_blocks"] if block["date"] == target_date.isoformat()]
+
+
 def test_reschedule_cleans_up_dupes_in_target_week(client: TestClient) -> None:
     target_date = date.today() + timedelta(days=35)
     target_week = week_start_for(target_date)
@@ -110,6 +116,68 @@ def test_reschedule_cleans_up_dupes_in_target_week(client: TestClient) -> None:
     loser_after = next(workout for workout in workouts if workout["id"] == loser["id"])
     assert loser_after["status"] == "cancelled"
     assert "dedup_cleanup_2026_05" in (loser_after["notes"] or "")
+
+
+def test_reschedule_can_swap_with_target_day_lift(client: TestClient) -> None:
+    target_date = week_start_for(date.today() + timedelta(days=70))
+    old_date = target_date + timedelta(days=1)
+    lower_template = _create_template(client, name="Lower A", focus="lower")
+    upper_template = _create_template(client, name="Upper A", focus="upper")
+    lower = _create_workout_from_template(client, template_id=lower_template["id"], planned_date=target_date, start="10:00", end="11:00")
+    upper = _create_workout_from_template(client, template_id=upper_template["id"], planned_date=old_date, start="12:00", end="13:00")
+
+    response = client.post(
+        f"/fitness/lifting/workouts/{upper['id']}/reschedule",
+        json={
+            "planned_date": target_date.isoformat(),
+            "start_time": "10:00",
+            "end_time": "11:00",
+            "target_date_conflict_strategy": "swap",
+            "swap_with_lifting_workout_id": lower["id"],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    moved = response.json()
+    assert moved["planned_date"] == target_date.isoformat()
+    workouts = client.get("/fitness/lifting/workouts").json()
+    lower_after = next(workout for workout in workouts if workout["id"] == lower["id"])
+    assert lower_after["planned_date"] == old_date.isoformat()
+    assert lower_after["status"] == "scheduled"
+    old_blocks = _blocks_for_date(client, old_date)
+    lower_block = next(block for block in old_blocks if block["source_type"] == "LiftingWorkout" and block["source_id"] == lower["id"])
+    assert lower_block["start_time"] == "12:00:00"
+    assert lower_block["end_time"] == "13:00:00"
+
+
+def test_reschedule_can_replace_target_day_lifts(client: TestClient) -> None:
+    target_date = week_start_for(date.today() + timedelta(days=84))
+    old_date = target_date + timedelta(days=1)
+    lower_template = _create_template(client, name="Lower A", focus="lower")
+    upper_template = _create_template(client, name="Upper A", focus="upper")
+    lower = _create_workout_from_template(client, template_id=lower_template["id"], planned_date=target_date, start="10:00", end="11:00")
+    upper = _create_workout_from_template(client, template_id=upper_template["id"], planned_date=old_date, start="12:00", end="13:00")
+
+    response = client.post(
+        f"/fitness/lifting/workouts/{upper['id']}/reschedule",
+        json={
+            "planned_date": target_date.isoformat(),
+            "start_time": "10:00",
+            "end_time": "11:00",
+            "target_date_conflict_strategy": "replace",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    moved = response.json()
+    assert moved["planned_date"] == target_date.isoformat()
+    workouts = client.get("/fitness/lifting/workouts").json()
+    lower_after = next(workout for workout in workouts if workout["id"] == lower["id"])
+    assert lower_after["status"] == "skipped"
+    with Session(client.app.state.test_engine) as session:
+        lower_block = session.get(TimeBlock, lower["planner_time_block_id"])
+        assert lower_block is not None
+        assert lower_block.status == "skipped"
 
 
 def test_reschedule_updates_block_title_to_clean_template_name(client: TestClient) -> None:

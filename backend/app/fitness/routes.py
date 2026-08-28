@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
@@ -75,6 +76,7 @@ from .plan_import import (
     duplicate_lifting_workouts_for_focus_week,
     estimate_template_duration,
     import_parsed_plan,
+    linked_time_blocks_for_lifting_workout,
     linked_time_block_for_lifting_workout,
     parse_workout_plan_file,
 )
@@ -131,6 +133,8 @@ class LiftingWorkoutRescheduleRequest(BaseModel):
     start_time: time | None = None
     end_time: time | None = None
     notes_for_change: str | None = Field(default=None, max_length=500)
+    target_date_conflict_strategy: Literal["keep", "swap", "replace"] = "keep"
+    swap_with_lifting_workout_id: int | None = None
 
 
 class LiftingWorkoutFromTemplateRequest(BaseModel):
@@ -254,6 +258,96 @@ def append_change_note(existing: str | None, note: str | None) -> str | None:
         return existing
     stamped = f"Schedule change: {note.strip()}"
     return f"{existing.rstrip()}\n\n{stamped}" if existing else stamped
+
+
+def active_lifting_workouts_on_date(session: Session, target_date: date, *, exclude_ids: set[int]) -> list[LiftingWorkout]:
+    workouts = list(
+        session.exec(
+            select(LiftingWorkout)
+            .where(
+                LiftingWorkout.planned_date == target_date,
+                LiftingWorkout.status.in_(["planned", "scheduled"]),
+            )
+            .order_by(LiftingWorkout.created_at)
+        ).all()
+    )
+    return [workout for workout in workouts if workout.id is not None and workout.id not in exclude_ids]
+
+
+def move_lifting_triplet(
+    session: Session,
+    *,
+    workout: LiftingWorkout,
+    request: ScheduleRequest,
+    block: TimeBlock | None,
+    title: str,
+    focus: str | None,
+    target_date: date,
+    start_time: time,
+    end_time: time,
+    note: str | None = None,
+) -> TimeBlock | None:
+    request.title = title
+    request.earliest_date = target_date
+    request.latest_date = target_date
+    request.preferred_days = str(target_date.weekday())
+    request.status = "scheduled"
+    request.updated_at = utc_now()
+
+    workout.planned_date = target_date
+    workout.title = title
+    if focus is not None:
+        workout.focus = focus
+    workout.status = "scheduled"
+    workout.schedule_request_id = request.id
+    workout.notes = append_change_note(workout.notes, note)
+    workout.updated_at = utc_now()
+
+    if block is None:
+        request.status = "pending"
+        session.add(request)
+        session.add(workout)
+        session.commit()
+        block = convert_request_to_time_block(session, request, target_date=target_date, start_time=start_time, end_time=end_time)
+    else:
+        weekly_plan = get_or_create_weekly_plan(session, target_date)
+        daily_plan = get_or_create_daily_plan(session, weekly_plan, target_date)
+        block.weekly_plan_id = weekly_plan.id
+        block.daily_plan_id = daily_plan.id
+        block.date = target_date
+        block.day_of_week = target_date.weekday()
+        block.start_time = start_time
+        block.end_time = end_time
+        block.title = title
+        block.status = "scheduled"
+        block.updated_at = utc_now()
+        if block.sync_to_google_calendar:
+            block.google_sync_status = "not_synced"
+            block.google_sync_error = None
+        request.generated_time_block_id = block.id
+        workout.planner_time_block_id = block.id
+        session.add(block)
+
+    session.add(request)
+    session.add(workout)
+    return block
+
+
+def skip_lifting_triplet(session: Session, workout: LiftingWorkout, *, reason: str) -> None:
+    workout.status = "skipped"
+    workout.notes = append_change_note(workout.notes, reason)
+    workout.updated_at = utc_now()
+    session.add(workout)
+    if workout.schedule_request_id is not None:
+        request = session.get(ScheduleRequest, workout.schedule_request_id)
+        if request is not None:
+            request.status = "skipped"
+            request.updated_at = utc_now()
+            session.add(request)
+    for block in linked_time_blocks_for_lifting_workout(session, workout):
+        block.status = "skipped"
+        block.updated_at = utc_now()
+        session.add(block)
 
 
 def end_time_from_duration(start: time, minutes: int) -> time:
@@ -1008,19 +1102,79 @@ def reschedule_lifting_workout(workout_id: int, payload: LiftingWorkoutReschedul
     template = session.get(LiftingWorkoutTemplate, workout.workout_template_id) if workout.workout_template_id is not None else None
     target_focus = template.focus if template is not None else workout.focus
     target_title = clean_template_title(template.name if template is not None else workout.title)
-    duplicate_workouts = duplicate_lifting_workouts_for_focus_week(session, focus=target_focus, planned_date=payload.planned_date, keep_id=workout.id)
-    duplicate_block_ids = {
+    old_date = workout.planned_date
+    old_start_time = block.start_time if block is not None else start_time
+    old_end_time = block.end_time if block is not None else end_time
+    target_date_lifts = active_lifting_workouts_on_date(session, payload.planned_date, exclude_ids={workout.id} if workout.id is not None else set())
+
+    swap_workout: LiftingWorkout | None = None
+    swap_request: ScheduleRequest | None = None
+    swap_block: TimeBlock | None = None
+    replaced_workouts: list[LiftingWorkout] = []
+    if payload.target_date_conflict_strategy == "swap":
+        if payload.swap_with_lifting_workout_id is not None:
+            swap_workout = session.get(LiftingWorkout, payload.swap_with_lifting_workout_id)
+            if swap_workout is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Swap workout not found")
+            if swap_workout.id == workout.id:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Choose a different workout to swap with.")
+            if swap_workout.status not in {"planned", "scheduled"}:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only planned or scheduled workouts can be swapped.")
+        elif len(target_date_lifts) == 1:
+            swap_workout = target_date_lifts[0]
+        elif target_date_lifts:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Pick the target-day workout to swap with.")
+        else:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="There is no active target-day workout to swap with.")
+        if swap_workout.planned_date != payload.planned_date:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The swap workout must be on the target date.")
+        swap_request = session.get(ScheduleRequest, swap_workout.schedule_request_id) if swap_workout.schedule_request_id is not None else None
+        if swap_request is None:
+            swap_request = create_lifting_schedule_request(session, swap_workout)
+            session.refresh(swap_workout)
+        swap_block = linked_lifting_time_block(session, swap_workout)
+        old_slot_ignored_block_ids = {block.id} if block is not None and block.id is not None else set()
+        old_slot_overlap = overlap_for_lifting_move(
+            session,
+            target_date=old_date,
+            start_time=old_start_time,
+            end_time=old_end_time,
+            current_block_id=swap_block.id if swap_block is not None else None,
+            ignored_block_ids=old_slot_ignored_block_ids,
+        )
+        if old_slot_overlap is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=format_overlap_detail(old_slot_overlap))
+    elif payload.target_date_conflict_strategy == "replace":
+        replaced_workouts = target_date_lifts
+
+    managed_target_ids = {
+        managed.id
+        for managed in [swap_workout, *replaced_workouts]
+        if managed is not None and managed.id is not None
+    }
+    duplicate_workouts = [
+        duplicate
+        for duplicate in duplicate_lifting_workouts_for_focus_week(session, focus=target_focus, planned_date=payload.planned_date, keep_id=workout.id)
+        if duplicate.id not in managed_target_ids
+    ]
+    ignored_block_ids = {
         duplicate_block.id
         for duplicate in duplicate_workouts
         if (duplicate_block := linked_time_block_for_lifting_workout(session, duplicate)) is not None and duplicate_block.id is not None
     }
+    if swap_block is not None and swap_block.id is not None:
+        ignored_block_ids.add(swap_block.id)
+    for replaced in replaced_workouts:
+        for replaced_block in linked_time_blocks_for_lifting_workout(session, replaced):
+            if replaced_block.id is not None:
+                ignored_block_ids.add(replaced_block.id)
     overlapping = overlap_for_lifting_move(
         session,
         target_date=payload.planned_date,
         start_time=start_time,
         end_time=end_time,
         current_block_id=block.id if block else None,
-        ignored_block_ids=duplicate_block_ids,
+        ignored_block_ids=ignored_block_ids,
     )
     if overlapping is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=format_overlap_detail(overlapping))
@@ -1029,53 +1183,42 @@ def reschedule_lifting_workout(workout_id: int, payload: LiftingWorkoutReschedul
         "workout": workout.model_dump(),
         "schedule_request": request.model_dump() if request else None,
         "time_block": block.model_dump() if block else None,
+        "swap_workout": swap_workout.model_dump() if swap_workout else None,
+        "replaced_workouts": [replaced.model_dump() for replaced in replaced_workouts],
     }
-    old_date = workout.planned_date
-    request.title = target_title
-    request.earliest_date = payload.planned_date
-    request.latest_date = payload.planned_date
-    request.preferred_days = str(payload.planned_date.weekday())
-    request.status = "scheduled"
-    request.updated_at = utc_now()
-
-    workout.planned_date = payload.planned_date
-    workout.title = target_title
-    workout.focus = target_focus
-    workout.status = "scheduled"
-    workout.schedule_request_id = request.id
-    workout.notes = append_change_note(workout.notes, payload.notes_for_change)
-    workout.updated_at = utc_now()
-
-    if block is None:
-        request.status = "pending"
-        session.add(request)
-        session.add(workout)
-        session.commit()
-        try:
-            block = convert_request_to_time_block(session, request, target_date=payload.planned_date, start_time=start_time, end_time=end_time)
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    else:
-        weekly_plan = get_or_create_weekly_plan(session, payload.planned_date)
-        daily_plan = get_or_create_daily_plan(session, weekly_plan, payload.planned_date)
-        block.weekly_plan_id = weekly_plan.id
-        block.daily_plan_id = daily_plan.id
-        block.date = payload.planned_date
-        block.day_of_week = payload.planned_date.weekday()
-        block.start_time = start_time
-        block.end_time = end_time
-        block.title = target_title
-        block.status = "scheduled"
-        block.updated_at = utc_now()
-        if block.sync_to_google_calendar:
-            block.google_sync_status = "not_synced"
-            block.google_sync_error = None
-        request.generated_time_block_id = block.id
-        workout.planner_time_block_id = block.id
-        session.add(block)
-
-    session.add(request)
-    session.add(workout)
+    try:
+        if swap_workout is not None and swap_request is not None:
+            swap_template = session.get(LiftingWorkoutTemplate, swap_workout.workout_template_id) if swap_workout.workout_template_id is not None else None
+            swap_title = clean_template_title(swap_template.name if swap_template is not None else swap_workout.title)
+            swap_focus = swap_template.focus if swap_template is not None else swap_workout.focus
+            move_lifting_triplet(
+                session,
+                workout=swap_workout,
+                request=swap_request,
+                block=swap_block,
+                title=swap_title,
+                focus=swap_focus,
+                target_date=old_date,
+                start_time=old_start_time,
+                end_time=old_end_time,
+                note=f"Swapped with {target_title}.",
+            )
+        for replaced in replaced_workouts:
+            skip_lifting_triplet(session, replaced, reason=f"Replaced by {target_title} on {payload.planned_date.isoformat()}.")
+        move_lifting_triplet(
+            session,
+            workout=workout,
+            request=request,
+            block=block,
+            title=target_title,
+            focus=target_focus,
+            target_date=payload.planned_date,
+            start_time=start_time,
+            end_time=end_time,
+            note=payload.notes_for_change,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     for duplicate in duplicate_workouts:
         cancel_lifting_workout_triplet(session, duplicate, reason=CANCELLED_DUPLICATE_NOTE)
     session.commit()
@@ -1095,6 +1238,9 @@ def reschedule_lifting_workout(workout_id: int, payload: LiftingWorkoutReschedul
             "start_time": start_time.isoformat(),
             "end_time": end_time.isoformat(),
             "notes_for_change": payload.notes_for_change,
+            "target_date_conflict_strategy": payload.target_date_conflict_strategy,
+            "swapped_workout_id": swap_workout.id if swap_workout is not None else None,
+            "replaced_workout_ids": [replaced.id for replaced in replaced_workouts],
         },
     )
     return lifting_workout_read(session, workout)
@@ -1255,8 +1401,14 @@ def lifting_progress(
 
 
 @router.get("/lifting/logs", response_model=list[LiftingSetLogRead])
-def list_lifting_logs(session: Session = Depends(get_session)) -> list[LiftingSetLog]:
-    return list(session.exec(select(LiftingSetLog).order_by(LiftingSetLog.created_at.desc())).all())
+def list_lifting_logs(
+    lifting_workout_id: int | None = Query(default=None),
+    session: Session = Depends(get_session),
+) -> list[LiftingSetLog]:
+    statement = select(LiftingSetLog)
+    if lifting_workout_id is not None:
+        statement = statement.where(LiftingSetLog.lifting_workout_id == lifting_workout_id)
+    return list(session.exec(statement.order_by(LiftingSetLog.created_at.desc())).all())
 
 
 @router.post("/lifting/logs", response_model=LiftingSetLogRead, status_code=status.HTTP_201_CREATED)

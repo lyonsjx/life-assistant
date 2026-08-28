@@ -3190,8 +3190,14 @@ export function skipLiftingWorkout(workoutId: number): Promise<LiftingWorkout> {
   return request<LiftingWorkout>(`/fitness/lifting/workouts/${workoutId}/skip`, { method: "POST" });
 }
 
-export function getLiftingLogs(): Promise<LiftingSetLog[]> {
-  return request<LiftingSetLog[]>("/fitness/lifting/logs");
+export function getLiftingLogs(options?: { liftingWorkoutId?: number; timeoutMs?: number; timeoutMessage?: string }): Promise<LiftingSetLog[]> {
+  const params = new URLSearchParams();
+  if (options?.liftingWorkoutId !== undefined) params.set("lifting_workout_id", String(options.liftingWorkoutId));
+  const query = params.toString();
+  return request<LiftingSetLog[]>(`/fitness/lifting/logs${query ? `?${query}` : ""}`, {
+    timeoutMs: options?.timeoutMs,
+    timeoutMessage: options?.timeoutMessage,
+  });
 }
 
 export function createLiftingLog(log: NewLiftingSetLog): Promise<LiftingSetLog> {
