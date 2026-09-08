@@ -5,7 +5,7 @@ from __future__ import annotations
 from alembic import op
 from sqlmodel import Session
 
-revision = "0047_sync_lifting_workouts_from_blocks"
+revision = "0047_lift_block_sync"
 down_revision = "0046_repair_lift_plan"
 branch_labels = None
 depends_on = None

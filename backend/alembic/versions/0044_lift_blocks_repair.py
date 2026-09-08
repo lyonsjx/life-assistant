@@ -11,7 +11,7 @@ from alembic import op
 from sqlmodel import Session
 
 revision = "0044_lift_blocks_repair"
-down_revision = "0044_repair_lifting_planner_blocks"
+down_revision = "0043_sync_lifting_block_titles"
 branch_labels = None
 depends_on = None
 
