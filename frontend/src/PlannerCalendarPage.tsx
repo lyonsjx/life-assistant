@@ -458,12 +458,12 @@ export default function PlannerCalendarPage({
     }
 
     const end = arg.event.end ?? new Date(arg.event.start.getTime() + Math.max(15, block.estimated_minutes) * 60_000);
+    setCalendarMessage(null);
+    setCalendarConstraint(null);
+    const targetDate = formatDateKey(arg.event.start);
+    const startTime = dateToTime(arg.event.start);
+    const endTime = dateToTime(end);
     try {
-      setCalendarMessage(null);
-      setCalendarConstraint(null);
-      const targetDate = formatDateKey(arg.event.start);
-      const startTime = dateToTime(arg.event.start);
-      const endTime = dateToTime(end);
       if (block.source_type === "LiftingWorkout" && block.source_id) {
         const targetLiftBlocks = activeLiftBlocksOnDate(allBlocks, targetDate, block.source_id);
         let targetDateConflictStrategy: "keep" | "swap" = "keep";
@@ -495,9 +495,6 @@ export default function PlannerCalendarPage({
           end_time: endTime,
         });
       }
-      await loadVisibleRange(undefined, undefined, "interaction", { force: true });
-      await onRefreshSchedule();
-      setCalendarMessage(`Moved "${block.title}" to ${targetDate} at ${startTime}.`);
     } catch (caught) {
       const message = friendlyErrorMessage(caught, "Unable to move time block.");
       setCalendarError(message);
@@ -505,7 +502,17 @@ export default function PlannerCalendarPage({
         setCalendarConstraint(recoveryForMovedBlock(block, arg.event.start, end));
       }
       arg.revert();
+      return;
     }
+
+    try {
+      await loadVisibleRange(undefined, undefined, "interaction", { force: true });
+      await onRefreshSchedule();
+      setCalendarError(null);
+    } catch (caught) {
+      setCalendarError(friendlyErrorMessage(caught, "Moved, but the Planner could not refresh. Sign in again if prompted, then refresh the page."));
+    }
+    setCalendarMessage(`Moved "${block.title}" to ${targetDate} at ${startTime}.`);
   }
 
   async function handleFindConstraintSlot() {

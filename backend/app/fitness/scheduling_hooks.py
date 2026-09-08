@@ -5,7 +5,17 @@ from datetime import date, timedelta
 
 from sqlmodel import Session, select
 
-from ..models import LiftingWorkout, LiftingWorkoutTemplate, RunningWorkout, ScheduleRequest, ScheduleRequestCreate, TimeBlock, utc_now
+from ..models import (
+    DailyPlan,
+    LiftingWorkout,
+    LiftingWorkoutTemplate,
+    RunningWorkout,
+    ScheduleRequest,
+    ScheduleRequestCreate,
+    TimeBlock,
+    WeeklyPlan,
+    utc_now,
+)
 from ..scheduling.schedule_requests import create_schedule_request
 
 
@@ -71,6 +81,30 @@ def _reset_stale_scheduled_request(session: Session, request: ScheduleRequest) -
 
 def _week_start(value: date) -> date:
     return value - timedelta(days=value.weekday())
+
+
+def _get_or_create_weekly_plan_without_commit(session: Session, target_date: date) -> WeeklyPlan:
+    week_start = _week_start(target_date)
+    plan = session.exec(select(WeeklyPlan).where(WeeklyPlan.week_start == week_start)).first()
+    if plan is None:
+        plan = WeeklyPlan(week_start=week_start)
+        session.add(plan)
+        session.flush()
+    return plan
+
+
+def _get_or_create_daily_plan_without_commit(session: Session, weekly_plan: WeeklyPlan, target_date: date) -> DailyPlan:
+    plan = session.exec(select(DailyPlan).where(DailyPlan.date == target_date)).first()
+    if plan is None:
+        plan = DailyPlan(
+            weekly_plan_id=weekly_plan.id,
+            date=target_date,
+            day_of_week=target_date.weekday(),
+            status="draft",
+        )
+        session.add(plan)
+        session.flush()
+    return plan
 
 
 def _clean_template_title(title: str) -> str:
@@ -223,11 +257,7 @@ def create_lifting_schedule_request(session: Session, workout: LiftingWorkout, *
     if existing is not None:
         block = _active_generated_block(session, existing)
         if block is not None:
-            workout.schedule_request_id = existing.id
-            workout.planner_time_block_id = block.id
-            workout.status = "scheduled"
-            workout.updated_at = utc_now()
-            session.add(workout)
+            sync_lifting_workout_from_time_block(session, block)
             session.commit()
             return existing
         if existing.status == "scheduled":
@@ -268,6 +298,133 @@ def create_lifting_schedule_request(session: Session, workout: LiftingWorkout, *
     return request
 
 
+def _request_for_lifting_block(session: Session, workout: LiftingWorkout, block: TimeBlock) -> ScheduleRequest | None:
+    candidate_ids = [
+        block.source_schedule_request_id,
+        workout.schedule_request_id,
+    ]
+    for request_id in candidate_ids:
+        if request_id is None:
+            continue
+        request = session.get(ScheduleRequest, request_id)
+        if request is not None:
+            return request
+    if workout.id is None:
+        return None
+    return session.exec(
+        select(ScheduleRequest)
+        .where(
+            ScheduleRequest.source_module == "fitness",
+            ScheduleRequest.source_object_type == "LiftingWorkout",
+            ScheduleRequest.source_object_id == workout.id,
+            ScheduleRequest.status.in_(["pending", "scheduled"]),
+        )
+        .order_by(ScheduleRequest.created_at.desc())
+    ).first()
+
+
+def _workout_status_from_block(block: TimeBlock) -> str:
+    if block.status in {"completed", "skipped", "cancelled", "archived"}:
+        return block.status
+    return "scheduled"
+
+
+def sync_lifting_workout_from_time_block(session: Session, block: TimeBlock) -> bool:
+    """Keep the lifting workout triplet aligned when a Planner block is edited directly."""
+    if block.source_type != "LiftingWorkout" or block.source_id is None:
+        return False
+    workout = session.get(LiftingWorkout, block.source_id)
+    if workout is None:
+        return False
+
+    template = session.get(LiftingWorkoutTemplate, workout.workout_template_id) if workout.workout_template_id is not None else None
+    target_title = _clean_template_title(template.name if template is not None else workout.title)
+    target_focus = template.focus if template is not None else workout.focus
+    target_status = _workout_status_from_block(block)
+    request = _request_for_lifting_block(session, workout, block)
+    weekly_plan = _get_or_create_weekly_plan_without_commit(session, block.date)
+    daily_plan = _get_or_create_daily_plan_without_commit(session, weekly_plan, block.date)
+
+    before = {
+        "workout_planned_date": workout.planned_date,
+        "workout_title": workout.title,
+        "workout_focus": workout.focus,
+        "workout_status": workout.status,
+        "workout_schedule_request_id": workout.schedule_request_id,
+        "workout_planner_time_block_id": workout.planner_time_block_id,
+        "block_title": block.title,
+        "block_day_of_week": block.day_of_week,
+        "block_weekly_plan_id": block.weekly_plan_id,
+        "block_daily_plan_id": block.daily_plan_id,
+        "block_source_schedule_request_id": block.source_schedule_request_id,
+        "request_earliest_date": request.earliest_date if request is not None else None,
+        "request_latest_date": request.latest_date if request is not None else None,
+        "request_preferred_days": request.preferred_days if request is not None else None,
+        "request_status": request.status if request is not None else None,
+        "request_generated_time_block_id": request.generated_time_block_id if request is not None else None,
+    }
+
+    workout.planned_date = block.date
+    workout.title = target_title
+    workout.focus = target_focus
+    workout.status = target_status
+    workout.planner_time_block_id = block.id
+    if request is not None:
+        workout.schedule_request_id = request.id
+
+    block.title = target_title
+    block.category = "fitness"
+    block.day_of_week = block.date.weekday()
+    block.weekly_plan_id = weekly_plan.id
+    block.daily_plan_id = daily_plan.id
+
+    if request is not None:
+        request.title = target_title
+        request.source_module = "fitness"
+        request.source_object_type = "LiftingWorkout"
+        request.source_object_id = workout.id
+        request.requested_category = "fitness"
+        request.earliest_date = block.date
+        request.latest_date = block.date
+        request.preferred_days = str(block.date.weekday())
+        request.status = target_status
+        request.generated_time_block_id = block.id
+        request.updated_at = utc_now()
+        block.source_schedule_request_id = request.id
+        session.add(request)
+
+    after = {
+        "workout_planned_date": workout.planned_date,
+        "workout_title": workout.title,
+        "workout_focus": workout.focus,
+        "workout_status": workout.status,
+        "workout_schedule_request_id": workout.schedule_request_id,
+        "workout_planner_time_block_id": workout.planner_time_block_id,
+        "block_title": block.title,
+        "block_day_of_week": block.day_of_week,
+        "block_weekly_plan_id": block.weekly_plan_id,
+        "block_daily_plan_id": block.daily_plan_id,
+        "block_source_schedule_request_id": block.source_schedule_request_id,
+        "request_earliest_date": request.earliest_date if request is not None else None,
+        "request_latest_date": request.latest_date if request is not None else None,
+        "request_preferred_days": request.preferred_days if request is not None else None,
+        "request_status": request.status if request is not None else None,
+        "request_generated_time_block_id": request.generated_time_block_id if request is not None else None,
+    }
+    changed = before != after
+    if changed:
+        now = utc_now()
+        workout.updated_at = now
+        block.updated_at = now
+        if block.sync_to_google_calendar:
+            block.google_sync_status = "not_synced"
+            block.google_sync_error = None
+        session.add(workout)
+        session.add(block)
+        session.flush()
+    return changed
+
+
 def link_generated_time_block(session: Session, request: ScheduleRequest) -> None:
     if request.generated_time_block_id is None:
         return
@@ -282,12 +439,7 @@ def link_generated_time_block(session: Session, request: ScheduleRequest) -> Non
             workout.updated_at = utc_now()
             session.add(workout)
     if request.source_object_type == "LiftingWorkout" and request.source_object_id is not None:
-        workout = session.get(LiftingWorkout, request.source_object_id)
-        if workout is not None:
-            workout.planner_time_block_id = block.id
-            workout.status = "scheduled"
-            workout.updated_at = utc_now()
-            session.add(workout)
+        sync_lifting_workout_from_time_block(session, block)
     session.commit()
 
 
@@ -366,6 +518,7 @@ def repair_lifting_planner_blocks(session: Session, *, start: date | None = None
             )
         ).all()
     )
+    synced = 0
     for workout in workouts:
         request = session.get(ScheduleRequest, workout.schedule_request_id) if workout.schedule_request_id is not None else None
         block = None
@@ -374,6 +527,8 @@ def repair_lifting_planner_blocks(session: Session, *, start: date | None = None
         if block is None and request is not None:
             block = _active_generated_block(session, request)
         if block is not None and block.status not in INACTIVE_BLOCK_STATUSES:
+            if sync_lifting_workout_from_time_block(session, block):
+                synced += 1
             continue
         if request is not None and request.status == "pending":
             needs_processing = True
@@ -383,4 +538,6 @@ def repair_lifting_planner_blocks(session: Session, *, start: date | None = None
         needs_processing = True
     if needs_processing:
         process_pending_requests(session, start_date=start_date, end_date=end_date)
-    return repaired
+    elif synced:
+        session.commit()
+    return repaired + synced

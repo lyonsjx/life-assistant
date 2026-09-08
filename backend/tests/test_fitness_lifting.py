@@ -207,6 +207,41 @@ def test_reschedule_updates_block_title_to_clean_template_name(client: TestClien
         assert block.title == "Upper A"
 
 
+def test_raw_time_block_patch_syncs_lifting_triplet(client: TestClient) -> None:
+    template = _create_template(client, name="Upper", focus="upper")
+    original_date = week_start_for(date.today() + timedelta(days=98))
+    new_date = original_date + timedelta(days=2)
+    workout = _create_workout_from_template(client, template_id=template["id"], planned_date=original_date, start="10:00", end="11:00")
+
+    response = client.patch(
+        f"/time-blocks/{workout['planner_time_block_id']}",
+        json={"date": new_date.isoformat(), "start_time": "13:15", "end_time": "14:15"},
+    )
+
+    assert response.status_code == 200, response.text
+    block_payload = response.json()
+    assert block_payload["date"] == new_date.isoformat()
+    assert block_payload["title"] == "Upper"
+    with Session(client.app.state.test_engine) as session:
+        synced_workout = session.get(LiftingWorkout, workout["id"])
+        assert synced_workout is not None
+        assert synced_workout.planned_date == new_date
+        assert synced_workout.status == "scheduled"
+        assert synced_workout.planner_time_block_id == workout["planner_time_block_id"]
+        block = session.get(TimeBlock, workout["planner_time_block_id"])
+        assert block is not None
+        assert block.date == new_date
+        assert block.day_of_week == new_date.weekday()
+        assert block.start_time == time(13, 15)
+        assert block.end_time == time(14, 15)
+        request = session.get(ScheduleRequest, synced_workout.schedule_request_id)
+        assert request is not None
+        assert request.earliest_date == new_date
+        assert request.latest_date == new_date
+        assert request.preferred_days == str(new_date.weekday())
+        assert request.generated_time_block_id == block.id
+
+
 def test_cleanup_duplicate_workouts_syncs_block_titles() -> None:
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(engine)
@@ -245,6 +280,74 @@ def test_cleanup_duplicate_workouts_syncs_block_titles() -> None:
         session.refresh(block)
         assert summary["blocks_cleaned"] == 1
         assert block.title == "Upper A"
+
+
+def test_cleanup_duplicate_workouts_syncs_workout_dates_from_blocks() -> None:
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        template = LiftingWorkoutTemplate(name="Upper", focus="upper", active=True)
+        session.add(template)
+        session.commit()
+        session.refresh(template)
+        workout = LiftingWorkout(
+            workout_template_id=template.id,
+            title="Upper",
+            planned_date=date(2026, 9, 11),
+            planned_duration_minutes=60,
+            focus="upper",
+            status="scheduled",
+        )
+        session.add(workout)
+        session.commit()
+        session.refresh(workout)
+        request = ScheduleRequest(
+            title="Upper",
+            source_module="fitness",
+            source_object_type="LiftingWorkout",
+            source_object_id=workout.id,
+            requested_category="fitness",
+            estimated_minutes=60,
+            earliest_date=workout.planned_date,
+            latest_date=workout.planned_date,
+            preferred_days=str(workout.planned_date.weekday()),
+            status="scheduled",
+        )
+        session.add(request)
+        session.commit()
+        session.refresh(request)
+        block_date = date(2026, 9, 13)
+        block = TimeBlock(
+            title="Upper",
+            category="fitness",
+            date=block_date,
+            day_of_week=block_date.weekday(),
+            start_time=time(13, 0),
+            end_time=time(14, 0),
+            source_type="LiftingWorkout",
+            source_id=workout.id,
+            source_schedule_request_id=request.id,
+            status="scheduled",
+        )
+        session.add(block)
+        session.commit()
+        session.refresh(block)
+        workout.schedule_request_id = request.id
+        workout.planner_time_block_id = block.id
+        request.generated_time_block_id = block.id
+        session.add(workout)
+        session.add(request)
+        session.commit()
+
+        summary = cleanup_duplicate_workouts(session)
+
+        session.refresh(workout)
+        session.refresh(request)
+        assert summary["blocks_cleaned"] == 1
+        assert workout.planned_date == block_date
+        assert request.earliest_date == block_date
+        assert request.latest_date == block_date
+        assert request.preferred_days == str(block_date.weekday())
 
 
 def test_schedule_upcoming_workouts_dedups_by_focus_not_template_id() -> None:

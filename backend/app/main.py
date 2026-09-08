@@ -1409,6 +1409,19 @@ def update_time_block(
         db_block.google_sync_error = "Hidden by user in Life Assistant"
 
     db_block.updated_at = utc_now()
+    if db_block.source_type == "LiftingWorkout" and db_block.source_id is not None:
+        try:
+            from .fitness.scheduling_hooks import sync_lifting_workout_from_time_block
+
+            sync_lifting_workout_from_time_block(session, db_block)
+        except Exception as exc:  # pragma: no cover - Planner edits should still save if fitness sync fails.
+            record_system_log(
+                session,
+                level="warning",
+                module="fitness",
+                message="Lifting workout could not be synced after Planner block edit",
+                details={"time_block_id": db_block.id, "source_id": db_block.source_id, "error": str(exc)},
+            )
     if db_block.status in {"completed", "skipped"}:
         linked_request = session.get(ScheduleRequest, db_block.source_schedule_request_id) if db_block.source_schedule_request_id else None
         action_id = None

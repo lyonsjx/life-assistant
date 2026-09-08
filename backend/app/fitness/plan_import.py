@@ -1349,14 +1349,10 @@ def cleanup_duplicate_workouts(session: Session) -> dict[str, int]:
             workouts_cleaned += 1
     session.flush()
 
+    from .scheduling_hooks import sync_lifting_workout_from_time_block
+
     for block in session.exec(select(TimeBlock).where(TimeBlock.source_type == "LiftingWorkout")).all():
-        workout = session.get(LiftingWorkout, block.source_id) if block.source_id is not None else None
-        if workout is None:
-            continue
-        if block.title != workout.title:
-            block.title = workout.title
-            block.updated_at = utc_now()
-            session.add(block)
+        if sync_lifting_workout_from_time_block(session, block):
             blocks_cleaned += 1
     session.flush()
 
