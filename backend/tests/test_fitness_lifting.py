@@ -94,18 +94,18 @@ def _blocks_for_date(client: TestClient, target_date: date) -> list[dict]:
     return [block for day in week["days"] for block in day["time_blocks"] if block["date"] == target_date.isoformat()]
 
 
-def test_reschedule_cleans_up_dupes_in_target_week(client: TestClient) -> None:
+def test_reschedule_keeps_same_focus_workouts_unless_replace(client: TestClient) -> None:
     target_date = date.today() + timedelta(days=35)
     target_week = week_start_for(target_date)
     target_date = target_week
-    loser_template = _create_template(client, name="Upper A", focus="upper")
-    keeper_template = _create_template(client, name="Tue — Upper A", focus="upper")
-    loser = _create_workout_from_template(client, template_id=loser_template["id"], planned_date=target_date, start="10:00", end="11:00")
-    keeper = _create_workout_from_template(client, template_id=keeper_template["id"], planned_date=target_date + timedelta(days=1), start="12:00", end="13:00")
+    existing_template = _create_template(client, name="Upper A", focus="upper")
+    moved_template = _create_template(client, name="Tue — Upper A", focus="upper")
+    existing = _create_workout_from_template(client, template_id=existing_template["id"], planned_date=target_date, start="10:00", end="11:00")
+    moved_workout = _create_workout_from_template(client, template_id=moved_template["id"], planned_date=target_date + timedelta(days=1), start="12:00", end="13:00")
 
     response = client.post(
-        f"/fitness/lifting/workouts/{keeper['id']}/reschedule",
-        json={"planned_date": target_date.isoformat(), "start_time": "10:30", "end_time": "11:30"},
+        f"/fitness/lifting/workouts/{moved_workout['id']}/reschedule",
+        json={"planned_date": target_date.isoformat(), "start_time": "11:15", "end_time": "12:15"},
     )
 
     assert response.status_code == 200, response.text
@@ -113,9 +113,12 @@ def test_reschedule_cleans_up_dupes_in_target_week(client: TestClient) -> None:
     assert moved["planned_date"] == target_date.isoformat()
     assert moved["title"] == "Upper A"
     workouts = client.get("/fitness/lifting/workouts").json()
-    loser_after = next(workout for workout in workouts if workout["id"] == loser["id"])
-    assert loser_after["status"] == "cancelled"
-    assert "dedup_cleanup_2026_05" in (loser_after["notes"] or "")
+    existing_after = next(workout for workout in workouts if workout["id"] == existing["id"])
+    moved_after = next(workout for workout in workouts if workout["id"] == moved_workout["id"])
+    assert existing_after["status"] == "scheduled"
+    assert moved_after["status"] == "scheduled"
+    blocks = _blocks_for_date(client, target_date)
+    assert {block["source_id"] for block in blocks if block["source_type"] == "LiftingWorkout"} >= {existing["id"], moved_workout["id"]}
 
 
 def test_reschedule_can_swap_with_target_day_lift(client: TestClient) -> None:

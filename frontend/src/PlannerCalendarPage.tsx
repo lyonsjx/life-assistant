@@ -97,6 +97,50 @@ type VisibleRangeLoadOptions = {
   force?: boolean;
 };
 
+function dayOfWeekForDateKey(dateKey: string) {
+  return (new Date(`${dateKey}T00:00:00`).getDay() + 6) % 7;
+}
+
+function blockUpdatedAtMs(block: TimeBlock) {
+  if (!block.updated_at) return 0;
+  const value = new Date(block.updated_at).getTime();
+  return Number.isFinite(value) ? value : 0;
+}
+
+function sortTimeBlocks(blocks: TimeBlock[]) {
+  return [...blocks].sort((left, right) => {
+    const start = left.start_time.localeCompare(right.start_time);
+    if (start !== 0) return start;
+    const end = left.end_time.localeCompare(right.end_time);
+    if (end !== 0) return end;
+    return left.id - right.id;
+  });
+}
+
+function mergeScheduleWeekByFreshestBlocks(existing: ScheduleWeek | undefined, incoming: ScheduleWeek): ScheduleWeek {
+  if (!existing) return incoming;
+  const existingById = new Map<number, TimeBlock>();
+  existing.days.forEach((day) => {
+    day.time_blocks.forEach((block) => existingById.set(block.id, block));
+  });
+  const daysByDate = new Map(incoming.days.map((day) => [day.date, { ...day, time_blocks: [] as TimeBlock[] }]));
+  incoming.days.forEach((day) => {
+    day.time_blocks.forEach((incomingBlock) => {
+      const existingBlock = existingById.get(incomingBlock.id);
+      const block = existingBlock && blockUpdatedAtMs(existingBlock) > blockUpdatedAtMs(incomingBlock) ? existingBlock : incomingBlock;
+      const targetDay = daysByDate.get(block.date);
+      if (targetDay) targetDay.time_blocks.push(block);
+    });
+  });
+  return {
+    ...incoming,
+    days: incoming.days.map((day) => {
+      const mergedDay = daysByDate.get(day.date) ?? day;
+      return { ...mergedDay, time_blocks: sortTimeBlocks(mergedDay.time_blocks) };
+    }),
+  };
+}
+
 function isPlannerLoadMeasurementEnabled() {
   try {
     const params = new URLSearchParams(window.location.search);
@@ -292,7 +336,35 @@ export default function PlannerCalendarPage({
     setLoadedWeeks((current) => {
       const next = { ...current };
       weeks.forEach((week) => {
-        next[week.week_start] = week;
+        next[week.week_start] = mergeScheduleWeekByFreshestBlocks(current[week.week_start], week);
+      });
+      loadedWeeksRef.current = next;
+      return next;
+    });
+  }
+
+  function applyLocalBlockMove(block: TimeBlock, targetDate: string, startTime: string, endTime: string) {
+    const movedBlock: TimeBlock = {
+      ...block,
+      date: targetDate,
+      day_of_week: dayOfWeekForDateKey(targetDate),
+      start_time: startTime,
+      end_time: endTime,
+      status: "scheduled",
+      updated_at: new Date().toISOString(),
+    };
+    setSelectedBlock((current) => (current?.id === block.id ? movedBlock : current));
+    setLoadedWeeks((current) => {
+      const next: Record<string, ScheduleWeek> = {};
+      Object.entries(current).forEach(([weekStart, week]) => {
+        next[weekStart] = {
+          ...week,
+          days: week.days.map((day) => {
+            const withoutMoved = day.time_blocks.filter((candidate) => candidate.id !== block.id);
+            const timeBlocks = day.date === targetDate ? sortTimeBlocks([...withoutMoved, movedBlock]) : withoutMoved;
+            return timeBlocks === day.time_blocks ? day : { ...day, time_blocks: timeBlocks };
+          }),
+        };
       });
       loadedWeeksRef.current = next;
       return next;
@@ -488,12 +560,14 @@ export default function PlannerCalendarPage({
           target_date_conflict_strategy: targetDateConflictStrategy,
           swap_with_lifting_workout_id: swapWithLiftingWorkoutId,
         });
+        applyLocalBlockMove(block, targetDate, startTime, endTime);
       } else {
-        await updateTimeBlock(block.id, {
+        const updatedBlock = await updateTimeBlock(block.id, {
           date: targetDate,
           start_time: startTime,
           end_time: endTime,
         });
+        applyLocalBlockMove(updatedBlock, targetDate, startTime, endTime);
       }
     } catch (caught) {
       const message = friendlyErrorMessage(caught, "Unable to move time block.");

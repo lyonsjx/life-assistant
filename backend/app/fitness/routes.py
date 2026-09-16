@@ -69,11 +69,8 @@ from .garmin.routes import router as garmin_router
 from .garmin.sync import garmin_summary
 from .metrics import recalculate_weekly_metrics, week_start_for
 from .plan_import import (
-    CANCELLED_DUPLICATE_NOTE,
     ImportSummary,
-    cancel_lifting_workout_triplet,
     clean_template_title,
-    duplicate_lifting_workouts_for_focus_week,
     estimate_template_duration,
     import_parsed_plan,
     linked_time_blocks_for_lifting_workout,
@@ -1094,21 +1091,7 @@ def reschedule_lifting_workout(workout_id: int, payload: LiftingWorkoutReschedul
     elif payload.target_date_conflict_strategy == "replace":
         replaced_workouts = target_date_lifts
 
-    managed_target_ids = {
-        managed.id
-        for managed in [swap_workout, *replaced_workouts]
-        if managed is not None and managed.id is not None
-    }
-    duplicate_workouts = [
-        duplicate
-        for duplicate in duplicate_lifting_workouts_for_focus_week(session, focus=target_focus, planned_date=payload.planned_date, keep_id=workout.id)
-        if duplicate.id not in managed_target_ids
-    ]
-    ignored_block_ids = {
-        duplicate_block.id
-        for duplicate in duplicate_workouts
-        if (duplicate_block := linked_time_block_for_lifting_workout(session, duplicate)) is not None and duplicate_block.id is not None
-    }
+    ignored_block_ids: set[int] = set()
     if swap_block is not None and swap_block.id is not None:
         ignored_block_ids.add(swap_block.id)
     for replaced in replaced_workouts:
@@ -1166,8 +1149,6 @@ def reschedule_lifting_workout(workout_id: int, payload: LiftingWorkoutReschedul
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    for duplicate in duplicate_workouts:
-        cancel_lifting_workout_triplet(session, duplicate, reason=CANCELLED_DUPLICATE_NOTE)
     session.commit()
     session.refresh(workout)
     record_audit_log(
