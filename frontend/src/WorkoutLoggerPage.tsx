@@ -17,6 +17,15 @@ import {
 import { friendlyErrorMessage } from "./errorHandling";
 import { EmptyState, ErrorState, LoadingState, StatusBadge } from "./components/ui";
 import PostWorkoutSummary from "./PostWorkoutSummary";
+import {
+  clearWorkoutLoggerResume,
+  clearWorkoutLoggerSession,
+  getWorkoutLoggerDraft,
+  markWorkoutLoggerForResume,
+  saveWorkoutLoggerDraft,
+  setActiveWorkoutLogger,
+  type WorkoutLoggerDraft,
+} from "./workoutLoggerSession";
 import type { FitnessSettings, LiftingExerciseTemplate, LiftingSetLog, LiftingWorkout, LiftingWorkoutSummary, LiftingWorkoutTemplateDetail, NewLiftingSetLog } from "./types";
 
 type SetInput = {
@@ -178,6 +187,19 @@ function mergeLogs(current: LiftingSetLog[], incoming: LiftingSetLog[]) {
   return Array.from(byId.values()).sort((left, right) => right.created_at.localeCompare(left.created_at));
 }
 
+function canResumeWorkout(status: string) {
+  return !["completed", "skipped", "cancelled"].includes(status.toLowerCase());
+}
+
+function draftHasUnsavedWork(draft: WorkoutLoggerDraft | null) {
+  if (!draft) return false;
+  return Object.keys(draft.setInputs).length > 0 || Object.keys(draft.extraSets).length > 0;
+}
+
+function draftInput(row: WorkoutLoggerDraft["setInputs"][string]): SetInput {
+  return { ...row, logId: null };
+}
+
 export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackToFitness }: Props) {
   const [workout, setWorkout] = useState<LiftingWorkout | null>(null);
   const [templateDetail, setTemplateDetail] = useState<LiftingWorkoutTemplateDetail | null>(null);
@@ -191,6 +213,8 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
   const [expandedRpe, setExpandedRpe] = useState<Record<string, boolean>>({});
   const [restTimer, setRestTimer] = useState<RestTimerState>(null);
   const [currentExerciseIndex, setCurrentExerciseIndex] = useState(0);
+  const [restoredDraft, setRestoredDraft] = useState<WorkoutLoggerDraft | null>(null);
+  const [inputsReady, setInputsReady] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [historyStatus, setHistoryStatus] = useState<LoggerHistoryStatus>("idle");
   const [savingSetKey, setSavingSetKey] = useState<string | null>(null);
@@ -200,6 +224,7 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
   const [notice, setNotice] = useState<string | null>(null);
   const restFinishCueRef = useRef<number | null>(null);
   const loggerLoadIdRef = useRef(0);
+  const sessionSnapshotRef = useRef<WorkoutLoggerDraft | null>(null);
   const exerciseTabsRef = useRef<HTMLDivElement | null>(null);
   const activeExerciseTabRef = useRef<HTMLButtonElement | null>(null);
   const [exerciseTabFades, setExerciseTabFades] = useState({ left: false, right: false });
@@ -244,16 +269,28 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
       setFitnessSettings(null);
       setAllWorkouts([]);
       setLogs([]);
+      setSetInputs({});
+      setExtraSets({});
+      setRestOverrides({});
+      setRestoredDraft(null);
+      setInputsReady(false);
       setHistoryStatus("idle");
       setIsLoading(false);
       return;
     }
 
+    const savedDraft = getWorkoutLoggerDraft(workoutId);
     setIsLoading(true);
     setError(null);
+    setNotice(null);
+    setInputsReady(false);
+    setRestoredDraft(null);
     setHistoryStatus("idle");
     setAllWorkouts([]);
     setLogs([]);
+    setSetInputs({});
+    setExtraSets({});
+    setRestOverrides({});
     try {
       const loadedWorkout = await getLiftingWorkout(workoutId);
       const [loadedLogs, loadedTemplate, loadedSettings] = await Promise.all([
@@ -271,7 +308,19 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
       setTemplateDetail(loadedTemplate);
       setFitnessSettings(loadedSettings);
       setFinishSummary(null);
-      setCurrentExerciseIndex(0);
+      setRestoredDraft(savedDraft);
+      setExtraSets(savedDraft?.extraSets ?? {});
+      setRestOverrides(savedDraft?.restOverrides ?? {});
+      setCurrentExerciseIndex(Math.min(savedDraft?.currentExerciseIndex ?? 0, Math.max(0, (loadedTemplate?.exercises.length ?? 1) - 1)));
+      if (canResumeWorkout(loadedWorkout.status)) {
+        setActiveWorkoutLogger(workoutId);
+        clearWorkoutLoggerResume(workoutId);
+      } else {
+        clearWorkoutLoggerSession(workoutId);
+      }
+      if (draftHasUnsavedWork(savedDraft)) {
+        setNotice("Workout resumed. Unfinished set entries are restored.");
+      }
       setIsLoading(false);
 
       setHistoryStatus("loading");
@@ -319,15 +368,30 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
   }, [currentExerciseIndex, exercises.length]);
 
   useEffect(() => {
+    function persistForBackground() {
+      if (workoutId) {
+        if (sessionSnapshotRef.current) saveWorkoutLoggerDraft(sessionSnapshotRef.current);
+        markWorkoutLoggerForResume(workoutId);
+      }
+    }
+
     function handleVisibilityChange() {
+      if (document.hidden) {
+        persistForBackground();
+      } else if (workoutId) {
+        clearWorkoutLoggerResume(workoutId);
+      }
       setRestTimer((current) => {
         if (!current || current.remainingSeconds <= 0) return current;
         return { ...current, paused: document.hidden };
       });
     }
+
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
-  }, []);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [workoutId]);
 
   useEffect(() => {
     if (!restTimer || restTimer.paused || restTimer.remainingSeconds <= 0) return;
@@ -357,24 +421,78 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
 
   useEffect(() => {
     if (!templateDetail || !workoutId) return;
-    const nextInputs: Record<string, SetInput> = {};
     const currentLogs = currentWorkoutLogs(workoutId, logs);
-    for (const exercise of templateDetail.exercises) {
-      const exerciseLogs = currentLogs.filter((log) => log.exercise_name === exercise.exercise_name);
-      const highestLoggedSet = exerciseLogs.reduce((highest, log) => Math.max(highest, log.set_number), 0);
-      const totalSets = Math.max(exercise.default_sets ?? 1, highestLoggedSet);
-      for (let setNumber = 1; setNumber <= totalSets; setNumber += 1) {
-        const existing = exerciseLogs.find((log) => log.set_number === setNumber);
-        nextInputs[setKey(exercise.exercise_name, setNumber)] = {
-          reps: existing?.reps !== null && existing?.reps !== undefined ? String(existing.reps) : String(exercise.default_reps ?? ""),
-          weight: existing?.weight !== null && existing?.weight !== undefined ? formatNumber(existing.weight) : formatNumber(prescribedWeightForExercise(exercise) ?? exercise.default_weight),
-          perceivedEffort: existing?.perceived_effort ? String(existing.perceived_effort) : "",
-          logId: existing?.id ?? null,
+    const savedInputs = restoredDraft?.setInputs ?? {};
+    setSetInputs((current) => {
+      const nextInputs: Record<string, SetInput> = {};
+      for (const exercise of templateDetail.exercises) {
+        const exerciseLogs = currentLogs.filter((log) => log.exercise_name === exercise.exercise_name);
+        const highestLoggedSet = exerciseLogs.reduce((highest, log) => Math.max(highest, log.set_number), 0);
+        const totalSets = Math.max(exercise.default_sets ?? 1, highestLoggedSet, (exercise.default_sets ?? 1) + (extraSets[exercise.id] ?? 0));
+        for (let setNumber = 1; setNumber <= totalSets; setNumber += 1) {
+          const key = setKey(exercise.exercise_name, setNumber);
+          const existing = exerciseLogs.find((log) => log.set_number === setNumber);
+          const prior = current[key] ?? (savedInputs[key] ? draftInput(savedInputs[key]) : undefined);
+          const defaultInput: SetInput = {
+            reps: String(exercise.default_reps ?? ""),
+            weight: formatNumber(prescribedWeightForExercise(exercise) ?? exercise.default_weight),
+            perceivedEffort: "",
+            logId: null,
+          };
+          const loggedInput: SetInput = {
+            reps: existing?.reps !== null && existing?.reps !== undefined ? String(existing.reps) : defaultInput.reps,
+            weight: existing?.weight !== null && existing?.weight !== undefined ? formatNumber(existing.weight) : defaultInput.weight,
+            perceivedEffort: existing?.perceived_effort ? String(existing.perceived_effort) : "",
+            logId: existing?.id ?? null,
+          };
+          nextInputs[key] = existing && (!prior || !isSetDirty({ ...prior, logId: existing.id }, existing)) ? loggedInput : { ...(prior ?? defaultInput), logId: existing?.id ?? null };
+        }
+      }
+      return nextInputs;
+    });
+    setInputsReady(true);
+  }, [templateDetail, logs, workoutId, workout, restoredDraft, extraSets]);
+
+  useEffect(() => {
+    if (!workoutId || !workout || !inputsReady) return;
+    if (!canResumeWorkout(workout.status)) {
+      clearWorkoutLoggerSession(workoutId);
+      sessionSnapshotRef.current = null;
+      return;
+    }
+    const setInputsForDraft: WorkoutLoggerDraft["setInputs"] = {};
+    for (const exercise of exercises) {
+      for (let setNumber = 1; setNumber <= totalSetsForExercise(exercise); setNumber += 1) {
+        const key = setKey(exercise.exercise_name, setNumber);
+        const row = setInputs[key];
+        if (!row) continue;
+        const existing = logsByKey.get(key);
+        const defaultReps = String(exercise.default_reps ?? "");
+        const defaultWeight = formatNumber(prescribedWeightForExercise(exercise) ?? exercise.default_weight);
+        const hasUnfinishedChange = existing
+          ? isSetDirty(row, existing)
+          : row.reps !== defaultReps || row.weight !== defaultWeight || row.perceivedEffort !== "";
+        if (!hasUnfinishedChange) continue;
+        setInputsForDraft[key] = {
+          reps: row.reps,
+          weight: row.weight,
+          perceivedEffort: row.perceivedEffort,
         };
       }
     }
-    setSetInputs(nextInputs);
-  }, [templateDetail, logs, workoutId, workout]);
+    const draft: WorkoutLoggerDraft = {
+      version: 1,
+      workoutId,
+      currentExerciseIndex,
+      setInputs: setInputsForDraft,
+      extraSets,
+      restOverrides,
+      updatedAt: new Date().toISOString(),
+    };
+    sessionSnapshotRef.current = draft;
+    saveWorkoutLoggerDraft(draft);
+    setActiveWorkoutLogger(workoutId);
+  }, [currentExerciseIndex, exercises, extraSets, inputsReady, logsByKey, restOverrides, setInputs, workout, workoutId, workoutLogs]);
 
   function setInputValue(key: string, patch: Partial<SetInput>) {
     const emptyRow: SetInput = { reps: "", weight: "", perceivedEffort: "", logId: null };
@@ -527,6 +645,8 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
       const completed = await completeLiftingWorkout(workoutId);
       const summary = await getLiftingWorkoutSummary(workoutId);
       setWorkout(completed);
+      clearWorkoutLoggerSession(workoutId);
+      sessionSnapshotRef.current = null;
       setRestTimer(null);
       setFinishSummary(summary);
     } catch (caught) {
@@ -544,6 +664,8 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
     setError(null);
     try {
       await skipLiftingWorkout(workoutId);
+      clearWorkoutLoggerSession(workoutId);
+      sessionSnapshotRef.current = null;
       onBackToPlanner();
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to skip this workout."));

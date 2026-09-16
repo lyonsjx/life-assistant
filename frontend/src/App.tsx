@@ -62,6 +62,7 @@ import SettingsSection from "./SettingsSection";
 import SystemSection from "./SystemSection";
 import TodaysMealsWidget from "./TodaysMealsWidget";
 import WorkoutLoggerPage from "./WorkoutLoggerPage";
+import { consumeWorkoutLoggerResume, getActiveWorkoutLoggerId } from "./workoutLoggerSession";
 import type {
   ActionItem,
   DashboardWeeklyReviewSummary,
@@ -601,6 +602,17 @@ function AppContent() {
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
+
+  useEffect(() => {
+    if (auth.isLoading || !auth.isAuthenticated || activeView === "workout_logger") return;
+    const workoutId = consumeWorkoutLoggerResume();
+    if (!workoutId || getActiveWorkoutLoggerId() !== workoutId) return;
+    const resumePath = `/fitness/workouts/${workoutId}/log`;
+    setActiveView("workout_logger");
+    if (window.location.pathname !== resumePath) {
+      window.history.replaceState({}, "", resumePath);
+    }
+  }, [activeView, auth.isAuthenticated, auth.isLoading]);
 
   useEffect(() => {
     function handleCommandShortcut(event: KeyboardEvent) {

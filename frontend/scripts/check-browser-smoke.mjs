@@ -273,6 +273,52 @@ async function seedWorkoutLoggerRoute(page, backendUrl) {
     }),
   });
   if (!workoutResponse.ok) throw new Error(`Could not seed lifting workout for browser smoke: ${workoutResponse.status}`);
+  return workoutResponse.json();
+}
+
+async function assertWorkoutLoggerRecoversDraft(page, frontendUrl, workoutId) {
+  const loggerUrl = `${frontendUrl}/fitness/workouts/${workoutId}/log`;
+  await page.goto(loggerUrl, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+  const repsInput = page.getByLabel(/Set 1 reps for /).first();
+  const weightInput = page.getByLabel(/Set 1 weight for /).first();
+  await repsInput.waitFor({ state: "visible", timeout: timeoutMs });
+  await repsInput.fill("11");
+  await weightInput.fill("135");
+  await page.waitForFunction(
+    (id) => {
+      const raw = window.localStorage.getItem(`lifeAssistant.workoutLogger.draft.${id}`);
+      return Boolean(raw && JSON.parse(raw).setInputs && Object.keys(JSON.parse(raw).setInputs).length);
+    },
+    workoutId,
+    { timeout: timeoutMs },
+  );
+
+  await page.reload({ waitUntil: "domcontentloaded", timeout: timeoutMs });
+  const restoredRepsInput = page.getByLabel(/Set 1 reps for /).first();
+  const restoredWeightInput = page.getByLabel(/Set 1 weight for /).first();
+  await restoredRepsInput.waitFor({ state: "visible", timeout: timeoutMs });
+  if ((await restoredRepsInput.inputValue()) !== "11" || (await restoredWeightInput.inputValue()) !== "135") {
+    throw new Error("Workout logger did not restore unfinished set input after reload");
+  }
+
+  await page.evaluate((id) => window.localStorage.setItem("lifeAssistant.workoutLogger.resumeWorkoutId", String(id)), workoutId);
+  await page.goto(`${frontendUrl}/today`, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+  await page.waitForURL(`**/fitness/workouts/${workoutId}/log`, { timeout: timeoutMs });
+  await page.getByLabel(/Set 1 reps for /).first().waitFor({ state: "visible", timeout: timeoutMs });
+  await leaveWorkoutLoggerForRouteSweep(page);
+}
+
+async function leaveWorkoutLoggerForRouteSweep(page) {
+  const isLoggerRoute = await page.evaluate(() => /^\/fitness\/workouts\/\d+\/log$/.test(window.location.pathname));
+  if (!isLoggerRoute) return;
+  // The route sweep intentionally moves on. Use the SPA path a real user takes;
+  // a browser-level unload of an active logger correctly triggers lock recovery.
+  await page.evaluate(() => {
+    window.localStorage.removeItem("lifeAssistant.workoutLogger.resumeWorkoutId");
+    window.history.pushState({}, "", "/today");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await page.locator('nav[aria-label="Primary navigation"]').waitFor({ state: "attached", timeout: timeoutMs });
 }
 
 async function assertRoute(page, frontendUrl, route) {
@@ -297,6 +343,9 @@ async function assertRoute(page, frontendUrl, route) {
       serverErrors.push(`${response.status()} ${response.request().method()} ${url}`);
     }
   };
+
+  await leaveWorkoutLoggerForRouteSweep(page);
+  await page.waitForLoadState("networkidle", { timeout: timeoutMs }).catch(() => {});
 
   page.on("console", onConsole);
   page.on("requestfailed", onRequestFailed);
@@ -352,7 +401,9 @@ async function runBrowserSmoke(frontendUrl, backendInfo) {
 
   try {
     await login(page, frontendUrl, backendInfo.username, backendInfo.password);
-    await seedWorkoutLoggerRoute(page, backendInfo.backend_url);
+    const seededWorkout = await seedWorkoutLoggerRoute(page, backendInfo.backend_url);
+    if (!seededWorkout?.id) throw new Error("Could not read the seeded workout id for workout logger recovery smoke coverage");
+    await assertWorkoutLoggerRecoversDraft(page, frontendUrl, seededWorkout.id);
     for (const route of routes) {
       const result = await assertRoute(page, frontendUrl, route);
       if (!result.ok) {
