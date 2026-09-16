@@ -495,6 +495,8 @@ export function clearStoredAuthTokens() {
   window.localStorage.removeItem(REFRESH_TOKEN_KEY);
 }
 
+let refreshAccessTokenPromise: Promise<boolean> | null = null;
+
 function authHeaders(contentType = true): HeadersInit {
   const token = getStoredAccessToken();
   return {
@@ -509,6 +511,14 @@ export async function getGoogleCalendarConnectUrl(): Promise<string> {
 }
 
 async function refreshAccessToken(): Promise<boolean> {
+  if (refreshAccessTokenPromise) return refreshAccessTokenPromise;
+  refreshAccessTokenPromise = refreshAccessTokenOnce().finally(() => {
+    refreshAccessTokenPromise = null;
+  });
+  return refreshAccessTokenPromise;
+}
+
+async function refreshAccessTokenOnce(): Promise<boolean> {
   if (getApiConfigurationIssue()) {
     clearStoredAuthTokens();
     return false;
@@ -521,7 +531,7 @@ async function refreshAccessToken(): Promise<boolean> {
     body: JSON.stringify({ refresh_token: refreshToken }),
   });
   if (!response.ok) {
-    clearStoredAuthTokens();
+    if (getStoredRefreshToken() === refreshToken) clearStoredAuthTokens();
     return false;
   }
   const payload = (await response.json()) as AuthTokenResponse;
