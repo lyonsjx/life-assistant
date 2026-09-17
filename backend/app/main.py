@@ -43,7 +43,7 @@ from .finance_imports.import_service import (
 from .finance_imports.demo_seed import seed_demo_finance_review_data
 from .finance_imports.watcher import build_import_status
 from .fitness.routes import router as fitness_router
-from .fitness.seed import seed_default_fitness_data
+from .fitness.seed import seed_fitness_settings
 from .housework.routes import router as housework_router
 from .insights.routes import router as insights_router
 from .meals.recipe_library_bootstrap import router as meal_library_bootstrap_router
@@ -748,8 +748,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     ensure_storage_dirs()
     create_db_and_tables()
     with Session(engine) as session:
-        seed_default_schedule_data(session)
-        seed_default_fitness_data(session)
+        # New installs stay empty until the user imports a lifting plan or
+        # deliberately creates planner blocks. Do not seed generic routines.
+        seed_fitness_settings(session)
         seed_default_feature_flags(session)
         seed_default_scheduling_data(session)
         get_or_create_profile(session)

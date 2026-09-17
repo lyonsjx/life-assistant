@@ -8,7 +8,8 @@ Keep these models and tables active:
 
 - Planner and schedule: `TimeBlock`, `ScheduleRequest`, `ScheduleConflict`, `WeeklyPlan`, `DailyPlan`, `EnergyProfile`, `CategoryLoadLimit`.
 - Task planning: `Task`, `InboxItem`, `ActionItem`.
-- Fitness and lifting: `FitnessPlan`, `RunningWorkout`, `RunLog`, `LiftingWorkoutTemplate`, `LiftingExerciseTemplate`, `LiftingWorkout`, `LiftingSetLog`, `LiftingPlanPrescription`, `FitnessSettings`.
+- Fitness and lifting: `FitnessPlan`, `RunningWorkout`, `RunLog`, `LiftingWorkoutTemplate`, `LiftingExerciseTemplate`, `LiftingWorkout`, `LiftingSetLog`, `LiftingPlanPrescription`, `FitnessSettings`, and Garmin integration/activity/metric tables.
+- Google Calendar integration: connected-account settings, selected external-event context, and Planner sync mappings.
 - Safe operation: auth, security, settings, module settings, feature flags, audit/system logs.
 
 ## Retained But Inactive Legacy Data
@@ -21,7 +22,6 @@ These module tables remain in the schema for now but are no longer part of the s
 - Habits: habits and habit logs.
 - Insights: insights, rules, trends, runs.
 - Standalone reminders and review queue surfaces, except where action items or planner support still use shared core tables.
-- Google Calendar/Garmin integration tables, except where existing Planner/Fitness code still reads them defensively.
 
 ## Why Tables Are Not Dropped
 
@@ -40,3 +40,15 @@ Before dropping any legacy table:
 5. Run the full backend suite and frontend smoke checks.
 
 Until that checklist is complete, legacy data stays retained and inactive rather than deleted.
+
+## Seed Behaviour
+
+New installations no longer receive generic 3x8 lifting templates, a canned hybrid training week, finance-review routines, or default sleep/routine blocks. Import a workout plan or create Planner blocks deliberately. Existing records are never changed by this seed policy.
+
+## Default Visibility
+
+The finance, meals, housework, habits, reminders, and insights defaults are disabled for new installations. Existing database settings and retained data are not forcibly changed; they simply no longer have a normal navigation surface. Google Calendar and Garmin remain optional Planner/Fitness integrations.
+
+## Test Boundary
+
+Core test runs cover Planner, lifting, workout-plan import, workout logging, Garmin, authentication, and the focused Today response. Cross-module Insights tests are explicitly quarantined because that surface is disabled; finance and housework search assertions are skipped for the same reason. Compatibility tests for retained schemas remain until a future destructive-cleanup round has an export and migration plan.

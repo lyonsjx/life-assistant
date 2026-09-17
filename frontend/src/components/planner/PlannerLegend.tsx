@@ -1,12 +1,8 @@
 const legendItems = [
-  ["fitness", "Fitness"],
-  ["meals", "Meals"],
-  ["housework", "Housework"],
-  ["finance", "Finance"],
-  ["admin", "Admin"],
+  ["fitness", "Workout"],
+  ["admin", "Personal"],
   ["work", "Work"],
   ["school", "School"],
-  ["review", "Review"],
   ["calendar", "Calendar"],
   ["sleep", "Sleep"],
 ];

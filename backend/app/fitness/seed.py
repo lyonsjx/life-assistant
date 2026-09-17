@@ -26,9 +26,19 @@ def default_rest_seconds_for_seed_exercise(name: str, category: str) -> int:
     return 90
 
 
-def seed_default_fitness_data(session: Session) -> None:
+def seed_fitness_settings(session: Session) -> None:
+    """Create only the harmless fitness settings row for a new installation.
+
+    Workout templates must come from the user's import or explicit creation,
+    not a generic 3x8 fallback plan.
+    """
     if session.exec(select(FitnessSettings)).first() is None:
         session.add(FitnessSettings())
+        session.commit()
+
+
+def seed_default_fitness_data(session: Session) -> None:
+    seed_fitness_settings(session)
 
     if session.exec(select(LiftingWorkoutTemplate)).first() is not None:
         session.commit()

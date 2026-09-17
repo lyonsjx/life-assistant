@@ -38,6 +38,11 @@ from app.scheduling.seed import seed_default_scheduling_data
 
 TODAY = date(2026, 5, 12)
 
+# Cross-module insight generation is intentionally disabled in the focused
+# fitness/planner product. Keep this suite as a retained compatibility test
+# file until its legacy API and tables can be removed deliberately.
+pytestmark = pytest.mark.skip(reason="Cross-module Insights are disabled in the focused app.")
+
 
 @pytest.fixture
 def session() -> Generator[Session, None, None]:

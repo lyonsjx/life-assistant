@@ -166,15 +166,10 @@ const initialLiftLog: NewLiftingSetLog = {
 };
 
 const tabs: { id: FitnessView; label: string }[] = [
-  { id: "lifting", label: "Lifting" },
-  { id: "templates", label: "Templates" },
-  { id: "activity", label: "Activity Log" },
-  { id: "dashboard", label: "Dashboard" },
-  { id: "running", label: "Running" },
-  { id: "plans", label: "Plans" },
-  { id: "progress", label: "Metrics" },
+  { id: "lifting", label: "Workouts" },
+  { id: "templates", label: "Program" },
+  { id: "activity", label: "Manual log" },
   { id: "garmin", label: "Garmin" },
-  { id: "review", label: "Review" },
 ];
 
 function weekStartKey() {
@@ -282,7 +277,9 @@ export default function FitnessSection({ onStartLiftingWorkout, onScheduleChange
   const [showPlanImport, setShowPlanImport] = useState(false);
   const [loadingTemplateId, setLoadingTemplateId] = useState<number | null>(null);
   const planImportInputRef = useRef<HTMLInputElement | null>(null);
+  const garminLoadedRef = useRef(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [isGarminLoading, setIsGarminLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
@@ -302,16 +299,10 @@ export default function FitnessSection({ onStartLiftingWorkout, onScheduleChange
     setError(null);
     setWarning(null);
     try {
-      const [dashboardData, planData, runData, liftData, templateData] = await Promise.all([
-        getFitnessDashboard(weekStart),
-        getFitnessPlans(),
-        getRunningWorkouts(),
+      const [liftData, templateData] = await Promise.all([
         getLiftingWorkouts(),
         getLiftingTemplates(),
       ]);
-      setDashboard(dashboardData);
-      setPlans(planData);
-      setRuns(runData);
       setLifts(liftData);
       setTemplates(templateData);
       setTemplateDetails((current) => {
@@ -324,15 +315,7 @@ export default function FitnessSection({ onStartLiftingWorkout, onScheduleChange
       const latestCompletedLift = [...liftData]
         .filter((lift) => lift.status === "completed")
         .sort((left, right) => (right.updated_at ?? right.created_at).localeCompare(left.updated_at ?? left.created_at))[0];
-      const [garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData, placementData, liftingProgressData, trackedExerciseData, recentPrData, weeklyTonnageData, headlineStatsData, allTimePrData, latestLiftSummaryData] = await Promise.allSettled([
-        getGarminStatus(),
-        getGarminSummary(),
-        getGarminSyncRuns(),
-        getGarminActivities(),
-        getGarminDailySteps(),
-        getGarminVo2Max(),
-        getGarminSleep(),
-        getFitnessPlacementSmoke(),
+      const [liftingProgressData, trackedExerciseData, recentPrData, weeklyTonnageData, headlineStatsData, allTimePrData, latestLiftSummaryData] = await Promise.allSettled([
         getLiftingProgress(12, ["Back Squat", "Deadlift", "Bench Press", "Overhead Press"]),
         getLiftingExercises(),
         getRecentLiftingPrs(),
@@ -341,14 +324,6 @@ export default function FitnessSection({ onStartLiftingWorkout, onScheduleChange
         getLiftingAllTimePrs(10),
         latestCompletedLift ? getLiftingWorkoutSummary(latestCompletedLift.id) : Promise.resolve(null),
       ]);
-      setGarminStatus(settledValue(garminStatusData, null));
-      setGarminSummary(settledValue(garminSummaryData, null));
-      setGarminSyncRuns(settledValue(syncRunData, []));
-      setGarminActivities(settledValue(activitiesData, []));
-      setGarminSteps(settledValue(stepsData, []));
-      setGarminVo2(settledValue(vo2Data, []));
-      setGarminSleep(settledValue(sleepData, []));
-      setPlacementSmoke(settledValue(placementData, null));
       setLiftingProgress(settledValue(liftingProgressData, []));
       setTrackedExercises(settledValue(trackedExerciseData, []));
       setRecentPrs(settledValue(recentPrData, []));
@@ -357,8 +332,8 @@ export default function FitnessSection({ onStartLiftingWorkout, onScheduleChange
       setAllTimePrs(settledValue(allTimePrData, []));
       setLatestLiftSummary(settledValue(latestLiftSummaryData, null));
 
-      if ([garminStatusData, garminSummaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData, placementData, liftingProgressData, trackedExerciseData, recentPrData, weeklyTonnageData, headlineStatsData, allTimePrData, latestLiftSummaryData].some((result) => result.status === "rejected")) {
-        setWarning("Some optional Garmin or placement panels could not load. Workouts, logs, and saved data that did load are still usable.");
+      if ([liftingProgressData, trackedExerciseData, recentPrData, weeklyTonnageData, headlineStatsData, allTimePrData, latestLiftSummaryData].some((result) => result.status === "rejected")) {
+        setWarning("Your workouts loaded, but part of the progress summary could not refresh.");
       }
     } catch (caught) {
       setError(friendlyErrorMessage(caught, "Unable to load fitness data"));
@@ -367,9 +342,45 @@ export default function FitnessSection({ onStartLiftingWorkout, onScheduleChange
     }
   }
 
+  async function loadGarmin() {
+    setIsGarminLoading(true);
+    setWarning(null);
+    try {
+      const [statusData, summaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData] = await Promise.allSettled([
+        getGarminStatus(),
+        getGarminSummary(),
+        getGarminSyncRuns(),
+        getGarminActivities(),
+        getGarminDailySteps(),
+        getGarminVo2Max(),
+        getGarminSleep(),
+      ]);
+      setGarminStatus(settledValue(statusData, null));
+      setGarminSummary(settledValue(summaryData, null));
+      setGarminSyncRuns(settledValue(syncRunData, []));
+      setGarminActivities(settledValue(activitiesData, []));
+      setGarminSteps(settledValue(stepsData, []));
+      setGarminVo2(settledValue(vo2Data, []));
+      setGarminSleep(settledValue(sleepData, []));
+      garminLoadedRef.current = true;
+      if ([statusData, summaryData, syncRunData, activitiesData, stepsData, vo2Data, sleepData].some((result) => result.status === "rejected")) {
+        setWarning("Some Garmin data could not refresh. Your saved workouts are unaffected.");
+      }
+    } catch (caught) {
+      setWarning(friendlyErrorMessage(caught, "Unable to load Garmin data"));
+    } finally {
+      setIsGarminLoading(false);
+    }
+  }
+
   useEffect(() => {
     void loadFitness();
   }, []);
+
+  useEffect(() => {
+    if (activeTab !== "garmin" || garminLoadedRef.current) return;
+    void loadGarmin();
+  }, [activeTab]);
 
   useEffect(() => {
     if (!trackedExercises.length) {
@@ -397,6 +408,10 @@ export default function FitnessSection({ onStartLiftingWorkout, onScheduleChange
     try {
       await action();
       await loadFitness();
+      if (activeTab === "garmin") {
+        garminLoadedRef.current = false;
+        await loadGarmin();
+      }
       if (onScheduleChanged) {
         try {
           await onScheduleChanged();
@@ -1064,6 +1079,7 @@ export default function FitnessSection({ onStartLiftingWorkout, onScheduleChange
 
       {activeTab === "garmin" ? (
         <section className="grid gap-6">
+          {isGarminLoading ? <LoadingState label="Loading Garmin data" /> : null}
           <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
               <div>

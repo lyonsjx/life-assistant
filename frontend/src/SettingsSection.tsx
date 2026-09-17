@@ -102,29 +102,16 @@ type Props = {
 };
 
 const tabs: { key: SettingsView; label: string }[] = [
-  { key: "dashboard", label: "Dashboard" },
-  { key: "onboarding", label: "First-Run Setup" },
   { key: "profile", label: "Profile" },
-  { key: "modules", label: "Modules" },
   { key: "planner", label: "Planner" },
   { key: "anchors", label: "Schedule Anchors" },
-  { key: "energy", label: "Energy Profile" },
-  { key: "load", label: "Load Limits" },
   { key: "calendar", label: "Google Calendar" },
-  { key: "finance", label: "Finance" },
-  { key: "meals", label: "Meals" },
-  { key: "housework", label: "Housework" },
   { key: "fitness", label: "Fitness" },
-  { key: "reminders", label: "Reminders" },
-  { key: "assistant", label: "Assistant" },
   { key: "security", label: "Security" },
   { key: "backups", label: "Backups" },
-  { key: "privacy", label: "Data & Privacy" },
-  { key: "system", label: "System" },
-  { key: "flags", label: "Feature Flags" },
 ];
 
-type SettingsCategoryKey = "profile_preferences" | "modules" | "integrations" | "notifications" | "advanced";
+type SettingsCategoryKey = "profile_preferences" | "integrations" | "training" | "advanced";
 
 const settingsCategoryStorageKey = "lifeAssistant.settings.selectedCategory";
 
@@ -132,32 +119,26 @@ const settingsCategories: { key: SettingsCategoryKey; label: string; description
   {
     key: "profile_preferences",
     label: "Profile & preferences",
-    description: "Profile, first-run setup, planner defaults, schedule anchors, energy, and load preferences.",
-    keys: ["dashboard", "onboarding", "profile", "planner", "anchors", "energy", "load"],
-  },
-  {
-    key: "modules",
-    label: "Modules",
-    description: "Enable modules and tune module-level settings for meals, housework, fitness, and assistant.",
-    keys: ["modules", "meals", "housework", "fitness", "assistant"],
+    description: "Profile details, planner defaults, and your schedule anchors.",
+    keys: ["profile", "planner", "anchors"],
   },
   {
     key: "integrations",
     label: "Integrations",
-    description: "External connections and import sources.",
-    keys: ["calendar", "finance"],
+    description: "Google Calendar stays available as optional schedule context.",
+    keys: ["calendar"],
   },
   {
-    key: "notifications",
-    label: "Notifications",
-    description: "Reminder timing, hygiene, and notification rules.",
-    keys: ["reminders"],
+    key: "training",
+    label: "Training",
+    description: "Workout defaults, rest timer, and program progression settings.",
+    keys: ["fitness"],
   },
   {
     key: "advanced",
     label: "Advanced",
-    description: "Security, backups, privacy export, system diagnostics, feature flags, and demo data.",
-    keys: ["security", "backups", "privacy", "system", "flags"],
+    description: "Sign-in security and local backup controls.",
+    keys: ["security", "backups"],
   },
 ];
 
@@ -217,10 +198,10 @@ function initialCategoryForTab(initialTab: SettingsView): SettingsCategoryKey {
 
 function initialActiveTabForCategory(initialTab: SettingsView, categoryKey: SettingsCategoryKey): SettingsView {
   if (initialTab !== "dashboard") return initialTab;
-  return categoryKey === "profile_preferences" ? "dashboard" : firstTabForCategory(categoryKey);
+  return firstTabForCategory(categoryKey);
 }
 
-export default function SettingsSection({ onModulesChange, openSystem, openCalendar, onDemoDataChange, initialTab = "dashboard" }: Props) {
+export default function SettingsSection({ onModulesChange, openSystem, openCalendar, onDemoDataChange, initialTab = "profile" }: Props) {
   const { confirm, confirmationDialog } = useConfirmDialog();
   const [activeCategory, setActiveCategory] = useState<SettingsCategoryKey>(() => initialCategoryForTab(initialTab));
   const [activeTab, setActiveTab] = useState<SettingsView>(() => initialActiveTabForCategory(initialTab, initialCategoryForTab(initialTab)));
@@ -814,17 +795,6 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
             <label className="grid gap-1 text-sm font-semibold text-slate-700">Week starts<select className="rounded-md border border-stone-300 px-3 py-2 font-normal" value={profileForm.default_week_start_day} onChange={(event) => setProfileForm((current) => ({ ...current, default_week_start_day: event.target.value }))}><option value="0">Monday</option><option value="6">Sunday</option></select></label>
             <label className="grid gap-1 text-sm font-semibold text-slate-700">Distance unit<select className="rounded-md border border-stone-300 px-3 py-2 font-normal" value={profileForm.preferred_units_distance} onChange={(event) => setProfileForm((current) => ({ ...current, preferred_units_distance: event.target.value }))}><option value="mi">Miles</option><option value="km">Kilometers</option></select></label>
             <label className="grid gap-1 text-sm font-semibold text-slate-700">Weight unit<select className="rounded-md border border-stone-300 px-3 py-2 font-normal" value={profileForm.preferred_units_weight} onChange={(event) => setProfileForm((current) => ({ ...current, preferred_units_weight: event.target.value }))}><option value="lb">Pounds</option><option value="kg">Kilograms</option></select></label>
-            <label className="grid gap-1 text-sm font-semibold text-slate-700">Currency<input className="rounded-md border border-stone-300 px-3 py-2 font-normal" value={profileForm.preferred_currency} onChange={(event) => setProfileForm((current) => ({ ...current, preferred_currency: event.target.value.toUpperCase() }))} /></label>
-          </div>
-          <div className="mt-5 rounded-lg border border-stone-200 bg-stone-50 p-4">
-            <h3 className="text-sm font-semibold text-slate-900">Nutrition targets</h3>
-            <p className="mt-1 text-sm text-stone-600">Meals uses these daily targets to show whether a weekly plan is on track.</p>
-            <div className="mt-3 grid gap-3 md:grid-cols-4">
-              <label className="grid gap-1 text-sm font-semibold text-slate-700">Calories<input className="rounded-md border border-stone-300 px-3 py-2 font-normal" type="number" min="0" step="1" value={profileForm.calories_target} onChange={(event) => setProfileForm((current) => ({ ...current, calories_target: event.target.value }))} /></label>
-              <label className="grid gap-1 text-sm font-semibold text-slate-700">Protein grams<input className="rounded-md border border-stone-300 px-3 py-2 font-normal" type="number" min="0" step="1" value={profileForm.protein_target_g} onChange={(event) => setProfileForm((current) => ({ ...current, protein_target_g: event.target.value }))} /></label>
-              <label className="grid gap-1 text-sm font-semibold text-slate-700">Carbs grams<input className="rounded-md border border-stone-300 px-3 py-2 font-normal" type="number" min="0" step="1" value={profileForm.carbs_target_g} onChange={(event) => setProfileForm((current) => ({ ...current, carbs_target_g: event.target.value }))} /></label>
-              <label className="grid gap-1 text-sm font-semibold text-slate-700">Fat grams<input className="rounded-md border border-stone-300 px-3 py-2 font-normal" type="number" min="0" step="1" value={profileForm.fat_target_g} onChange={(event) => setProfileForm((current) => ({ ...current, fat_target_g: event.target.value }))} /></label>
-            </div>
           </div>
           <button type="submit" className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" disabled={activeJob === "profile"}>{activeJob === "profile" ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Save Profile</button>
         </form>
@@ -1119,7 +1089,7 @@ export default function SettingsSection({ onModulesChange, openSystem, openCalen
             <>
               <h2 className="text-xl font-semibold">Backup Settings</h2>
               <p className="mt-1 break-all text-sm text-stone-500">{backupSettings?.backup_folder}</p>
-              <div className="mt-4 flex flex-wrap gap-2"><button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => void withJob("db-backup", async () => { await runDatabaseBackup({ backup_type: "database" }); setMessage("Database backup complete."); await loadSettings(); })}><Archive className="h-4 w-4" /> Run Database Backup</button><button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={openSystem}>Backup/Restore Page</button></div>
+              <div className="mt-4 flex flex-wrap gap-2"><button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md bg-cyan-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => void withJob("db-backup", async () => { await runDatabaseBackup({ backup_type: "database" }); setMessage("Database backup complete."); await loadSettings(); })}><Archive className="h-4 w-4" /> Run Database Backup</button></div>
             </>
           ) : activeTab === "privacy" ? (
             <>

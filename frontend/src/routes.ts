@@ -19,9 +19,9 @@ export type AppView =
   | "workout_logger"
   | "not_found";
 
-export type NavGroupKey = "home" | "life" | "intelligence" | "system";
+export type NavGroupKey = "main" | "system";
 export type MealsRouteView = "dashboard" | "recipes" | "plan" | "grocery" | "pantry" | "shopping" | "imports" | "prep";
-export type SettingsRouteView = "dashboard" | "security" | "backups" | "calendar";
+export type SettingsRouteView = "profile" | "security" | "backups" | "calendar";
 
 export type RouteMeta = {
   key: string;
@@ -43,21 +43,20 @@ export type RouteMeta = {
 };
 
 export const NAV_GROUPS: Array<{ key: NavGroupKey; label: string }> = [
-  { key: "home", label: "Home" },
-  { key: "life", label: "Training" },
-  { key: "intelligence", label: "Tools" },
-  { key: "system", label: "System" },
+  { key: "main", label: "Workspace" },
+  { key: "system", label: "Settings" },
 ];
 
 export const ROUTES: RouteMeta[] = [
-  { key: "today", path: "/today", label: "Today", view: "today", module: "core", icon: ListTodo, group: "home", breadcrumbLabel: "Today", showInDesktopNav: true, showInCommandPalette: true, aliases: ["/"] },
-  { key: "planner", path: "/planner", label: "Planner", view: "planner", module: "planner", icon: CalendarDays, group: "home", breadcrumbLabel: "Planner", showInDesktopNav: true, showInCommandPalette: true },
-  { key: "fitness", path: "/fitness", label: "Fitness", view: "fitness", module: "fitness", moduleKey: "fitness", icon: Dumbbell, group: "life", breadcrumbLabel: "Fitness", showInDesktopNav: true, showInCommandPalette: true },
-  { key: "workout-logger", path: "/fitness/workouts/:workoutId/log", label: "Workout Logger", view: "workout_logger", module: "fitness", moduleKey: "fitness", icon: Dumbbell, group: "life", breadcrumbLabel: "Workout Logger" },
+  { key: "today", path: "/today", label: "Today", view: "today", module: "core", icon: ListTodo, group: "main", breadcrumbLabel: "Today", showInDesktopNav: true, showInCommandPalette: true, aliases: ["/"] },
+  { key: "planner", path: "/planner", label: "Planner", view: "planner", module: "planner", icon: CalendarDays, group: "main", breadcrumbLabel: "Planner", showInDesktopNav: true, showInCommandPalette: true },
+  { key: "fitness", path: "/fitness", label: "Fitness", view: "fitness", module: "fitness", moduleKey: "fitness", icon: Dumbbell, group: "main", breadcrumbLabel: "Fitness", showInDesktopNav: true, showInCommandPalette: true },
+  { key: "workout-logger", path: "/fitness/workouts/:workoutId/log", label: "Workout Logger", view: "workout_logger", module: "fitness", moduleKey: "fitness", icon: Dumbbell, group: "main", breadcrumbLabel: "Workout Logger" },
 
-  { key: "command-palette", path: "/command", label: "Command Palette", view: "today", module: "core", icon: Command, group: "intelligence", breadcrumbLabel: "Command Palette" },
+  { key: "command-palette", path: "/command", label: "Command Palette", view: "today", module: "core", icon: Command, group: "main", breadcrumbLabel: "Command Palette" },
 
   { key: "settings", path: "/settings", label: "Settings", view: "settings", module: "settings", icon: Settings, group: "system", breadcrumbLabel: "Settings", showInDesktopNav: true, showInCommandPalette: true },
+  { key: "calendar-settings", path: "/settings/calendar", label: "Google Calendar", view: "calendar", module: "calendar", icon: CalendarDays, group: "system", breadcrumbLabel: "Google Calendar", aliases: ["/calendar"] },
   { key: "security-settings", path: "/security/settings", label: "Security Settings", view: "settings", module: "settings", icon: ShieldCheck, group: "system", breadcrumbLabel: "Security Settings", showInCommandPalette: true, settingsView: "security", aliases: ["/settings/security"] },
 ];
 

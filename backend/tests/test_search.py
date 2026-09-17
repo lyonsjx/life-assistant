@@ -91,6 +91,7 @@ def test_search_time_blocks(client: TestClient, session: Session) -> None:
     assert any(result["source_object_type"] == "TimeBlock" and result["source_module"] == "planner" for result in payload["results"])
 
 
+@pytest.mark.skip(reason="Finance search is disabled in the focused app.")
 def test_search_finance_transactions_by_merchant(client: TestClient, session: Session) -> None:
     add(
         session,
@@ -111,6 +112,7 @@ def test_search_finance_transactions_by_merchant(client: TestClient, session: Se
     assert result["status"] == "needs_review"
 
 
+@pytest.mark.skip(reason="Housework search is disabled in the focused app.")
 def test_search_housework_jobs(client: TestClient, session: Session) -> None:
     add(session, CleaningJob(title="Kitchen reset", description="Counters and sink", job_type="room_reset"))
 

@@ -87,7 +87,7 @@ def add_time_block(
     return block
 
 
-def test_today_dashboard_returns_time_blocks_and_review_items(client: TestClient, session: Session) -> None:
+def test_today_dashboard_returns_planner_blocks_without_legacy_review_noise(client: TestClient, session: Session) -> None:
     target = date(2026, 5, 11)
     add_time_block(session, title="Morning planning", target_date=target)
     add_time_block(session, title="Already hidden", target_date=target, start=time(11, 0), end=time(12, 0), status="skipped")
@@ -108,9 +108,8 @@ def test_today_dashboard_returns_time_blocks_and_review_items(client: TestClient
     assert payload["date"] == "2026-05-11"
     assert payload["today_time_blocks"][0]["title"] == "Morning planning"
     assert all(block["title"] != "Already hidden" for block in payload["today_time_blocks"])
-    assert payload["open_review_items"][0]["title"] == "Finance transaction needs review"
-    assert payload["daily_autopilot"]["needs_user_action"]
-    assert "quiet_system_items" in payload["daily_autopilot"]
+    assert payload["open_review_items"] == []
+    assert payload["daily_autopilot"] is None
     assert payload["daily_briefing"] is None
     assert payload["meals_today"] == []
     assert payload["finance_reminders"] == []
@@ -349,7 +348,7 @@ def test_setup_next_week_creates_review_items_for_conflicts(client: TestClient, 
     assert review is not None
 
 
-def test_system_health_summary_counts_failed_imports_and_sync_errors(client: TestClient, session: Session) -> None:
+def test_today_dashboard_keeps_legacy_system_health_out_of_the_planning_surface(client: TestClient, session: Session) -> None:
     session.add(FinanceImportRun(original_filename="bad.csv", file_extension=".csv", status="failed"))
     session.add(BackupRun(status="failed", backup_type="database", error_message="disk full"))
     session.add(
@@ -378,7 +377,11 @@ def test_system_health_summary_counts_failed_imports_and_sync_errors(client: Tes
 
     assert response.status_code == 200
     health = response.json()["system_health_summary"]
-    assert health["failed_imports_count"] == 1
-    assert health["calendar_sync_errors"] == 1
-    assert health["backup_status"] == "failed"
-    assert health["open_critical_schedule_conflicts"] == 1
+    assert health == {
+        "failed_imports_count": 0,
+        "open_critical_review_items": 0,
+        "calendar_sync_errors": 0,
+        "backup_status": None,
+        "stale_pending_schedule_requests": 0,
+        "open_critical_schedule_conflicts": 0,
+    }

@@ -11,7 +11,7 @@ DEFAULT_MODULES = [
     ("planner", True, "complete", "Planner and schedule generation."),
     ("tasks", True, "complete", "Tasks and action planning used by the Planner."),
     ("reminders", False, "disabled", "Legacy standalone reminders are disabled in the simplified app."),
-    ("calendar", False, "disabled", "Legacy Google Calendar integration is disabled; the Planner calendar remains active."),
+    ("calendar", True, "partial", "Optional Google Calendar context for the Planner."),
     ("meals", False, "disabled", "Legacy recipes, meal plans, grocery lists, and pantry are disabled."),
     ("housework", False, "disabled", "Legacy rooms, cleaning jobs, supplies, and local photos are disabled."),
     ("finance", False, "disabled", "Legacy manual finance tracking and file imports are disabled."),
@@ -19,7 +19,7 @@ DEFAULT_MODULES = [
     ("backups", False, "disabled", "Legacy backup/restore UI is disabled in the simplified app."),
 ]
 
-LEGACY_DISABLED_MODULES = {"reminders", "calendar", "meals", "housework", "finance", "backups"}
+LEGACY_DISABLED_MODULES = {"reminders", "meals", "housework", "finance", "backups"}
 
 MODULE_FLAG_KEYS = {
     "reminders": ["reminders_enabled"],
