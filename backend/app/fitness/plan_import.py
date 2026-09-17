@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 import csv
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from io import BytesIO, StringIO
 from pathlib import Path
 import re
@@ -12,7 +12,17 @@ from openpyxl import load_workbook
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
-from ..models import LiftingExerciseTemplate, LiftingPlanPrescription, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate, ScheduleRequest, TimeBlock, utc_now
+from ..models import (
+    LiftingExerciseTemplate,
+    LiftingPlanPrescription,
+    LiftingSetLog,
+    LiftingWorkout,
+    LiftingWorkoutTemplate,
+    Routine,
+    ScheduleRequest,
+    TimeBlock,
+    utc_now,
+)
 from ..scheduling.planner_engine import process_pending_requests
 from ..scheduling.time_utils import week_start_for
 from .scheduling_hooks import create_lifting_schedule_request
@@ -68,6 +78,21 @@ DAY_PREFIX_PATTERN = re.compile(
 CANCELLED_DUPLICATE_NOTE = "cancellation_reason=dedup_cleanup_2026_05"
 CANCELLED_SEED_TEMPLATE_NOTE = "cancellation_reason=generic_seed_replaced_by_imported_plan"
 CANCELLED_REPLACED_TEMPLATE_NOTE = "cancellation_reason=template_replaced_by_new_plan"
+
+# These were the exact canned weekly training routines from the original starter
+# schedule. They are not linked to lifting workouts, so importing a real plan
+# could previously leave their independently-generated Planner blocks behind.
+LEGACY_SEEDED_TRAINING_ROUTINES = frozenset(
+    {
+        ("Lower A", 0, time(18, 0), time(19, 15)),
+        ("Upper A + quality run", 1, time(18, 0), time(19, 45)),
+        ("Easy run", 2, time(18, 0), time(18, 45)),
+        ("Lower B", 3, time(18, 0), time(19, 15)),
+        ("Upper B + easy run", 4, time(17, 30), time(19, 0)),
+        ("Long run", 5, time(12, 30), time(14, 0)),
+        ("Off or optional easy", 6, time(11, 0), time(11, 30)),
+    }
+)
 
 
 class ParsedExerciseTemplate(BaseModel):
@@ -135,6 +160,8 @@ class ImportSummary(BaseModel):
     prescriptions_resolved: int = 0
     prescriptions_unresolved: int = 0
     seed_templates_archived: int = 0
+    legacy_routines_archived: int = 0
+    legacy_routine_blocks_cancelled: int = 0
     warnings: list[str] = Field(default_factory=list)
 
 
@@ -253,6 +280,18 @@ def import_parsed_plan(session: Session, parsed: ParsedWorkoutPlan, *, mode: Lit
     summary = ImportSummary(warnings=list(parsed.parse_warnings))
     parsed_names = {template.name for template in parsed.templates}
     parsed_descriptions = {template.name: template.description for template in parsed.templates}
+
+    # A real imported plan replaces the old canned weekly training schedule.
+    # The legacy routines are matched by their full original signature, so
+    # manually-created training routines remain untouched.
+    if parsed.templates:
+        legacy_cleanup = retire_legacy_seeded_training_routines(session)
+        summary.legacy_routines_archived = legacy_cleanup["routines_archived"]
+        summary.legacy_routine_blocks_cancelled = legacy_cleanup["blocks_cancelled"]
+        if legacy_cleanup["routines_archived"] or legacy_cleanup["blocks_cancelled"]:
+            summary.warnings.append(
+                "Retired the old starter training schedule and cancelled its current/future Planner blocks."
+            )
 
     if mode == "replace":
         for template in session.exec(select(LiftingWorkoutTemplate).where(LiftingWorkoutTemplate.active == True)).all():  # noqa: E712
@@ -1302,6 +1341,57 @@ def archive_seed_default_templates(session: Session) -> int:
     if archived:
         session.commit()
     return archived
+
+
+def retire_legacy_seeded_training_routines(session: Session, *, from_date: date | None = None) -> dict[str, int]:
+    """Archive only the historic canned training routines and their live blocks.
+
+    These routines were generated before lifting workouts owned their Planner
+    blocks. They have no relationship to a ``LiftingWorkout`` and therefore
+    must be retired separately when a real plan takes over scheduling.
+    """
+
+    cutoff = from_date or week_start_for(date.today())
+    legacy_routines = [
+        routine
+        for routine in session.exec(
+            select(Routine).where(
+                Routine.category == "training",
+                Routine.status == "active",
+                Routine.recurrence == "weekly",
+            )
+        ).all()
+        if (routine.title, routine.day_of_week, routine.start_time, routine.end_time) in LEGACY_SEEDED_TRAINING_ROUTINES
+    ]
+    routine_ids = [routine.id for routine in legacy_routines if routine.id is not None]
+
+    for routine in legacy_routines:
+        routine.status = "archived"
+        routine.updated_at = utc_now()
+        session.add(routine)
+
+    blocks_cancelled = 0
+    if routine_ids:
+        for block in session.exec(
+            select(TimeBlock).where(
+                TimeBlock.source_type == "routine",
+                TimeBlock.source_id.in_(routine_ids),
+                TimeBlock.date >= cutoff,
+                TimeBlock.status.in_(["planned", "scheduled"]),
+            )
+        ).all():
+            block.status = "cancelled"
+            block.updated_at = utc_now()
+            session.add(block)
+            blocks_cancelled += 1
+
+    if legacy_routines or blocks_cancelled:
+        session.commit()
+
+    return {
+        "routines_archived": len(legacy_routines),
+        "blocks_cancelled": blocks_cancelled,
+    }
 
 
 def cleanup_duplicate_workouts(session: Session) -> dict[str, int]:

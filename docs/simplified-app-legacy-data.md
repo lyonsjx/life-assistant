@@ -45,6 +45,8 @@ Until that checklist is complete, legacy data stays retained and inactive rather
 
 New installations no longer receive generic 3x8 lifting templates, a canned hybrid training week, finance-review routines, or default sleep/routine blocks. Import a workout plan or create Planner blocks deliberately. Existing records are never changed by this seed policy.
 
+When a real workout plan is imported, the exact canned training routines from older installs are archived and their current/future routine-generated Planner blocks are cancelled. Historical blocks remain retained, and manually-created training routines are not affected.
+
 ## Default Visibility
 
 The finance, meals, housework, habits, reminders, and insights defaults are disabled for new installations. Existing database settings and retained data are not forcibly changed; they simply no longer have a normal navigation surface. Google Calendar and Garmin remain optional Planner/Fitness integrations.

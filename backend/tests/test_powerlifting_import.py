@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, time
+from datetime import date, time, timedelta
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -13,8 +13,9 @@ from app.fitness.scheduling_hooks import create_lifting_schedule_request
 from app.fitness.plan_import import extract_weekday, import_parsed_plan, parse_workout_plan_csv, parse_workout_plan_xlsx, preview_import_summary
 from app.fitness.seed import DEFAULT_TEMPLATE_NAMES, seed_default_fitness_data
 from app.main import app, seed_default_schedule_data
-from app.models import LiftingExerciseTemplate, LiftingPlanPrescription, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate, ScheduleRequest, TimeBlock
+from app.models import LiftingExerciseTemplate, LiftingPlanPrescription, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate, Routine, ScheduleRequest, TimeBlock
 from app.scheduling.planner_engine import process_pending_requests
+from app.scheduling.time_utils import week_start_for
 
 
 REFERENCE_XLSX = Path(__file__).resolve().parents[1] / "scripts" / "powerlifting_v2.0.xlsx"
@@ -112,6 +113,97 @@ def test_import_archives_generic_seed_templates_and_preserves_prescriptions() ->
         ]
         assert (lower_b_exercises[0].exercise_name, lower_b_exercises[0].default_sets, lower_b_exercises[0].default_reps) == ("Deadlift", 3, 4)
         assert {exercise.exercise_name for exercise in lower_a_exercises + lower_b_exercises}.isdisjoint({"Core", "Carry", "Arms/accessory"})
+
+
+def test_import_retires_only_legacy_seeded_training_routines_and_current_blocks() -> None:
+    csv_plan = "\n".join(
+        [
+            "Workout,Exercise,Sets,Reps,Load,Equipment,Notes",
+            "Mon — Push,Bench Press,3,5,185,Barbell,",
+        ]
+    ).encode()
+    parsed = parse_workout_plan_csv(csv_plan, source_name="new-plan.csv")
+    with session_for_import() as session:
+        legacy_routine = session.exec(select(Routine).where(Routine.title == "Lower A")).one()
+        personal_routine = Routine(
+            title="Personal hill repeats",
+            category="training",
+            day_of_week=2,
+            start_time=time(7, 0),
+            end_time=time(7, 45),
+            estimated_minutes=45,
+            priority="medium",
+            rigidity="anchored",
+            recurrence="weekly",
+        )
+        session.add(personal_routine)
+        session.commit()
+        session.refresh(personal_routine)
+
+        current_week = week_start_for(date.today())
+        current_block = TimeBlock(
+            title="Lower A",
+            category="training",
+            date=current_week,
+            day_of_week=current_week.weekday(),
+            start_time=time(18, 0),
+            end_time=time(19, 15),
+            estimated_minutes=75,
+            priority="high",
+            rigidity="anchored",
+            recurrence="weekly",
+            status="scheduled",
+            source_type="routine",
+            source_id=legacy_routine.id,
+        )
+        historical_date = current_week - timedelta(days=7)
+        historical_block = TimeBlock(
+            title="Lower A",
+            category="training",
+            date=historical_date,
+            day_of_week=historical_date.weekday(),
+            start_time=time(18, 0),
+            end_time=time(19, 15),
+            estimated_minutes=75,
+            priority="high",
+            rigidity="anchored",
+            recurrence="weekly",
+            status="scheduled",
+            source_type="routine",
+            source_id=legacy_routine.id,
+        )
+        personal_block = TimeBlock(
+            title=personal_routine.title,
+            category="training",
+            date=current_week,
+            day_of_week=current_week.weekday(),
+            start_time=time(7, 0),
+            end_time=time(7, 45),
+            estimated_minutes=45,
+            priority="medium",
+            rigidity="anchored",
+            recurrence="weekly",
+            status="scheduled",
+            source_type="routine",
+            source_id=personal_routine.id,
+        )
+        session.add_all([current_block, historical_block, personal_block])
+        session.commit()
+
+        summary = import_parsed_plan(session, parsed)
+
+        session.refresh(legacy_routine)
+        session.refresh(personal_routine)
+        session.refresh(current_block)
+        session.refresh(historical_block)
+        session.refresh(personal_block)
+        assert summary.legacy_routines_archived == 7
+        assert summary.legacy_routine_blocks_cancelled == 1
+        assert legacy_routine.status == "archived"
+        assert current_block.status == "cancelled"
+        assert historical_block.status == "scheduled"
+        assert personal_routine.status == "active"
+        assert personal_block.status == "scheduled"
 
 
 def test_lower_a_template_has_expected_exercise_count() -> None:
