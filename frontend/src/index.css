@@ -3,14 +3,24 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: light;
+  color-scheme: dark;
   font-family: Inter, ui-sans-serif, system-ui, sans-serif;
-  background: #fafaf9;
+  background: #0b1118;
+  color: #e7edf4;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  background: #0b1118;
 }
 
 body {
   margin: 0;
   min-width: 320px;
+  background: #0b1118;
+  color: #e7edf4;
 }
 
 * {
@@ -30,7 +40,7 @@ textarea {
   }
 
   body {
-    background: #fafaf9;
+    background: #0b1118;
   }
 
   button,
@@ -61,18 +71,153 @@ textarea {
   }
 }
 
+/* Dark-only product surface. Existing utility-heavy views inherit this while
+   focused training and planner screens are simplified incrementally. */
+[data-theme="dark"] .bg-stone-50,
+[data-theme="dark"] .bg-white {
+  background-color: #111923 !important;
+}
+
+[data-theme="dark"] .bg-stone-100 {
+  background-color: #182331 !important;
+}
+
+[data-theme="dark"] .bg-slate-50,
+[data-theme="dark"] .bg-slate-100 {
+  background-color: #182331 !important;
+}
+
+[data-theme="dark"] .bg-slate-200 {
+  background-color: #223042 !important;
+}
+
+[data-theme="dark"] .bg-white\/95 {
+  background-color: rgba(13, 20, 29, 0.95) !important;
+}
+
+[data-theme="dark"] .bg-stone-200 {
+  background-color: #223042 !important;
+}
+
+[data-theme="dark"] .border-stone-100,
+[data-theme="dark"] .border-stone-200,
+[data-theme="dark"] .border-stone-300 {
+  border-color: #2a394a !important;
+}
+
+[data-theme="dark"] .text-slate-950,
+[data-theme="dark"] .text-slate-900,
+[data-theme="dark"] .text-slate-800,
+[data-theme="dark"] .text-stone-950,
+[data-theme="dark"] .text-stone-900,
+[data-theme="dark"] .text-stone-800 {
+  color: #edf3f8 !important;
+}
+
+[data-theme="dark"] .text-slate-700,
+[data-theme="dark"] .text-stone-700,
+[data-theme="dark"] .text-stone-600 {
+  color: #bdc9d6 !important;
+}
+
+[data-theme="dark"] .text-slate-600,
+[data-theme="dark"] .text-stone-500,
+[data-theme="dark"] .text-stone-400 {
+  color: #91a2b5 !important;
+}
+
+[data-theme="dark"] input,
+[data-theme="dark"] select,
+[data-theme="dark"] textarea {
+  background-color: #0d141d !important;
+  border-color: #324458 !important;
+  color: #edf3f8 !important;
+}
+
+[data-theme="dark"] input::placeholder,
+[data-theme="dark"] textarea::placeholder {
+  color: #71849a !important;
+}
+
+[data-theme="dark"] .bg-cyan-50 {
+  background-color: #0d2830 !important;
+}
+
+[data-theme="dark"] .border-cyan-100,
+[data-theme="dark"] .border-cyan-200 {
+  border-color: #1e5966 !important;
+}
+
+[data-theme="dark"] .text-cyan-950,
+[data-theme="dark"] .text-cyan-900,
+[data-theme="dark"] .text-cyan-800 {
+  color: #8ee7f5 !important;
+}
+
+[data-theme="dark"] .bg-emerald-50 {
+  background-color: #102d27 !important;
+}
+
+[data-theme="dark"] .border-emerald-100,
+[data-theme="dark"] .border-emerald-200 {
+  border-color: #23604f !important;
+}
+
+[data-theme="dark"] .text-emerald-950,
+[data-theme="dark"] .text-emerald-900,
+[data-theme="dark"] .text-emerald-700 {
+  color: #86efc0 !important;
+}
+
+[data-theme="dark"] .bg-amber-50 {
+  background-color: #32250d !important;
+}
+
+[data-theme="dark"] .border-amber-100,
+[data-theme="dark"] .border-amber-200,
+[data-theme="dark"] .border-amber-300 {
+  border-color: #74551d !important;
+}
+
+[data-theme="dark"] .text-amber-950,
+[data-theme="dark"] .text-amber-900,
+[data-theme="dark"] .text-amber-700 {
+  color: #fbd77c !important;
+}
+
+[data-theme="dark"] .bg-rose-50 {
+  background-color: #34151d !important;
+}
+
+[data-theme="dark"] .border-rose-100,
+[data-theme="dark"] .border-rose-200 {
+  border-color: #7d2f40 !important;
+}
+
+[data-theme="dark"] .text-rose-950,
+[data-theme="dark"] .text-rose-900,
+[data-theme="dark"] .text-rose-700 {
+  color: #fda4af !important;
+}
+
+[data-theme="dark"] .shadow-sm,
+[data-theme="dark"] .shadow-lg,
+[data-theme="dark"] .shadow-xl {
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28) !important;
+}
+
 .planner-calendar .fc {
-  --fc-border-color: #e7e5e4;
-  --fc-page-bg-color: #ffffff;
-  --fc-neutral-bg-color: #fafaf9;
-  --fc-today-bg-color: #ecfeff;
+  --fc-border-color: #2a394a;
+  --fc-page-bg-color: #111923;
+  --fc-neutral-bg-color: #0d141d;
+  --fc-today-bg-color: #102b35;
   --fc-now-indicator-color: #dc2626;
-  color: #0f172a;
+  color: #e7edf4;
   font-size: 0.875rem;
 }
 
 .planner-calendar .fc-view-harness {
-  background: #ffffff;
+  background: #111923;
 }
 
 .planner-calendar .fc-scrollgrid {
@@ -82,20 +227,20 @@ textarea {
 }
 
 .planner-calendar .fc-col-header-cell {
-  background: #fafaf9;
+  background: #0d141d;
   padding: 0.35rem 0;
 }
 
 .planner-calendar .fc-col-header-cell-cushion,
 .planner-calendar .fc-timegrid-axis-cushion,
 .planner-calendar .fc-timegrid-slot-label-cushion {
-  color: #57534e;
+  color: #aebdca;
   font-weight: 700;
   text-decoration: none;
 }
 
 .planner-calendar .fc-daygrid-day-number {
-  color: #334155;
+  color: #d9e3ed;
   font-weight: 700;
   text-decoration: none;
 }

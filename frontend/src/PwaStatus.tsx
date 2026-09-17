@@ -206,7 +206,7 @@ export function InstallPrompt() {
     <div className="fixed bottom-24 left-4 right-4 z-40 mx-auto max-w-md rounded-lg border border-cyan-200 bg-white p-4 shadow-xl md:bottom-6 md:left-auto md:right-6">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="font-semibold text-slate-950">Install Life Assistant</p>
+          <p className="font-semibold text-slate-950">Install Fitness Planner</p>
           <p className="mt-1 text-sm leading-5 text-stone-600">Adds the frontend to your home screen. Full functionality still needs the local backend.</p>
         </div>
         <button type="button" onClick={dismiss} className="rounded-md p-1 text-stone-500 hover:bg-stone-100" aria-label="Dismiss install prompt">

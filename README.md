@@ -1,9 +1,11 @@
-# Life Assistant
+# Fitness Planner
 
-Life Assistant is now focused on two jobs:
+Fitness Planner is focused on two jobs:
 
 - Planning the day: schedule, agenda, time blocks, task planning, and schedule requests.
 - Training: lifting/workout templates, workout logging, history, progress, and workout-plan imports.
+
+The interface is dark-only by design, including the PWA shell, Planner, workout logger, and settings. There is no light/dark mode switch to maintain.
 
 The app keeps basic auth, settings, security, and command-palette support where they help those flows. Older broad life-management modules are retained as legacy data but hidden from the main product surface.
 
@@ -18,9 +20,11 @@ The app keeps basic auth, settings, security, and command-palette support where 
 
 Keep these areas healthy:
 
-- Today: a small planner/workout home screen.
+- Today: a small planner/workout home screen. It reads only schedule, workout, and planning-request data.
 - Planner: day/week calendar, agenda, schedule requests, time blocks, conflict handling.
 - Fitness: lifting templates, planned workouts, logger, set logs, progress, workout-plan import.
+- Garmin: optional Garmin Connect sync, activities, steps, sleep, recovery, and VO2 max inside Fitness.
+- Google Calendar: optional Planner context and one-way sync, configured from Settings.
 - Workout Logger: focused mobile-first set logging and workout completion.
 - Tasks/action items: lightweight support for planning.
 - Settings/auth/security: only the basics required to run the app safely.
@@ -37,7 +41,7 @@ These modules are hidden from navigation and disabled at startup/module-seed tim
 - Insights on Today
 - Standalone reminders
 - Review Queue as a primary surface
-- Google Calendar/Garmin as dashboard widgets
+- Garmin as a dashboard widget outside the Fitness area
 - Backup/System pages as primary navigation
 
 Their database tables and model classes are intentionally retained for now. See `docs/simplified-app-legacy-data.md` before considering any destructive cleanup.
@@ -145,7 +149,7 @@ Useful core endpoints include:
 - `GET /auth/status`
 - `POST /auth/login`
 
-Legacy endpoints may still exist while their data is retained, but they are not part of the simplified app contract.
+Legacy endpoints may still exist while their data is retained, but they are not part of the simplified app contract and are not loaded by the normal frontend.
 
 ## Verification
 

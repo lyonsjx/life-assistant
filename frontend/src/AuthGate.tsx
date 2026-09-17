@@ -68,7 +68,7 @@ function AuthForm({ mode }: { mode: "setup" | "login" }) {
               {mode === "setup" ? <ShieldCheck className="h-6 w-6" /> : <LockKeyhole className="h-6 w-6" />}
             </div>
             <div>
-              <h1 className="text-2xl font-semibold">{mode === "setup" ? "Secure Life Assistant" : "Welcome back"}</h1>
+              <h1 className="text-2xl font-semibold">{mode === "setup" ? "Secure Fitness Planner" : "Welcome back"}</h1>
               <p className="text-sm text-stone-400">
                 {mode === "setup" ? "Set a local password before enabling phone or LAN access." : "Unlock your local-first workspace."}
               </p>

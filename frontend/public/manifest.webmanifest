@@ -1,12 +1,12 @@
 {
-  "name": "Life Assistant",
-  "short_name": "Life",
-  "description": "Local-first personal life assistant for planning, routines, meals, finance, fitness, reminders, and review.",
+  "name": "Fitness Planner",
+  "short_name": "Fitness",
+  "description": "Private fitness tracking and daily planning.",
   "start_url": "/today",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#fafaf9",
-  "theme_color": "#155e75",
+  "background_color": "#0b1118",
+  "theme_color": "#0b1118",
   "orientation": "portrait-primary",
   "icons": [
     {
