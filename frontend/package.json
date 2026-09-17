@@ -12,6 +12,7 @@
     "test:states": "node scripts/check-state-coverage.mjs",
     "test:data": "node scripts/check-data-components.mjs",
     "test:planner": "node scripts/check-planner-fullcalendar.mjs",
+    "test:service-worker": "node scripts/check-service-worker-api-cache.mjs",
     "test:next-action": "node scripts/check-next-action.mjs",
     "test:smoke": "node scripts/check-browser-smoke.mjs"
   },

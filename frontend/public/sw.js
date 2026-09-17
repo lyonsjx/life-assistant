@@ -1,4 +1,4 @@
-const CACHE_VERSION = "life-assistant-shell-v4";
+const CACHE_VERSION = "fitness-planner-shell-v5";
 const APP_SHELL = ["/", "/today", "/index.html", "/manifest.webmanifest", "/favicon.svg", "/icons/icon-192.svg", "/icons/icon-512.svg", "/icons/maskable.svg"];
 const API_PREFIXES = [
   "/assistant",
@@ -20,6 +20,9 @@ const API_PREFIXES = [
 ];
 
 function isApiRequest(url) {
+  // The self-hosted frontend proxies every API call below /api. Keep those
+  // responses out of the app-shell cache so Planner data is always live.
+  if (url.pathname === "/api" || url.pathname.startsWith("/api/")) return true;
   return API_PREFIXES.some((prefix) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`));
 }
 
