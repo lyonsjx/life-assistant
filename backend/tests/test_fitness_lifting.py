@@ -94,6 +94,46 @@ def _blocks_for_date(client: TestClient, target_date: date) -> list[dict]:
     return [block for day in week["days"] for block in day["time_blocks"] if block["date"] == target_date.isoformat()]
 
 
+def test_completed_lifting_workout_remains_visible_on_planner_and_today(client: TestClient) -> None:
+    target_date = week_start_for(date.today() + timedelta(days=42))
+    template = _create_template(client, name="Completed Legs", focus="legs")
+    workout = _create_workout_from_template(client, template_id=template["id"], planned_date=target_date, start="10:00", end="11:00")
+
+    response = client.post(f"/fitness/lifting/workouts/{workout['id']}/complete")
+    assert response.status_code == 200, response.text
+
+    with Session(client.app.state.test_engine) as session:
+        completed_non_lifting_block = TimeBlock(
+            title="Completed admin item",
+            category="admin",
+            date=target_date,
+            day_of_week=target_date.weekday(),
+            start_time=time(12, 0),
+            end_time=time(13, 0),
+            estimated_minutes=60,
+            status="completed",
+        )
+        session.add(completed_non_lifting_block)
+        session.commit()
+        session.refresh(completed_non_lifting_block)
+        non_lifting_block_id = completed_non_lifting_block.id
+
+    planner_blocks = _blocks_for_date(client, target_date)
+    completed_lifting_block = next(
+        block
+        for block in planner_blocks
+        if block["source_type"] == "LiftingWorkout" and block["source_id"] == workout["id"]
+    )
+    assert completed_lifting_block["status"] == "completed"
+    assert all(block["id"] != non_lifting_block_id for block in planner_blocks)
+
+    today_response = client.get("/dashboard/today", params={"date": target_date.isoformat()})
+    assert today_response.status_code == 200, today_response.text
+    today_blocks = today_response.json()["today_time_blocks"]
+    assert any(block["source_id"] == workout["id"] and block["status"] == "completed" for block in today_blocks)
+    assert all(block["id"] != non_lifting_block_id for block in today_blocks)
+
+
 def test_reschedule_keeps_same_focus_workouts_unless_replace(client: TestClient) -> None:
     target_date = date.today() + timedelta(days=35)
     target_week = week_start_for(target_date)

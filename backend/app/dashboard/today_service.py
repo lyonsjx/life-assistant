@@ -13,6 +13,7 @@ from ..models import (
     TimeBlock,
     TodayDashboardSummary,
 )
+from ..scheduling.time_block_visibility import is_visible_in_schedule
 
 LEGACY_MODULES = {"finance", "meals", "housework", "reminders", "review", "habits", "insights"}
 LEGACY_BLOCK_CATEGORIES = {"finance", "meals", "housework", "reminders", "review", "habit"}
@@ -40,10 +41,10 @@ def get_today_dashboard(session: Session, target_date: date) -> TodayDashboardSu
         block
         for block in session.exec(
             select(TimeBlock)
-            .where(TimeBlock.date == target_date, TimeBlock.status.notin_(["cancelled", "skipped", "completed", "archived"]))
+            .where(TimeBlock.date == target_date, TimeBlock.status.notin_(["cancelled", "skipped", "archived"]))
             .order_by(TimeBlock.start_time, TimeBlock.end_time)
         ).all()
-        if not _is_legacy_time_block(block)
+        if is_visible_in_schedule(block) and not _is_legacy_time_block(block)
     ]
     conflicts = [
         conflict

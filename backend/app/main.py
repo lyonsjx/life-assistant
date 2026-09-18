@@ -60,6 +60,7 @@ from .reminders.service import (
 from .scheduling.conflict_detection import resolve_conflict
 from .scheduling.routes import router as scheduling_router
 from .scheduling.seed import seed_default_scheduling_data
+from .scheduling.time_block_visibility import is_visible_in_schedule
 from .search.routes import router as search_router
 from .settings.modules import seed_default_modules
 from .settings.onboarding import get_or_create_onboarding_state, seed_onboarding_steps
@@ -846,12 +847,23 @@ def month_bounds(year: int, month: int) -> tuple[date, date]:
 
 
 def get_day_blocks(session: Session, target_date: date) -> list[TimeBlock]:
+    """Return actionable blocks for scheduling and conflict detection."""
     statement = (
         select(TimeBlock)
         .where(TimeBlock.date == target_date, TimeBlock.status.notin_(INACTIVE_TIME_BLOCK_STATUSES))
         .order_by(TimeBlock.start_time, TimeBlock.end_time, TimeBlock.created_at)
     )
     return list(session.exec(statement).all())
+
+
+def get_visible_day_blocks(session: Session, target_date: date) -> list[TimeBlock]:
+    """Return Planner display blocks, including completed lifting sessions as history."""
+    statement = (
+        select(TimeBlock)
+        .where(TimeBlock.date == target_date, TimeBlock.status.notin_(["cancelled", "skipped", "archived"]))
+        .order_by(TimeBlock.start_time, TimeBlock.end_time, TimeBlock.created_at)
+    )
+    return [block for block in session.exec(statement).all() if is_visible_in_schedule(block)]
 
 
 def get_daily_plan(session: Session, target_date: date) -> DailyPlan | None:
@@ -864,7 +876,7 @@ def build_schedule_day(session: Session, target_date: date) -> ScheduleDay:
         date=target_date,
         day_of_week=target_date.weekday(),
         daily_plan=get_daily_plan(session, target_date),
-        time_blocks=get_day_blocks(session, target_date),
+        time_blocks=get_visible_day_blocks(session, target_date),
     )
 
 

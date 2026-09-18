@@ -29,6 +29,7 @@ export function TimeBlockDetailDrawer({
 }) {
   const isImportedGoogleBlock = block.source_type === "google_calendar";
   const liftingWorkoutId = block.source_type === "LiftingWorkout" && block.source_id ? block.source_id : null;
+  const isCompleted = block.status === "completed";
 
   return (
     <aside className="fixed inset-y-0 right-0 z-40 w-full max-w-md overflow-y-auto border-l border-stone-200 bg-white p-5 shadow-2xl">
@@ -84,15 +85,22 @@ export function TimeBlockDetailDrawer({
           </>
         ) : (
           <>
-            {liftingWorkoutId ? (
+            {liftingWorkoutId && !isCompleted ? (
               <Button variant="primary" icon={<Dumbbell className="h-4 w-4" aria-hidden="true" />} onClick={() => onStartWorkout(liftingWorkoutId)}>
                 Start workout
               </Button>
+            ) : liftingWorkoutId ? (
+              <div className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-emerald-700/80 bg-emerald-950/50 px-3 text-sm font-semibold text-emerald-200">
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                Workout completed
+              </div>
             ) : null}
             <Button variant="primary" onClick={onEdit}>Edit</Button>
-            <Button variant="success" icon={<CheckCircle2 className="h-4 w-4" aria-hidden="true" />} onClick={() => void onBlockStatus(block, "completed")}>
-              Done
-            </Button>
+            {!isCompleted ? (
+              <Button variant="success" icon={<CheckCircle2 className="h-4 w-4" aria-hidden="true" />} onClick={() => void onBlockStatus(block, "completed")}>
+                Done
+              </Button>
+            ) : null}
             <Button icon={<SkipForward className="h-4 w-4" aria-hidden="true" />} onClick={() => void onBlockStatus(block, "skipped")}>
               Not today
             </Button>

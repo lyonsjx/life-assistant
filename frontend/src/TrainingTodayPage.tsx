@@ -62,7 +62,12 @@ export default function TrainingTodayPage({
     .filter((block) => !isLegacyBlock(block))
     .sort((left, right) => `${left.start_time}-${left.id}`.localeCompare(`${right.start_time}-${right.id}`));
   const activeBlocks = blocks.filter(isActive);
-  const workout = activeBlocks.find((block) => isLiftingBlock(block) && typeof block.source_id === "number") ?? null;
+  const activeWorkout = activeBlocks.find((block) => isLiftingBlock(block) && typeof block.source_id === "number") ?? null;
+  const completedWorkout = blocks.find(
+    (block) => isLiftingBlock(block) && (block.status ?? "").toLowerCase() === "completed" && typeof block.source_id === "number",
+  ) ?? null;
+  const workout = activeWorkout ?? completedWorkout;
+  const workoutIsComplete = (workout?.status ?? "").toLowerCase() === "completed";
   const pendingRequests = (dashboard?.pending_schedule_requests_due_soon ?? []).filter((request) => {
     const source = (request.source_module ?? "").toLowerCase();
     return !hiddenLegacyTokens.some((token) => source.includes(token));
@@ -76,10 +81,14 @@ export default function TrainingTodayPage({
             <p className="text-xs font-semibold uppercase tracking-wide text-cyan-300">Training</p>
             <h2 className="mt-1 text-xl font-bold text-slate-50">{workout?.title ?? "No workout scheduled today"}</h2>
             <p className="mt-1 text-sm text-cyan-100/80">
-              {workout ? `${blockTime(workout)} · ${workout.category || "lifting"}` : "Use Planner to place a lift, or open Fitness to manage your program."}
+              {workout
+                ? workoutIsComplete
+                  ? `Done today · ${blockTime(workout)}`
+                  : `${blockTime(workout)} · ${workout.category || "lifting"}`
+                : "Use Planner to place a lift, or open Fitness to manage your program."}
             </p>
           </div>
-          {workout?.source_id ? (
+          {workout?.source_id && !workoutIsComplete ? (
             <button
               type="button"
               className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-md bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400"
@@ -88,6 +97,11 @@ export default function TrainingTodayPage({
               <Dumbbell className="h-4 w-4" aria-hidden="true" />
               Start workout
             </button>
+          ) : workoutIsComplete ? (
+            <div className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-md border border-emerald-700/80 bg-emerald-950/50 px-4 py-2 text-sm font-semibold text-emerald-200">
+              <Check className="h-4 w-4" aria-hidden="true" />
+              Done
+            </div>
           ) : (
             <button
               type="button"
@@ -141,7 +155,12 @@ export default function TrainingTodayPage({
                     <p className={`truncate text-sm font-semibold ${complete ? "line-through" : "text-slate-950"}`}>{block.title}</p>
                     <p className="mt-0.5 truncate text-xs capitalize text-stone-500">{structural ? "Calendar context" : block.category || "Planned"}</p>
                   </div>
-                  {lifting && isActive(block) && typeof block.source_id === "number" ? (
+                  {complete ? (
+                    <span className="inline-flex min-h-11 shrink-0 items-center gap-2 text-sm font-semibold text-emerald-300">
+                      <Check className="h-4 w-4" aria-hidden="true" />
+                      Done
+                    </span>
+                  ) : lifting && isActive(block) && typeof block.source_id === "number" ? (
                     <button
                       type="button"
                       className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-500"
