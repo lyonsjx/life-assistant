@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -10,14 +10,16 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
+from app.fitness.log_integrity import canonical_lifting_set_logs, duplicate_lifting_set_log_groups
 from app.fitness.metrics import recalculate_weekly_metrics
 from app.fitness.plan_import import import_parsed_plan, parse_workout_plan_xlsx
+from app.fitness.progress import workout_summary
 from app.fitness.seed import seed_default_fitness_data
 from app.fitness.smoke import run_fitness_placement_smoke
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
 from app.meals.seed import seed_default_meals_data
 from app.housework.seed import seed_default_housework_data
-from app.models import FitnessSettings, LiftingExerciseTemplate, LiftingPlanPrescription, LiftingWorkout, LiftingWorkoutTemplate, ReviewItem, RunningWorkout, ScheduleConflict, ScheduleRequest, TimeBlock
+from app.models import FitnessSettings, LiftingExerciseTemplate, LiftingPlanPrescription, LiftingSetLog, LiftingWorkout, LiftingWorkoutTemplate, ReviewItem, RunningWorkout, ScheduleConflict, ScheduleRequest, TimeBlock
 from app.scheduling.conflict_detection import detect_schedule_conflicts
 from app.scheduling.seed import seed_default_scheduling_data
 from app.scheduling.time_utils import week_start_for
@@ -761,6 +763,123 @@ def test_logging_lift_sets_and_completing_workout(client: TestClient) -> None:
     assert log.status_code == 201
     assert completed.status_code == 200
     assert completed.json()["status"] == "completed"
+
+
+def test_lifting_set_log_retry_is_idempotent_and_preserves_first_values(client: TestClient) -> None:
+    lift = client.post(
+        "/fitness/lifting/workouts",
+        json={"title": "Retry-safe Upper", "planned_date": date.today().isoformat(), "planned_duration_minutes": 60, "focus": "upper", "status": "planned"},
+    ).json()
+    payload = {
+        "lifting_workout_id": lift["id"],
+        "exercise_name": "Bench Press",
+        "set_number": 1,
+        "reps": 5,
+        "weight": 145,
+        "weight_unit": "lb",
+        "completed": True,
+    }
+
+    first = client.post("/fitness/lifting/logs", json=payload)
+    retry = client.post("/fitness/lifting/logs", json={**payload, "weight": 135, "reps": 8})
+    logs = client.get(f"/fitness/lifting/logs?lifting_workout_id={lift['id']}")
+
+    assert first.status_code == 201
+    assert retry.status_code == 200
+    assert retry.json()["id"] == first.json()["id"]
+    assert retry.json()["weight"] == 145
+    assert retry.json()["reps"] == 5
+    assert len(logs.json()) == 1
+
+
+def test_canonical_lifting_logs_keep_first_retry_and_report_duplicates() -> None:
+    first = LiftingSetLog(
+        id=1,
+        lifting_workout_id=44,
+        exercise_name="Back Squat",
+        set_number=1,
+        reps=5,
+        weight=225,
+        created_at=datetime(2026, 9, 23, 15, 0, tzinfo=timezone.utc),
+    )
+    retry = LiftingSetLog(
+        id=2,
+        lifting_workout_id=44,
+        exercise_name=" back squat ",
+        set_number=1,
+        reps=8,
+        weight=205,
+        created_at=datetime(2026, 9, 23, 15, 5, tzinfo=timezone.utc),
+    )
+    distinct = LiftingSetLog(
+        id=3,
+        lifting_workout_id=44,
+        exercise_name="Back Squat",
+        set_number=2,
+        reps=5,
+        weight=225,
+        created_at=datetime(2026, 9, 23, 15, 6, tzinfo=timezone.utc),
+    )
+
+    assert [log.id for log in canonical_lifting_set_logs([retry, distinct, first])] == [1, 3]
+    duplicate_groups = duplicate_lifting_set_log_groups([retry, distinct, first])
+    assert len(duplicate_groups) == 1
+    assert duplicate_groups[0].canonical_log.id == first.id
+    assert [log.id for log in duplicate_groups[0].duplicate_logs] == [retry.id]
+
+
+def test_lifting_metrics_and_summary_ignore_historical_retry_duplicates() -> None:
+    test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        workout = LiftingWorkout(
+            title="Completed Legs",
+            planned_date=date.today(),
+            planned_duration_minutes=60,
+            focus="lower",
+            status="completed",
+            updated_at=datetime(2026, 9, 23, 16, 0, tzinfo=timezone.utc),
+        )
+        session.add(workout)
+        session.commit()
+        session.refresh(workout)
+        assert workout.id is not None
+        session.add_all(
+            [
+                LiftingSetLog(
+                    lifting_workout_id=workout.id,
+                    exercise_name="Back Squat",
+                    set_number=1,
+                    reps=5,
+                    weight=225,
+                    created_at=datetime(2026, 9, 23, 15, 0, tzinfo=timezone.utc),
+                ),
+                LiftingSetLog(
+                    lifting_workout_id=workout.id,
+                    exercise_name="Back Squat",
+                    set_number=1,
+                    reps=8,
+                    weight=205,
+                    created_at=datetime(2026, 9, 23, 15, 5, tzinfo=timezone.utc),
+                ),
+                LiftingSetLog(
+                    lifting_workout_id=workout.id,
+                    exercise_name="Back Squat",
+                    set_number=2,
+                    reps=5,
+                    weight=225,
+                    created_at=datetime(2026, 9, 23, 15, 6, tzinfo=timezone.utc),
+                ),
+            ]
+        )
+        session.commit()
+
+        metrics = recalculate_weekly_metrics(session, date.today())
+        summary = workout_summary(session, workout.id)
+
+    assert metrics.total_lifting_volume == 2250
+    assert summary.set_count == 2
+    assert summary.total_tonnage == 2250
 
 
 def test_lifting_logs_can_filter_to_one_workout(client: TestClient) -> None:

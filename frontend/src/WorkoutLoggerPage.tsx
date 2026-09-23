@@ -611,7 +611,7 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
         return;
       }
       const created = await createLiftingLog(payloadForSet(exercise, setNumber, row));
-      setLogs((current) => [created, ...current]);
+      setLogs((current) => mergeLogs(current, [created]));
       setSetInputs((current) => ({ ...current, [key]: { ...row, logId: created.id } }));
       setNotice(`Set ${setNumber} logged.`);
       startRestTimer(exercise, key);

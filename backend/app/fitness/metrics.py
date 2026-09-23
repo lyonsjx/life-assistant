@@ -21,6 +21,7 @@ from ..models import (
     RunningWorkout,
     utc_now,
 )
+from .log_integrity import canonical_lifting_set_logs
 
 
 def week_start_for(value: date) -> date:
@@ -46,7 +47,9 @@ def recalculate_weekly_metrics(session: Session, week_start: date) -> FitnessMet
         lifting_workouts = list(session.exec(select(LiftingWorkout).where(LiftingWorkout.planned_date >= start, LiftingWorkout.planned_date <= end)).all())
         running_workouts = list(session.exec(select(RunningWorkout).where(RunningWorkout.planned_date >= start, RunningWorkout.planned_date <= end)).all())
         week_lifting_ids = {workout.id for workout in lifting_workouts if workout.id is not None}
-        week_lifting_logs = [log for log in lifting_logs if log.lifting_workout_id in week_lifting_ids]
+        week_lifting_logs = canonical_lifting_set_logs(
+            log for log in lifting_logs if log.lifting_workout_id in week_lifting_ids
+        )
         snapshot = session.exec(select(FitnessMetricSnapshot).where(FitnessMetricSnapshot.week_start_date == start)).first()
         if snapshot is None:
             snapshot = FitnessMetricSnapshot(week_start_date=start)

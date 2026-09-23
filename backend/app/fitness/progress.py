@@ -22,6 +22,7 @@ from ..models import (
     utc_now,
 )
 from ..scheduling.time_utils import week_start_for
+from .log_integrity import canonical_lifting_set_logs
 from .progression import progression_for_workout
 
 
@@ -337,7 +338,7 @@ def _completed_logs_with_workouts(
         for log in session.exec(select(LiftingSetLog).where(LiftingSetLog.completed == True)).all()  # noqa: E712
         if log.lifting_workout_id in workouts and (exercise_name is None or _same_exercise(log.exercise_name, exercise_name))
     ]
-    return logs, workouts
+    return canonical_lifting_set_logs(logs), workouts
 
 
 def _all_pr_records(session: Session) -> list[PRRecord]:
@@ -433,7 +434,7 @@ def _most_improved_exercise(
 
 
 def _completed_logs_for_workout(session: Session, workout_id: int) -> list[LiftingSetLog]:
-    return list(
+    return canonical_lifting_set_logs(
         session.exec(
             select(LiftingSetLog)
             .where(LiftingSetLog.lifting_workout_id == workout_id, LiftingSetLog.completed == True)  # noqa: E712
@@ -455,11 +456,11 @@ def _prior_logs_for_workout(session: Session, workout: LiftingWorkout) -> list[L
         for log in session.exec(select(LiftingSetLog).where(LiftingSetLog.completed == True)).all()  # noqa: E712
         if log.lifting_workout_id in workouts
     ]
-    return [
+    return canonical_lifting_set_logs(
         log
         for log in logs
         if (_workout_date(workouts, log), log.created_at, log.id or 0) < (workout.planned_date, workout.created_at, workout.id or 0)
-    ]
+    )
 
 
 def _workout_date(workouts: dict[int, LiftingWorkout], log: LiftingSetLog) -> date:

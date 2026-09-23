@@ -7,6 +7,7 @@ from datetime import date
 from sqlmodel import Session, select
 
 from ..models import FitnessSettings, LiftingExerciseTemplate, LiftingPlanPrescription, LiftingSetLog, LiftingWorkout
+from .log_integrity import canonical_lifting_set_logs
 
 
 @dataclass(frozen=True)
@@ -230,7 +231,7 @@ def most_recent_completed_logs_for_exercise(
             if log.exercise_name.lower() == exercise_name.lower()
         ]
         if logs:
-            return logs
+            return canonical_lifting_set_logs(logs)
     return []
 
 

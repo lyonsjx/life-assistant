@@ -66,6 +66,7 @@ from ..models import (
 )
 from ..scheduling.planner_engine import process_pending_requests
 from .garmin.routes import router as garmin_router
+from .log_integrity import canonical_lifting_set_logs, find_existing_lifting_set_log
 from .garmin.sync import garmin_summary
 from .metrics import recalculate_weekly_metrics, week_start_for
 from .plan_import import (
@@ -358,11 +359,11 @@ def as_utc(value: datetime) -> datetime:
 
 
 def volume_for_lifting_logs(logs: list[LiftingSetLog]) -> float:
-    return sum((log.reps or 0) * (log.weight or 0) for log in logs if log.completed)
+    return sum((log.reps or 0) * (log.weight or 0) for log in canonical_lifting_set_logs(logs) if log.completed)
 
 
 def best_top_set(logs: list[LiftingSetLog]) -> LiftingSetLog | None:
-    valid = [log for log in logs if log.completed and log.weight is not None]
+    valid = [log for log in canonical_lifting_set_logs(logs) if log.completed and log.weight is not None]
     if not valid:
         return None
     return sorted(valid, key=lambda log: (log.weight or 0, log.reps or 0, log.created_at), reverse=True)[0]
@@ -445,7 +446,11 @@ def get_fitness_dashboard(week_start: date | None = None, session: Session = Dep
         running_workouts=running,
         lifting_workouts=lifting,
         recent_run_logs=list(session.exec(select(RunLog).order_by(RunLog.date.desc(), RunLog.created_at.desc()).limit(6)).all()),
-        recent_lifting_logs=list(session.exec(select(LiftingSetLog).order_by(LiftingSetLog.created_at.desc()).limit(10)).all()),
+        recent_lifting_logs=sorted(
+            canonical_lifting_set_logs(session.exec(select(LiftingSetLog)).all()),
+            key=lambda log: (log.created_at, log.id or 0),
+            reverse=True,
+        )[:10],
         metric_snapshot=snapshot,
         garmin_summary=garmin,
         review_items=list(session.exec(select(ReviewItem).where(ReviewItem.source_module == "fitness", ReviewItem.status == "open").order_by(ReviewItem.created_at.desc()).limit(8)).all()),
@@ -1336,11 +1341,37 @@ def list_lifting_logs(
     statement = select(LiftingSetLog)
     if lifting_workout_id is not None:
         statement = statement.where(LiftingSetLog.lifting_workout_id == lifting_workout_id)
-    return list(session.exec(statement.order_by(LiftingSetLog.created_at.desc())).all())
+    return sorted(
+        canonical_lifting_set_logs(session.exec(statement).all()),
+        key=lambda log: (log.created_at, log.id or 0),
+        reverse=True,
+    )
 
 
 @router.post("/lifting/logs", response_model=LiftingSetLogRead, status_code=status.HTTP_201_CREATED)
-def create_lifting_log(log: LiftingSetLogCreate, session: Session = Depends(get_session)) -> LiftingSetLog:
+def create_lifting_log(
+    log: LiftingSetLogCreate,
+    response: Response,
+    session: Session = Depends(get_session),
+) -> LiftingSetLog:
+    if log.lifting_workout_id is not None:
+        workout = session.exec(
+            select(LiftingWorkout)
+            .where(LiftingWorkout.id == log.lifting_workout_id)
+            .with_for_update()
+        ).first()
+        if workout is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lifting workout not found")
+        existing = find_existing_lifting_set_log(
+            session,
+            lifting_workout_id=log.lifting_workout_id,
+            exercise_name=log.exercise_name,
+            set_number=log.set_number,
+        )
+        if existing is not None:
+            # Preserve the original values when a disconnected client retries.
+            response.status_code = status.HTTP_200_OK
+            return existing
     db_log = LiftingSetLog.model_validate(log)
     session.add(db_log)
     session.commit()
