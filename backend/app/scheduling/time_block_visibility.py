@@ -13,4 +13,8 @@ def is_visible_in_schedule(block: TimeBlock) -> bool:
     status = (block.status or "").casefold()
     if status in HIDDEN_TIME_BLOCK_STATUSES:
         return False
-    return status != "completed" or (block.source_type or "").casefold() == "liftingworkout"
+    title = (block.title or "").strip().casefold()
+    source_type = (block.source_type or "").casefold()
+    if source_type == "google_calendar" and (title == "private event" or title.startswith("private event:")):
+        return False
+    return status != "completed" or source_type == "liftingworkout"

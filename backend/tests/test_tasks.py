@@ -450,7 +450,7 @@ def test_generate_week_preserves_imported_google_calendar_blocks() -> None:
         assert preserved.source_type == "google_calendar"
 
 
-def test_schedule_read_hides_orphaned_private_google_placeholder_blocks() -> None:
+def test_schedule_read_hides_orphaned_private_google_placeholder_blocks_without_rewriting_calendar_data() -> None:
     test_engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -482,8 +482,35 @@ def test_schedule_read_hides_orphaned_private_google_placeholder_blocks() -> Non
         week = build_schedule_week(session, date(2026, 5, 11))
 
         session.refresh(private_block)
-        assert private_block.status == "cancelled"
+        # Planner reads stay fast and side-effect free; the explicit calendar
+        # cleanup route performs archival when the user changes import filters.
+        assert private_block.status == "scheduled"
         assert all(block.title != "Private event: james.lyons@torontomu.ca" for day in week.days for block in day.time_blocks)
+
+
+def test_schedule_week_only_runs_week_wide_template_maintenance_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.main as main_module
+
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(test_engine)
+    with Session(test_engine) as session:
+        seed_default_schedule_data(session)
+        original = main_module.ensure_schedule_template_blocks_for_week
+        calls = 0
+
+        def counted_ensure(current_session: Session, requested_week_start: date) -> None:
+            nonlocal calls
+            calls += 1
+            original(current_session, requested_week_start)
+
+        monkeypatch.setattr(main_module, "ensure_schedule_template_blocks_for_week", counted_ensure)
+        main_module.build_schedule_week(session, date(2026, 5, 11))
+
+        assert calls == 1
 
 
 def test_status_only_skip_allows_existing_overlapping_time_block() -> None:

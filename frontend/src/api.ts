@@ -937,7 +937,10 @@ export function getInsightRuns(): Promise<InsightRun[]> {
 
 export function getScheduleWeek(weekStart?: string): Promise<ScheduleWeek> {
   const query = weekStart ? `?week_start=${encodeURIComponent(weekStart)}` : "";
-  return request<ScheduleWeek>(`/schedule/week${query}`);
+  return request<ScheduleWeek>(`/schedule/week${query}`, {
+    timeoutMs: 15_000,
+    timeoutMessage: "The Planner took too long to respond. Please refresh the calendar and try again.",
+  });
 }
 
 export function generateScheduleWeek(payload: ScheduleGenerateRequest): Promise<ScheduleWeek> {

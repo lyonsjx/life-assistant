@@ -10,11 +10,17 @@ DATABASE_URL = database_url()
 
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 
-engine = create_engine(
-    DATABASE_URL,
-    connect_args=connect_args,
-    pool_pre_ping=not DATABASE_URL.startswith("sqlite"),
-)
+engine_options = {
+    "connect_args": connect_args,
+    "pool_pre_ping": not DATABASE_URL.startswith("sqlite"),
+}
+if not DATABASE_URL.startswith("sqlite"):
+    # Do not let an overloaded request wave tie up the phone UI for half a minute
+    # per connection. Planner callers have their own short retryable timeout too.
+    engine_options["pool_timeout"] = 8
+    engine_options["pool_recycle"] = 1800
+
+engine = create_engine(DATABASE_URL, **engine_options)
 
 
 def create_db_and_tables() -> None:

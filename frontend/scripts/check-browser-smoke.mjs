@@ -333,8 +333,12 @@ async function assertRoute(page, frontendUrl, route) {
   };
   const onRequestFailed = (request) => {
     const url = request.url();
-    if (!shouldIgnoreNetworkIssue(url)) {
-      failedRequests.push(`${request.method()} ${url}: ${request.failure()?.errorText ?? "request failed"}`);
+    const failure = request.failure()?.errorText ?? "request failed";
+    // A route sweep deliberately replaces the document. Browsers report any
+    // in-flight request from the old document as ERR_ABORTED; that is expected,
+    // unlike a real network, CORS, or backend failure.
+    if (!shouldIgnoreNetworkIssue(url) && failure !== "net::ERR_ABORTED") {
+      failedRequests.push(`${request.method()} ${url}: ${failure}`);
     }
   };
   const onResponse = (response) => {

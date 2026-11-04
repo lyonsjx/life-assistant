@@ -50,7 +50,6 @@ type WeekDay = {
 type PlannerCalendarPageProps = {
   scheduleWeek: ScheduleWeek | null;
   weekDays: WeekDay[];
-  isLoadingSchedule: boolean;
   isGeneratingWeek: boolean;
   isGeneratingDay: boolean;
   isSavingBlock: boolean;
@@ -201,15 +200,6 @@ async function timedPlannerLoad<T>(endpoint: string, phase: PlannerLoadPhase, ca
   }
 }
 
-function schedulePlannerIdleWork(callback: () => void) {
-  const requestIdle = (window as Window & { requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number }).requestIdleCallback;
-  if (requestIdle) {
-    requestIdle(callback, { timeout: 1400 });
-    return;
-  }
-  window.setTimeout(callback, 300);
-}
-
 function mobileDefaultView(): PlannerViewName {
   return typeof window !== "undefined" && window.matchMedia("(max-width: 640px)").matches ? "timeGridDay" : "timeGridWeek";
 }
@@ -278,7 +268,6 @@ function recoveryForMovedBlock(block: TimeBlock, start: Date, end: Date): Planne
 export default function PlannerCalendarPage({
   scheduleWeek,
   weekDays,
-  isLoadingSchedule,
   isGeneratingWeek,
   isGeneratingDay,
   isSavingBlock,
@@ -303,6 +292,7 @@ export default function PlannerCalendarPage({
   const { confirm, confirmationDialog } = useConfirmDialog();
   const calendarRef = useRef<FullCalendar>(null);
   const loadedWeeksRef = useRef<Record<string, ScheduleWeek>>({});
+  const inFlightWeekLoadsRef = useRef<Record<string, Promise<ScheduleWeek>>>({});
   const plannerSupportLoadedRef = useRef(false);
   const [view, setView] = useState<PlannerViewName>(mobileDefaultView);
   const [calendarTitle, setCalendarTitle] = useState("Planner");
@@ -418,6 +408,17 @@ export default function PlannerCalendarPage({
     }
   }
 
+  function loadScheduleWeekOnce(weekStart: string, phase: PlannerLoadPhase): Promise<ScheduleWeek> {
+    const inFlight = inFlightWeekLoadsRef.current[weekStart];
+    if (inFlight) return inFlight;
+
+    const request = timedPlannerLoad(`getScheduleWeek:${weekStart}`, phase, () => getScheduleWeek(weekStart)).finally(() => {
+      delete inFlightWeekLoadsRef.current[weekStart];
+    });
+    inFlightWeekLoadsRef.current[weekStart] = request;
+    return request;
+  }
+
   async function loadVisibleRange(start = rangeStart, end = rangeEnd, phase: PlannerLoadPhase = "initial", options: VisibleRangeLoadOptions = {}) {
     if (!start || !end) return;
     setCalendarLoading(true);
@@ -425,12 +426,11 @@ export default function PlannerCalendarPage({
     setCalendarConstraint(null);
     try {
       const weekKeys = weekStartsForRange(start, end);
-      const parentOwnedWeekStart = weekDays[0]?.key;
       const weekKeysToLoad = options.force
         ? weekKeys
-        : weekKeys.filter((weekStart) => !loadedWeeksRef.current[weekStart] && !(isLoadingSchedule && weekStart === parentOwnedWeekStart));
+        : weekKeys.filter((weekStart) => !loadedWeeksRef.current[weekStart]);
       if (weekKeysToLoad.length) {
-        const weeks = await Promise.all(weekKeysToLoad.map((weekStart) => timedPlannerLoad(`getScheduleWeek:${weekStart}`, phase, () => getScheduleWeek(weekStart))));
+        const weeks = await Promise.all(weekKeysToLoad.map((weekStart) => loadScheduleWeekOnce(weekStart, phase)));
         cacheScheduleWeeks(weeks);
       }
     } catch (caught) {
@@ -439,12 +439,6 @@ export default function PlannerCalendarPage({
       setCalendarLoading(false);
     }
   }
-
-  useEffect(() => {
-    schedulePlannerIdleWork(() => {
-      if (!plannerSupportLoadedRef.current) void loadPlannerSupportData("deferred");
-    });
-  }, []);
 
   function ensurePlannerSupportData() {
     if (!plannerSupportLoadedRef.current) {
@@ -868,7 +862,7 @@ export default function PlannerCalendarPage({
           {calendarMessage}
         </div>
       ) : null}
-      {calendarLoading || isLoadingSchedule ? <LoadingState label="Loading planner calendar" /> : null}
+      {calendarLoading ? <LoadingState label="Loading planner calendar" /> : null}
 
       <div className="relative">
         <PlannerCalendar

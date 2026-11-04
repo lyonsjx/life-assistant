@@ -14,7 +14,6 @@ from .assistant.command_registry import seed_command_registry
 from .assistant.routes import router as assistant_router
 from .auth.routes import router as auth_router
 from .calendar_integrations.event_mapping import should_sync_time_block_by_default
-from .calendar_integrations.import_filters import retire_unwanted_google_import_blocks
 from .calendar_integrations.routes import router as calendar_router
 from .core.audit_log import record_audit_log
 from .core.feature_flags import seed_default_feature_flags
@@ -870,8 +869,10 @@ def get_daily_plan(session: Session, target_date: date) -> DailyPlan | None:
     return session.exec(select(DailyPlan).where(DailyPlan.date == target_date)).first()
 
 
-def build_schedule_day(session: Session, target_date: date) -> ScheduleDay:
-    ensure_schedule_template_blocks_for_week(session, target_date)
+def build_schedule_day(session: Session, target_date: date, *, ensure_templates: bool = True) -> ScheduleDay:
+    """Build one Planner day without repeating week-wide maintenance work."""
+    if ensure_templates:
+        ensure_schedule_template_blocks_for_week(session, target_date)
     return ScheduleDay(
         date=target_date,
         day_of_week=target_date.weekday(),
@@ -882,9 +883,6 @@ def build_schedule_day(session: Session, target_date: date) -> ScheduleDay:
 
 def build_schedule_week(session: Session, week_start: date) -> ScheduleWeek:
     week_start = week_start_for(week_start)
-    retire_summary = retire_unwanted_google_import_blocks(session)
-    if retire_summary.get("events_filtered") or retire_summary.get("blocks_cancelled") or retire_summary.get("events_restored"):
-        session.commit()
     ensure_schedule_template_blocks_for_week(session, week_start)
     week_end = week_start + timedelta(days=6)
     weekly_plan = session.exec(select(WeeklyPlan).where(WeeklyPlan.week_start == week_start)).first()
@@ -892,7 +890,7 @@ def build_schedule_week(session: Session, week_start: date) -> ScheduleWeek:
         week_start=week_start,
         week_end=week_end,
         weekly_plan=weekly_plan,
-        days=[build_schedule_day(session, target_date) for target_date in week_dates(week_start)],
+        days=[build_schedule_day(session, target_date, ensure_templates=False) for target_date in week_dates(week_start)],
         conflicts=conflicts_from_json(weekly_plan.conflicts) if weekly_plan else [],
     )
 

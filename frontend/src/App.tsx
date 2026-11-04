@@ -698,33 +698,12 @@ function AppContent() {
   }
 
   useEffect(() => {
-    void loadData();
-  }, []);
-
-  useEffect(() => {
-    if (activeView !== "planner") {
-      return;
+    // Today owns its dashboard request. Loading it on every route used to make
+    // Planner mount contend with an unrelated, expensive dashboard request.
+    if (activeRoute?.key === "today") {
+      void loadData();
     }
-
-    let isMounted = true;
-    setError(null);
-    getScheduleWeek(plannerWeekStart)
-      .then((week) => {
-        if (isMounted) {
-          setScheduleWeek(week);
-          setEditingBlock(null);
-        }
-      })
-      .catch((caught) => {
-        if (isMounted) {
-          setError(friendlyErrorMessage(caught, "Unable to load planner week"));
-        }
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [activeView, plannerWeekStart]);
+  }, [activeRoute?.key]);
 
   const openTaskCount = useMemo(
     () => tasks.filter((task) => task.status.toLowerCase() !== "completed").length,
@@ -1719,7 +1698,6 @@ function AppContent() {
           <PlannerCalendarPage
             scheduleWeek={scheduleWeek}
             weekDays={plannerWeekDays}
-            isLoadingSchedule={isLoading && !scheduleWeek}
             isGeneratingWeek={isGeneratingWeek}
             isGeneratingDay={isGeneratingDay}
             isSavingBlock={isSavingBlock}
