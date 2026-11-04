@@ -10,6 +10,7 @@ from app.database import get_session
 from app.fitness.scheduling_hooks import create_lifting_schedule_request
 from app.main import app, build_schedule_week, generate_week_schedule, seed_default_schedule_data, update_time_block
 from app.models import LiftingWorkout, ReviewItem, ScheduleConflict, ScheduleRequest, ScheduleTemplate, TimeBlock, TimeBlockUpdate
+from app.scheduling.schedule_requests import convert_request_to_time_block
 
 
 @pytest.fixture
@@ -38,6 +39,46 @@ def test_health_check(client: TestClient) -> None:
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+def test_convert_one_off_request_reuses_its_existing_time_block(client: TestClient) -> None:
+    target_date = date.today() + timedelta(days=120)
+    with Session(client.app.state.test_engine) as session:
+        request = ScheduleRequest(
+            title="One-off planning task",
+            source_module="planner",
+            source_object_type="action_item",
+            source_object_id=9876,
+            requested_category="planning",
+            estimated_minutes=30,
+            earliest_date=target_date,
+            latest_date=target_date,
+            status="pending",
+        )
+        session.add(request)
+        session.commit()
+        session.refresh(request)
+
+        first = convert_request_to_time_block(
+            session,
+            request,
+            target_date=target_date,
+            start_time=time(13, 0),
+            end_time=time(13, 30),
+        )
+        second = convert_request_to_time_block(
+            session,
+            request,
+            target_date=target_date,
+            start_time=time(13, 0),
+            end_time=time(13, 30),
+        )
+
+        blocks = session.exec(
+            select(TimeBlock).where(TimeBlock.source_schedule_request_id == request.id)
+        ).all()
+        assert first.id == second.id
+        assert len(blocks) == 1
 
 
 def test_task_crud_flow(client: TestClient) -> None:

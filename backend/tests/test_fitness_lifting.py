@@ -10,7 +10,13 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.database import get_session
 from app.fitness.plan_import import ImportSummary, ParsedWorkoutTemplate, cleanup_duplicate_workouts, schedule_upcoming_workouts, strip_day_prefix
-from app.fitness.scheduling_hooks import create_lifting_schedule_request, create_next_week_fitness_requests, materialize_missing_lifting_workouts, repair_lifting_planner_blocks
+from app.fitness.scheduling_hooks import (
+    create_lifting_schedule_request,
+    create_next_week_fitness_requests,
+    deduplicate_lifting_workout_time_blocks,
+    materialize_missing_lifting_workouts,
+    repair_lifting_planner_blocks,
+)
 from app.main import app, seed_default_finance_import_data, seed_default_schedule_data
 from app.meals.seed import seed_default_meals_data
 from app.housework.seed import seed_default_housework_data
@@ -473,6 +479,100 @@ def test_repair_lifting_planner_blocks_requeues_stale_scheduled_request() -> Non
         assert repaired_block.status == "scheduled"
         assert repaired_block.source_type == "LiftingWorkout"
         assert repaired_block.source_id == workout.id
+
+
+def test_deduplicate_lifting_blocks_keeps_completed_block_and_cancels_stale_copies() -> None:
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        target_date = date(2026, 11, 3)
+        template = LiftingWorkoutTemplate(name="Pull", focus="pull", active=True)
+        session.add(template)
+        session.commit()
+        session.refresh(template)
+        workout = LiftingWorkout(
+            workout_template_id=template.id,
+            title="Pull",
+            planned_date=target_date,
+            focus="pull",
+            status="completed",
+        )
+        session.add(workout)
+        session.commit()
+        session.refresh(workout)
+        request = ScheduleRequest(
+            title="Pull",
+            source_module="fitness",
+            source_object_type="LiftingWorkout",
+            source_object_id=workout.id,
+            requested_category="fitness",
+            earliest_date=target_date,
+            latest_date=target_date,
+            status="scheduled",
+        )
+        session.add(request)
+        session.commit()
+        session.refresh(request)
+        stale_first = TimeBlock(
+            title="Pull",
+            category="fitness",
+            date=target_date,
+            day_of_week=target_date.weekday(),
+            start_time=time(13, 0),
+            end_time=time(14, 0),
+            source_type="LiftingWorkout",
+            source_id=workout.id,
+            source_schedule_request_id=request.id,
+            status="scheduled",
+        )
+        completed = TimeBlock(
+            title="Pull",
+            category="fitness",
+            date=target_date,
+            day_of_week=target_date.weekday(),
+            start_time=time(13, 0),
+            end_time=time(14, 0),
+            source_type="LiftingWorkout",
+            source_id=workout.id,
+            source_schedule_request_id=request.id,
+            status="completed",
+        )
+        stale_second = TimeBlock(
+            title="Pull",
+            category="fitness",
+            date=target_date,
+            day_of_week=target_date.weekday(),
+            start_time=time(14, 0),
+            end_time=time(15, 0),
+            source_type="LiftingWorkout",
+            source_id=workout.id,
+            source_schedule_request_id=request.id,
+            status="scheduled",
+        )
+        session.add_all([stale_first, completed, stale_second])
+        session.commit()
+        session.refresh(completed)
+        workout.planner_time_block_id = completed.id
+        workout.schedule_request_id = request.id
+        request.generated_time_block_id = completed.id
+        session.add(workout)
+        session.add(request)
+        session.commit()
+
+        cancelled = deduplicate_lifting_workout_time_blocks(session)
+
+        session.refresh(stale_first)
+        session.refresh(completed)
+        session.refresh(stale_second)
+        session.refresh(workout)
+        session.refresh(request)
+        assert cancelled == 2
+        assert stale_first.status == "cancelled"
+        assert stale_second.status == "cancelled"
+        assert completed.status == "completed"
+        assert workout.planner_time_block_id == completed.id
+        assert request.generated_time_block_id == completed.id
+        assert request.status == "completed"
 
 
 def test_repair_lifting_planner_blocks_materializes_missing_template_workout() -> None:

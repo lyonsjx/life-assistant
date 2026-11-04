@@ -67,6 +67,96 @@ def _active_generated_block(session: Session, request: ScheduleRequest) -> TimeB
     ).first()
 
 
+def deduplicate_lifting_workout_time_blocks(
+    session: Session,
+    *,
+    start: date | None = None,
+    end: date | None = None,
+) -> int:
+    """Keep one Planner block per lifting workout and cancel stale copies.
+
+    Earlier concurrent Planner refreshes could materialize several blocks for
+    one ScheduleRequest. The workout, its request, and the canonical block are
+    now reconciled here without touching the workout's set logs or history.
+    """
+    statement = select(TimeBlock).where(TimeBlock.source_type == "LiftingWorkout")
+    if start is not None:
+        statement = statement.where(TimeBlock.date >= start)
+    if end is not None:
+        statement = statement.where(TimeBlock.date <= end)
+
+    blocks_by_workout: dict[int, list[TimeBlock]] = {}
+    for block in session.exec(statement.order_by(TimeBlock.source_id, TimeBlock.created_at, TimeBlock.id)).all():
+        if block.source_id is not None:
+            blocks_by_workout.setdefault(block.source_id, []).append(block)
+
+    cancelled = 0
+    changed = False
+    for workout_id, blocks in blocks_by_workout.items():
+        active_blocks = [block for block in blocks if block.status not in INACTIVE_BLOCK_STATUSES]
+        if len(active_blocks) <= 1:
+            continue
+
+        workout = session.get(LiftingWorkout, workout_id)
+        if workout is None:
+            continue
+        request = session.get(ScheduleRequest, workout.schedule_request_id) if workout.schedule_request_id is not None else None
+
+        canonical: TimeBlock | None = None
+        if workout.status == "completed":
+            canonical = next((block for block in active_blocks if block.status == "completed"), None)
+        preferred_ids = [workout.planner_time_block_id, request.generated_time_block_id if request is not None else None]
+        if canonical is None:
+            canonical = next((block for block_id in preferred_ids if block_id is not None for block in active_blocks if block.id == block_id), None)
+        if canonical is None:
+            canonical = max(active_blocks, key=lambda block: (block.updated_at or block.created_at, block.id or 0))
+        if request is None and canonical.source_schedule_request_id is not None:
+            request = session.get(ScheduleRequest, canonical.source_schedule_request_id)
+
+        for block in active_blocks:
+            if block.id == canonical.id:
+                continue
+            block.status = "cancelled"
+            block.updated_at = utc_now()
+            session.add(block)
+            cancelled += 1
+            changed = True
+
+        template = session.get(LiftingWorkoutTemplate, workout.workout_template_id) if workout.workout_template_id is not None else None
+        weekly_plan = _get_or_create_weekly_plan_without_commit(session, workout.planned_date)
+        daily_plan = _get_or_create_daily_plan_without_commit(session, weekly_plan, workout.planned_date)
+        canonical.title = _clean_template_title(template.name if template is not None else workout.title)
+        canonical.category = "fitness"
+        canonical.date = workout.planned_date
+        canonical.day_of_week = workout.planned_date.weekday()
+        canonical.weekly_plan_id = weekly_plan.id
+        canonical.daily_plan_id = daily_plan.id
+        canonical.status = "completed" if workout.status == "completed" else "scheduled"
+        canonical.updated_at = utc_now()
+        session.add(canonical)
+        workout.planner_time_block_id = canonical.id
+        if request is not None:
+            workout.schedule_request_id = request.id
+        workout.updated_at = utc_now()
+        session.add(workout)
+        if request is not None:
+            request.title = canonical.title
+            request.earliest_date = workout.planned_date
+            request.latest_date = workout.planned_date
+            request.preferred_days = str(workout.planned_date.weekday())
+            request.status = "completed" if workout.status == "completed" else "scheduled"
+            request.generated_time_block_id = canonical.id
+            request.updated_at = utc_now()
+            canonical.source_schedule_request_id = request.id
+            session.add(canonical)
+            session.add(request)
+        changed = True
+
+    if changed:
+        session.commit()
+    return cancelled
+
+
 def _reset_stale_scheduled_request(session: Session, request: ScheduleRequest) -> bool:
     if request.status != "scheduled":
         return False
@@ -507,6 +597,7 @@ def repair_lifting_planner_blocks(session: Session, *, start: date | None = None
 
     start_date = start or date.today()
     end_date = end or (start_date + timedelta(days=27))
+    duplicates_cancelled = deduplicate_lifting_workout_time_blocks(session, start=start_date, end=end_date)
     repaired = materialize_missing_lifting_workouts(session, start=start_date, end=end_date)
     needs_processing = repaired > 0
     workouts = list(
@@ -540,4 +631,4 @@ def repair_lifting_planner_blocks(session: Session, *, start: date | None = None
         process_pending_requests(session, start_date=start_date, end_date=end_date)
     elif synced:
         session.commit()
-    return repaired + synced
+    return duplicates_cancelled + repaired + synced

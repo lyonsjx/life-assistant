@@ -19,18 +19,27 @@ from ..models import (
 from .time_utils import minutes_from_time, overlaps, week_start_for
 
 
-def get_or_create_weekly_plan(session: Session, target_date: date) -> WeeklyPlan:
+def get_or_create_weekly_plan(session: Session, target_date: date, *, commit: bool = True) -> WeeklyPlan:
     week_start = week_start_for(target_date)
     plan = session.exec(select(WeeklyPlan).where(WeeklyPlan.week_start == week_start)).first()
     if plan is None:
         plan = WeeklyPlan(week_start=week_start)
         session.add(plan)
-        session.commit()
-        session.refresh(plan)
+        if commit:
+            session.commit()
+            session.refresh(plan)
+        else:
+            session.flush()
     return plan
 
 
-def get_or_create_daily_plan(session: Session, weekly_plan: WeeklyPlan, target_date: date) -> DailyPlan:
+def get_or_create_daily_plan(
+    session: Session,
+    weekly_plan: WeeklyPlan,
+    target_date: date,
+    *,
+    commit: bool = True,
+) -> DailyPlan:
     plan = session.exec(select(DailyPlan).where(DailyPlan.date == target_date)).first()
     if plan is None:
         plan = DailyPlan(
@@ -40,8 +49,11 @@ def get_or_create_daily_plan(session: Session, weekly_plan: WeeklyPlan, target_d
             status="draft",
         )
         session.add(plan)
-        session.commit()
-        session.refresh(plan)
+        if commit:
+            session.commit()
+            session.refresh(plan)
+        else:
+            session.flush()
     return plan
 
 
@@ -137,6 +149,8 @@ def create_time_block_from_request_fields(
     source_schedule_request_id: int | None = None,
     audit_action: str | None = None,
     actor: str = "system",
+    commit: bool = True,
+    create_reminders: bool = True,
 ) -> TimeBlock:
     if minutes_from_time(end_time) <= minutes_from_time(start_time):
         raise ValueError("Time block end_time must be after start_time")
@@ -147,8 +161,8 @@ def create_time_block_from_request_fields(
             f"({overlapping.start_time.strftime('%H:%M')}-{overlapping.end_time.strftime('%H:%M')})"
         )
 
-    weekly_plan = get_or_create_weekly_plan(session, target_date)
-    daily_plan = get_or_create_daily_plan(session, weekly_plan, target_date)
+    weekly_plan = get_or_create_weekly_plan(session, target_date, commit=commit)
+    daily_plan = get_or_create_daily_plan(session, weekly_plan, target_date, commit=commit)
     sync_to_google = should_sync_time_block_by_default(
         request.title,
         request.requested_category,
@@ -176,15 +190,19 @@ def create_time_block_from_request_fields(
         google_sync_status="not_synced" if sync_to_google else "disabled",
     )
     session.add(block)
-    session.commit()
-    session.refresh(block)
+    if commit:
+        session.commit()
+        session.refresh(block)
+    else:
+        session.flush()
 
-    try:
-        from ..reminders.service import create_time_block_reminders
+    if create_reminders:
+        try:
+            from ..reminders.service import create_time_block_reminders
 
-        create_time_block_reminders(session, block)
-    except Exception:
-        pass
+            create_time_block_reminders(session, block)
+        except Exception:
+            pass
 
     if audit_action:
         record_audit_log(
@@ -197,6 +215,18 @@ def create_time_block_from_request_fields(
             after={"request": request.model_dump(), "time_block": block.model_dump()},
         )
     return block
+
+
+def active_time_block_for_request(session: Session, request_id: int) -> TimeBlock | None:
+    """Return the one live block already generated for a one-off request."""
+    return session.exec(
+        select(TimeBlock)
+        .where(
+            TimeBlock.source_schedule_request_id == request_id,
+            TimeBlock.status.notin_(["cancelled", "skipped", "archived"]),
+        )
+        .order_by(TimeBlock.created_at.desc())
+    ).first()
 
 
 def create_one_off_time_block_from_request(
@@ -229,25 +259,66 @@ def convert_request_to_time_block(
     if request.id is None:
         raise ValueError("ScheduleRequest must be saved before scheduling")
 
-    before = request.model_dump()
-    block = create_time_block_from_request_fields(
-        session,
-        request,
-        target_date=target_date,
-        start_time=start_time,
-        end_time=end_time,
-        source_schedule_request_id=request.id,
-    )
+    # Planner views can request a schedule refresh concurrently. Locking the
+    # request and committing its block in the same transaction makes a
+    # one-off request idempotent instead of creating one block per refresh.
+    request = session.exec(
+        select(ScheduleRequest)
+        .where(ScheduleRequest.id == request.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one()
 
-    if request.recurrence_rule:
-        request.generated_time_block_id = request.generated_time_block_id or block.id
-    else:
-        request.status = "scheduled"
-        request.generated_time_block_id = block.id
-    request.updated_at = utc_now()
-    session.add(request)
-    session.commit()
+    if not request.recurrence_rule:
+        existing = None
+        if request.generated_time_block_id is not None:
+            generated = session.get(TimeBlock, request.generated_time_block_id)
+            if generated is not None and generated.status not in {"cancelled", "skipped", "archived"}:
+                existing = generated
+        existing = existing or active_time_block_for_request(session, request.id)
+        if existing is not None:
+            if request.status != "scheduled" or request.generated_time_block_id != existing.id:
+                request.status = "scheduled"
+                request.generated_time_block_id = existing.id
+                request.updated_at = utc_now()
+                session.add(request)
+                session.commit()
+                session.refresh(request)
+            return existing
+
+    before = request.model_dump()
+    try:
+        block = create_time_block_from_request_fields(
+            session,
+            request,
+            target_date=target_date,
+            start_time=start_time,
+            end_time=end_time,
+            source_schedule_request_id=request.id,
+            commit=False,
+            create_reminders=False,
+        )
+
+        if request.recurrence_rule:
+            request.generated_time_block_id = request.generated_time_block_id or block.id
+        else:
+            request.status = "scheduled"
+            request.generated_time_block_id = block.id
+        request.updated_at = utc_now()
+        session.add(request)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
     session.refresh(request)
+    session.refresh(block)
+    try:
+        from ..reminders.service import create_time_block_reminders
+
+        create_time_block_reminders(session, block)
+    except Exception:
+        pass
     if request.source_module == "meals":
         try:
             from ..meals.scheduling_hooks import link_generated_time_block
