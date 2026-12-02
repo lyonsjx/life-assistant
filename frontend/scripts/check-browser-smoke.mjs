@@ -321,6 +321,43 @@ async function leaveWorkoutLoggerForRouteSweep(page) {
   await page.locator('nav[aria-label="Primary navigation"]').waitFor({ state: "attached", timeout: timeoutMs });
 }
 
+async function assertWorkoutLoggerMobileControls(page, frontendUrl, workoutId) {
+  const previousViewport = page.viewportSize();
+  try {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(`${frontendUrl}/fitness/workouts/${workoutId}/log`, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+    const repsInput = page.getByLabel(/Set 1 reps for /).first();
+    await repsInput.fill("12");
+
+    // Approximate the visible space left when a phone opens the numeric keyboard.
+    await page.setViewportSize({ width: 375, height: 360 });
+    const mobileNav = page.getByRole("navigation", { name: "Mobile navigation" });
+    if (await mobileNav.count() || await page.getByRole("button", { name: "Open command palette" }).count()) {
+      throw new Error("Global mobile controls still cover the workout logger");
+    }
+    const nextExercise = page.getByRole("button", { name: "Next exercise" });
+    if (await nextExercise.evaluate((button) => getComputedStyle(button.parentElement).position) !== "static") {
+      throw new Error("Exercise navigation should scroll with the set rows on mobile");
+    }
+
+    await page.getByRole("button", { name: "Done", exact: true }).first().click();
+    const timer = page.getByRole("timer");
+    await timer.waitFor({ state: "visible", timeout: timeoutMs });
+    await timer.getByRole("button", { name: "Skip", exact: true }).click();
+    await timer.waitFor({ state: "detached", timeout: timeoutMs });
+    await nextExercise.click();
+    if (await page.getByRole("button", { name: "Previous", exact: true }).isDisabled()) {
+      throw new Error("Next exercise did not advance the mobile workout logger");
+    }
+
+    await page.getByRole("button", { name: /Planner$/ }).click();
+    await page.waitForURL("**/planner", { timeout: timeoutMs });
+    await mobileNav.waitFor({ state: "visible", timeout: timeoutMs });
+  } finally {
+    await page.setViewportSize(previousViewport);
+  }
+}
+
 async function assertRoute(page, frontendUrl, route) {
   const consoleErrors = [];
   const failedRequests = [];
@@ -408,6 +445,7 @@ async function runBrowserSmoke(frontendUrl, backendInfo) {
     const seededWorkout = await seedWorkoutLoggerRoute(page, backendInfo.backend_url);
     if (!seededWorkout?.id) throw new Error("Could not read the seeded workout id for workout logger recovery smoke coverage");
     await assertWorkoutLoggerRecoversDraft(page, frontendUrl, seededWorkout.id);
+    await assertWorkoutLoggerMobileControls(page, frontendUrl, seededWorkout.id);
     for (const route of routes) {
       const result = await assertRoute(page, frontendUrl, route);
       if (!result.ok) {

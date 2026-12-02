@@ -728,10 +728,6 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
       <header className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <button type="button" className="mb-3 inline-flex min-h-10 items-center gap-2 rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={onBackToPlanner}>
-              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-              Planner
-            </button>
             <h2 className="text-2xl font-semibold text-slate-950">{workout.title}</h2>
             <p className="mt-1 text-sm text-stone-600">{formatDate(workout.planned_date)} · {workout.planned_duration_minutes} min · {workout.focus}</p>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -767,14 +763,6 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
       {error ? (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-900">{error}</div>
       ) : null}
-      {restTimer && (fitnessSettings?.rest_timer_enabled ?? true) ? (
-        <RestTimerBanner
-          timer={restTimer}
-          onAddThirty={() => addRestSeconds(30)}
-          onSkip={() => setRestTimer(null)}
-        />
-      ) : null}
-
       {exercises.length ? (
         <nav className="relative overflow-hidden rounded-xl border border-stone-200 bg-white shadow-sm" aria-label="Workout exercise progress">
           <div
@@ -805,6 +793,14 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
             <div className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-white to-transparent" aria-hidden="true" />
           ) : null}
         </nav>
+      ) : null}
+
+      {restTimer && (fitnessSettings?.rest_timer_enabled ?? true) ? (
+        <RestTimerBanner
+          timer={restTimer}
+          onAddThirty={() => addRestSeconds(30)}
+          onSkip={() => setRestTimer(null)}
+        />
       ) : null}
 
       {!activeExercise ? (
@@ -873,7 +869,7 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
                       <span className="flex flex-wrap items-center gap-1">
                         Weight
                         {activePrescribedWeight !== undefined && workout.prescription_week ? (
-                          <span className="rounded-full bg-cyan-100 px-1.5 py-0.5 text-[10px] font-bold normal-case tracking-normal text-cyan-900">W{workout.prescription_week} prescription</span>
+                          <span className="rounded-full bg-cyan-50 px-1.5 py-0.5 text-[10px] font-bold normal-case tracking-normal text-cyan-900">W{workout.prescription_week} prescription</span>
                         ) : null}
                       </span>
                       <input
@@ -968,7 +964,7 @@ export default function WorkoutLoggerPage({ workoutId, onBackToPlanner, onBackTo
       )}
 
       {exercises.length ? (
-        <div className="sticky bottom-20 z-20 grid grid-cols-2 gap-2 rounded-xl border border-stone-200 bg-white/95 p-2 shadow-lg backdrop-blur md:static md:shadow-sm">
+        <div className="grid grid-cols-2 gap-2 rounded-xl border border-stone-200 bg-white p-2 shadow-sm">
           <button
             type="button"
             className={`${buttonClass} border border-stone-300 bg-white text-slate-700`}
@@ -997,7 +993,7 @@ function RestTimerBanner({ timer, onAddThirty, onSkip }: { timer: NonNullable<Re
   const isFinished = timer.remainingSeconds <= 0;
   return (
     <div
-      className={`fixed inset-x-3 bottom-36 z-30 rounded-2xl border p-3 shadow-xl md:bottom-6 md:left-auto md:right-6 md:w-96 ${
+      className={`sticky top-[env(safe-area-inset-top)] z-30 rounded-2xl border p-3 shadow-xl md:fixed md:bottom-6 md:right-6 md:top-auto md:w-96 ${
         isFinished ? "border-emerald-200 bg-emerald-50 text-emerald-950" : "border-cyan-200 bg-white text-slate-950"
       }`}
       role="timer"

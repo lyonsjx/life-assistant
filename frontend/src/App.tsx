@@ -1557,7 +1557,7 @@ function AppContent() {
   const phoneHeaderMetrics = headerMetrics.filter((metric) => shouldShowPhoneHeaderMetric(metric.value));
 
   return (
-    <main className="min-h-screen bg-[#0b1118] pb-24 text-slate-100 md:pb-0">
+    <main className={`min-h-screen bg-[#0b1118] text-slate-100 ${isWorkoutLoggerView ? "pb-[env(safe-area-inset-bottom)]" : "pb-24 md:pb-0"}`}>
       <OfflineBanner />
       <CommandPalette
         isOpen={isCommandPaletteOpen}
@@ -1574,7 +1574,7 @@ function AppContent() {
               {isWorkoutLoggerView ? (
                 <button
                   type="button"
-                  className="hidden min-h-10 items-center rounded-md text-sm font-semibold text-cyan-800 hover:text-cyan-950 md:mb-2 md:inline-flex"
+                  className="mb-2 inline-flex min-h-11 items-center rounded-md text-sm font-semibold text-cyan-800 hover:text-cyan-950 md:min-h-10"
                   onClick={() => navigate("planner")}
                 >
                   &larr; Planner
@@ -1738,17 +1738,19 @@ function AppContent() {
           <NotFoundPage onNavigate={navigate} />
         )}
       </div>
-      <MobileNavigation
-        activeView={activeView}
-        enabledModules={enabledModuleKeys}
-        isMoreOpen={isMobileMoreOpen}
-        reviewCount={todayFacingReviewItems.length}
-        reminderCount={visibleReminderNudges.length}
-        onNavigate={navigate}
-        onMoreOpen={() => setIsMobileMoreOpen(true)}
-        onMoreClose={() => setIsMobileMoreOpen(false)}
-        onCommandOpen={() => setIsCommandPaletteOpen(true)}
-      />
+      {!isWorkoutLoggerView ? (
+        <MobileNavigation
+          activeView={activeView}
+          enabledModules={enabledModuleKeys}
+          isMoreOpen={isMobileMoreOpen}
+          reviewCount={todayFacingReviewItems.length}
+          reminderCount={visibleReminderNudges.length}
+          onNavigate={navigate}
+          onMoreOpen={() => setIsMobileMoreOpen(true)}
+          onMoreClose={() => setIsMobileMoreOpen(false)}
+          onCommandOpen={() => setIsCommandPaletteOpen(true)}
+        />
+      ) : null}
     </main>
   );
 }
